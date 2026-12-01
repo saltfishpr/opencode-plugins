@@ -9,31 +9,20 @@ import { AcpRpc, type SessionOptionView, type SessionStateView, type SessionSuba
 import type { GuiContext } from "../definition.js";
 import type { SessionHydrator } from "../hydrator.js";
 import { retryUnavailable, waitForLocation } from "../shared/location.js";
-import { acpMetadataOf, isAcpSession } from "../shared/session.js";
+import { isAcpSession } from "../shared/session.js";
 
 const STATE_TIMEOUT_MS = 60_000;
 
 const SUBAGENT_REFRESH_MS = 2_000;
 
-const SESSION_ERRORS = new Set([
-  "notFound",
-  "unsupported",
-  "unavailable",
-  "loadFailed",
-  "directoryMissing",
-  "sessionBusy",
-  "updatePlugin",
-  "locationNotReady",
-  "updateOpenCode",
-  "hydrateFailed",
-  "requestFailed",
-  "aborted",
-]);
-
-type ModeLabels = (key: string, label: string | undefined) => void;
+/** What the pill's label names about a session: the agent and its current mode. */
+interface SessionInfo {
+  readonly agent?: string;
+  readonly mode?: string;
+}
 
 export function createSessionPill(ctx: GuiContext, hydrator: SessionHydrator): ComposerPill {
-  const [modes, setModes] = createSignal<Record<string, string>>({});
+  const [infos, setInfos] = createSignal<Record<string, SessionInfo>>({});
   const [subagents, setSubagents] = createSignal<Record<string, readonly SessionSubagentView[]>>({});
   const lifetime = new AbortController();
   onCleanup(() => {
@@ -45,8 +34,17 @@ export function createSessionPill(ctx: GuiContext, hydrator: SessionHydrator): C
     setSubagents((current) => updateRecord(current, key, value, sameSubagents));
   };
 
-  const updateMode: ModeLabels = (key, label) => {
-    setModes((current) => updateRecord(current, key, label, (a, b) => a === b));
+  const updateInfo = (key: string, value: SessionInfo) => {
+    setInfos((current) => {
+      const previous = current[key];
+      const next: SessionInfo = {
+        agent: value.agent ?? previous?.agent,
+        mode: value.mode ?? previous?.mode,
+      };
+      if (previous !== undefined && previous.agent === next.agent && previous.mode === next.mode) return current;
+      if (next.agent === undefined && next.mode === undefined) return current;
+      return { ...current, [key]: next };
+    });
   };
 
   // A mode the agent switched on its own shows on the pill as soon as the
@@ -56,8 +54,8 @@ export function createSessionPill(ctx: GuiContext, hydrator: SessionHydrator): C
       () => ctx.sessions.current(),
       (session) => {
         if (session === undefined || !isAcpSession(session)) return;
-        void refreshModeLabel(session, lifetime.signal).then((label) => {
-          if (label !== undefined) updateMode(session.key, label);
+        void readInfo(session, lifetime.signal).then((info) => {
+          if (info !== undefined) updateInfo(session.key, info);
         });
       },
     ),
@@ -76,8 +74,8 @@ export function createSessionPill(ctx: GuiContext, hydrator: SessionHydrator): C
         if (!value.endsWith(":idle") || previous === undefined || !previous.endsWith(":running")) return;
         const session = ctx.sessions.current();
         if (session === undefined || !isAcpSession(session)) return;
-        void refreshModeLabel(session, lifetime.signal).then((label) => {
-          if (label !== undefined) updateMode(session.key, label);
+        void readInfo(session, lifetime.signal).then((info) => {
+          if (info !== undefined) updateInfo(session.key, info);
         });
       },
       { defer: true },
@@ -123,6 +121,7 @@ export function createSessionPill(ctx: GuiContext, hydrator: SessionHydrator): C
                 (item) => item.state === "running" || item.state === "requires_action",
               ).length;
               updateSubagents(target.key, view.subagents);
+              updateInfo(target.key, { agent: view.agentName ?? view.agentID, mode: modeName(view) });
             }
           } catch {
             // 读取失败时保留上一次的列表；正在运行时下一轮重试。
@@ -147,24 +146,22 @@ export function createSessionPill(ctx: GuiContext, hydrator: SessionHydrator): C
       if (!isAcpSession(input.session)) return undefined;
       if (hydrator.hydrating(input.session.key)) return { label: ctx.t("pill.reloading"), icon: "sliders" };
 
-      const base = modes()[input.session.key] ?? ctx.t("pill.title");
+      const info = infos()[input.session.key];
+      const base =
+        [info?.agent, info?.mode].filter((part): part is string => part !== undefined && part.length > 0).join(" · ") ||
+        ctx.t("pill.title");
       const list = subagents()[input.session.key];
       const active = list?.filter((item) => item.state === "running" || item.state === "requires_action").length ?? 0;
-      const label =
-        list === undefined || active === 0
-          ? base
-          : `${base} · ${ctx.t("pill.subagentActive", { active, total: list.length })}`;
-      return { label, icon: "sliders" };
+      const label = active === 0 ? base : `${base} · ${ctx.plural("pill.subagents", active)}`;
+      return {
+        label,
+        icon: "sliders",
+        tone: list?.some((item) => item.state === "requires_action") ? "warning" : undefined,
+      };
     },
     menu(input: ComposerPillMenuProps) {
       return (
-        <SessionPillMenu
-          ctx={ctx}
-          hydrator={hydrator}
-          input={input}
-          onMode={updateMode}
-          subagents={() => subagents()[input.session.key]}
-        />
+        <SessionPillMenu ctx={ctx} input={input} onInfo={updateInfo} subagents={() => subagents()[input.session.key]} />
       );
     },
   };
@@ -249,14 +246,14 @@ function readSessionState(
     .sessionState({ sessionID: session.id, ensureLoaded }, { location: { directory: session.directory }, signal });
 }
 
-async function refreshModeLabel(session: MountedSession, lifetime: AbortSignal): Promise<string | undefined> {
+async function readInfo(session: MountedSession, lifetime: AbortSignal): Promise<SessionInfo | undefined> {
   try {
     const state = await retryUnavailable(
       () => readSessionState(session, false, AbortSignal.any([lifetime, AbortSignal.timeout(10_000)])),
       lifetime,
     );
     if (state.status !== "ok" && state.status !== "cached") return undefined;
-    return modeName(state);
+    return { agent: state.agentName ?? state.agentID, mode: modeName(state) };
   } catch {
     return undefined;
   }
@@ -264,16 +261,14 @@ async function refreshModeLabel(session: MountedSession, lifetime: AbortSignal):
 
 function SessionPillMenu(props: {
   ctx: GuiContext;
-  hydrator: SessionHydrator;
   input: ComposerPillMenuProps;
-  onMode: ModeLabels;
+  onInfo: (key: string, info: SessionInfo) => void;
   subagents: () => readonly SessionSubagentView[] | undefined;
 }) {
   const ctx = props.ctx;
   const [state, setState] = createSignal<SessionStateView>();
   const [failed, setFailed] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
-  const [reloading, setReloading] = createSignal(false);
 
   const lifetime = new AbortController();
   let generation = 0;
@@ -302,7 +297,7 @@ function SessionPillMenu(props: {
       );
       if (current !== generation || lifetime.signal.aborted) return;
       setState(view);
-      props.onMode(session.key, modeName(view));
+      props.onInfo(session.key, { agent: view.agentName ?? view.agentID, mode: modeName(view) });
     } catch {
       if (current !== generation || lifetime.signal.aborted) return;
       setState(undefined);
@@ -312,13 +307,6 @@ function SessionPillMenu(props: {
 
   const options = () => (state()?.options ?? []).filter(isSessionOption);
   const subagents = () => props.subagents() ?? state()?.subagents ?? [];
-  const agentName = () => state()?.agentName ?? state()?.agentID ?? ctx.t("pill.title");
-  const running = () => sessionStatus(props.input.session) === "running";
-  const reloadDisabled = () =>
-    running() ||
-    props.hydrator.hydrating(props.input.session.key) ||
-    reloading() ||
-    acpMetadataOf(props.input.session) === undefined;
 
   const optionLabel = (option: SessionOptionView) => (option.id === "__mode" ? ctx.t("pill.mode") : option.name);
 
@@ -347,44 +335,8 @@ function SessionPillMenu(props: {
     }
   }
 
-  async function reload() {
-    if (reloadDisabled()) return;
-
-    setReloading(true);
-    try {
-      const result = await props.hydrator.reloadSession(props.input.session);
-      if (result.ok) {
-        props.input.close();
-        ctx.toast.show({ title: ctx.t("pill.reloaded"), variant: "success" });
-        return;
-      }
-      ctx.toast.show({
-        title: ctx.t("pill.reloadFailed"),
-        description: ctx.t(`sessions.error.${SESSION_ERRORS.has(result.code) ? result.code : "requestFailed"}`),
-        variant: "error",
-      });
-    } finally {
-      setReloading(false);
-    }
-  }
-
   return (
     <div class="acp-pill">
-      <header class="acp-pill-header">
-        <span class="acp-pill-agent" dir="auto" title={agentName()}>
-          {agentName()}
-        </span>
-        <ctx.ui.Button
-          size="small"
-          variant="ghost"
-          icon="refresh"
-          busy={reloading()}
-          disabled={reloadDisabled()}
-          onClick={() => void reload()}
-        >
-          {ctx.t("pill.reload")}
-        </ctx.ui.Button>
-      </header>
       <Show
         when={state()}
         fallback={
@@ -442,26 +394,31 @@ function SessionPillMenu(props: {
               </Show>
             </div>
             <Show when={subagents().length > 0}>
-              <section class="acp-pill-section">
-                <span class="acp-pill-section-title">{ctx.t("pill.subagentSection")}</span>
-                <For each={subagents()}>
-                  {(subagent) => (
-                    <div class="acp-pill-subagent">
-                      <div class="acp-pill-copy">
-                        <span class="acp-pill-label">
-                          {subagent.title ?? subagent.description ?? subagent.sessionID}
+              <>
+                <div class="acp-pill-divider" aria-hidden="true" />
+                <section class="acp-pill-section">
+                  <span class="acp-pill-section-title">{ctx.t("pill.subagentSection")}</span>
+                  <For each={subagents()}>
+                    {(subagent) => (
+                      <div class="acp-pill-subagent">
+                        <div class="acp-pill-copy">
+                          <span class="acp-pill-label" dir="auto">
+                            {subagent.title ?? subagent.description ?? subagent.sessionID}
+                          </span>
+                          <Show when={subagent.title !== null && subagent.description !== null}>
+                            <span class="acp-pill-description" dir="auto">
+                              {subagent.description}
+                            </span>
+                          </Show>
+                        </div>
+                        <span class={`acp-pill-state acp-pill-state-${subagent.state}`}>
+                          {ctx.t(`pill.subagent.${subagent.state}`)}
                         </span>
-                        <Show when={subagent.title !== null && subagent.description !== null}>
-                          <span class="acp-pill-description">{subagent.description}</span>
-                        </Show>
                       </div>
-                      <span class={`acp-pill-state acp-pill-state-${subagent.state}`}>
-                        {ctx.t(`pill.subagent.${subagent.state}`)}
-                      </span>
-                    </div>
-                  )}
-                </For>
-              </section>
+                    )}
+                  </For>
+                </section>
+              </>
             </Show>
           </Show>
         )}

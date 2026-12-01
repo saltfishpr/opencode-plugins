@@ -233,48 +233,50 @@
   overflow-wrap: anywhere;
 }
 
+/* The host draws the pill's capsule and gives its popover a 4px inset. This body adds 4px vertically and 8px
+   horizontally, so its rows sit 8px from the top and bottom and 12px from the sides. It scrolls on its own, so a long
+   list never grows the popover past the window. */
 .acp-pill {
+  box-sizing: border-box;
   display: flex;
   min-width: 0;
+  max-height: min(280px, calc(var(--kb-popper-content-available-height, 100vh) - 44px));
   flex-direction: column;
-  gap: 10px;
-  padding-inline: 8px;
+  gap: 8px;
+  padding: 4px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--v2-text-text-base);
   font-family: inherit;
   font-size: 13px;
   font-weight: 440;
-  line-height: 16px;
-}
-
-.acp-pill-header {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.acp-pill-agent {
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 530;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: var(--line-height-compact);
+  letter-spacing: -0.04px;
 }
 
 .acp-pill-options {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .acp-pill-field,
 .acp-pill-subagent {
   display: flex;
   min-width: 0;
-  align-items: flex-start;
+  min-height: 28px;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.acp-pill-subagent {
+  align-items: flex-start;
+}
+
+/* A setting reads as its title on the start and its value on the end. */
+.acp-pill-field .acp-pill-label {
+  font-weight: 530;
 }
 
 .acp-pill-field > :last-child {
@@ -292,14 +294,10 @@
   overflow-wrap: anywhere;
 }
 
-.acp-pill-description,
-.acp-pill-section-title {
-  color: var(--v2-text-text-muted);
-  font-size: 12px;
-  line-height: 16px;
-}
-
 .acp-pill-description {
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+  line-height: var(--line-height-compact);
   overflow-wrap: anywhere;
 }
 
@@ -309,15 +307,47 @@
   gap: 8px;
 }
 
-.acp-pill-state {
-  flex-shrink: 0;
-  color: var(--v2-text-text-muted);
-  font-size: 12px;
-  line-height: 16px;
+/* The subagent list's boundary, between the settings and the list. */
+.acp-pill-divider {
+  flex: none;
+  margin-inline: -8px;
+  border-top: 0.5px solid var(--v2-border-border-base);
 }
 
+/* The list's heading, at the option labels' type. */
+.acp-pill-section-title {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  font-weight: 530;
+}
+
+/* A subagent's state wears the timeline's chip: 18px tall, 12px medium, state colors. */
+.acp-pill-state {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 18px;
+  padding-inline: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--v2-text-text-faint);
+  font-size: 12px;
+  font-weight: 530;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.acp-pill-state-running {
+  border-color: color-mix(in srgb, var(--v2-text-text-muted) 35%, transparent);
+  color: var(--v2-text-text-faint);
+}
+
+/* Waiting on the user is the app's attention state, which it tones with warning, not danger. */
 .acp-pill-state-requires_action {
-  color: var(--v2-state-fg-danger);
+  background: var(--v2-state-bg-warning);
+  color: var(--v2-state-fg-warning);
 }
 
 .acp-pill-message {

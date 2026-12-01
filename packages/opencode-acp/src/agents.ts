@@ -441,7 +441,7 @@ export class AgentManager {
       command: entry.executable,
       args: [...entry.agent.args],
       env: entry.agent.env,
-      clientInfo: { name: "opencode-acp", version: "0.0.0" },
+      clientInfo: { name: "opencode-acp", version: "0.1.0" },
       experimental: { unstable: true },
       logger: {
         debug: (value) => logDebug("acp", value),

@@ -20,7 +20,7 @@ pnpm --filter @saltfishpr/opencode-footer dev
 - `packages/*` 是独立发布的包，包名统一为 `@saltfishpr/opencode-*`。不要修改包名或插件 id，二者都影响用户的配置、设置键和命令 id。
 - 共享依赖版本只写在 `pnpm-workspace.yaml` 的 `catalog` 中，包的 `package.json` 使用 `"catalog:"`。不要在包内写具体版本号。
 - `dist/gui-experimental.cjs` 是构建产物，提交进仓库供 Git 安装和本地目录加载直接使用。通过 `pnpm build` 更新，不要直接编辑。
-- 只有 GUI 入口的包（footer、navigation-rail、project-sessions）额外提供一个只声明 id 的 server 入口。该入口不要添加任何逻辑。
+- footer、navigation-rail、project-sessions 原本只有 GUI 入口，现在额外提供一个只声明 id 的 server 入口。该入口不要添加任何逻辑。
 - 包的 `exports`、`files`、`publishConfig` 决定发布内容，修改时同时确认 GUI 入口和 server 入口都能被打包。
 
 ## 变更与发布

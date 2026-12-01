@@ -4,7 +4,7 @@
 
 ## 演示
 
-[观看演示视频](assets/demo.mp4)
+[观看演示视频](https://github.com/saltfishpr/opencode-plugins/blob/master/packages/opencode-navigation-rail/assets/demo.mp4)
 
 ## 功能
 

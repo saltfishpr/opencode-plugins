@@ -62,7 +62,7 @@ packages/
 
 - 共享依赖版本固定在 `pnpm-workspace.yaml` 的 `catalog` 中，升级依赖只改这一处。
 - 每个包的 `dist/gui-experimental.cjs` 纳入版本控制；CI 会检查构建产物与源码一致。
-- 插件 id 与包名解耦：有 server 入口的包在 `Plugin.define` 中显式声明 id；只有 GUI 入口的包通过一个只声明 id 的 server 入口保持 id 稳定。改包名不会影响设置键和命令 id。
+- 插件 id 与包名解耦：server 入口在 `Plugin.define` 中显式声明 id；footer、navigation-rail、project-sessions 原本只有 GUI 入口，额外提供一个只声明 id 的 server 入口来保持 id 稳定。改包名不会影响设置键和命令 id。
 
 ## 发布
 

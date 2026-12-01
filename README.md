@@ -1,0 +1,90 @@
+# OpenCode Plugins
+
+给 [OpenCode](https://opencode.ai) 用的插件集合：轮次导航、项目会话、额度监控、输出速度、外部 ACP agent 接入等。每个插件独立安装，按需选用。
+
+## 插件列表
+
+| 包名                                                                                | 功能                                                                        | 端            |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------- |
+| [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把外部 ACP agent 接入为 OpenCode provider，支持流式回复、工具卡片与权限审批 | Desktop       |
+| [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话左侧轮次导航条，支持提问预览、阅读进度高亮与键盘操作                    | Desktop       |
+| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话                          | Desktop       |
+| [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                 | Desktop       |
+| [`@saltfishpr/opencode-footer`](./packages/opencode-footer)                         | 在窗口底部显示服务器连接状态、工作区路径和 Git 分支                         | Desktop       |
+| [`@saltfishpr/opencode-tokenspeed`](./packages/opencode-tokenspeed)                 | 实时显示 LLM 输出速度与首 token 延迟（TTFT）                                | Desktop / TUI |
+| [`@saltfishpr/opencode-deepseek-websearch`](./packages/opencode-deepseek-websearch) | 为 DeepSeek 对话注入官方联网工具，并为其他模型提供 `websearch` 服务         | CLI / Desktop |
+
+各插件的功能细节、配置项与常见问题见对应包的 README。
+
+## 安装
+
+> 桌面端插件依赖 OpenCode Desktop 的 GUI 插件 API，该 API 仍为 experimental。升级 OpenCode 后如果插件界面失效，把插件更新到最新版即可。
+
+### 安装单个插件
+
+```bash
+opencode plugin add @saltfishpr/opencode-tokenspeed@latest
+```
+
+也可以直接在全局配置 `~/.config/opencode/opencode.json(c)` 的 `plugins` 中添加包名：
+
+```json
+{
+  "plugins": ["@saltfishpr/opencode-tokenspeed@latest"]
+}
+```
+
+- Desktop 只会从内置本地服务器加载插件界面，因此界面类插件必须安装到全局配置，不能只写入项目配置。
+- 需要在远端服务器上运行时（如 ACP agent），也要在对应服务器上安装。
+- 固定版本时把 `@latest` 换成精确版本号。
+
+### 一键安装全部插件（从 Git 源码）
+
+根目录的 [`install.sh`](./install.sh) 会把仓库克隆到 OpenCode 配置目录，安装依赖并构建，然后把 `packages/` 下的每个插件软链到全局插件目录。重复执行会拉取指定分支的最新代码并重新构建。
+
+```bash
+./install.sh
+```
+
+常用参数：
+
+| 参数                      | 说明                  | 默认值                                               |
+| ------------------------- | --------------------- | ---------------------------------------------------- |
+| `-r, --repo <url>`        | 仓库地址              | `https://github.com/saltfishpr/opencode-plugins.git` |
+| `-b, --ref <ref>`         | 分支、标签或提交      | `master`                                             |
+| `-d, --dir <path>`        | 源码目录              | `~/.config/opencode/plugin-sources/opencode-plugins` |
+| `-p, --plugin-dir <path>` | OpenCode 全局插件目录 | `~/.config/opencode/plugins`                         |
+
+对应的环境变量为 `OPENCODE_PLUGINS_REPO`、`OPENCODE_PLUGINS_REF`、`OPENCODE_PLUGINS_SOURCE`、`OPENCODE_PLUGIN_DIR`，以及 `OPENCODE_CONFIG_DIR`。脚本管理的源码目录会被强制更新到远程内容，不要在其中保存本地修改；已存在的同名插件目录会先备份到 `<插件目录上级>/plugin-backups/` 再替换为软链。
+
+安装完成后，如果 OpenCode 正在运行，请重启服务，或在 **Settings › Extensions › Plugins** 中重新加载。
+
+## 开发
+
+本仓库是 pnpm monorepo，每个 `packages/*` 独立发布到 npm（`@saltfishpr/*`）。
+
+前置条件：
+
+- Node.js `>=22.12.0`
+- pnpm 11（仓库通过 `package.json#packageManager` 固定版本，可用 Corepack）
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm build
+pnpm format        # 写入格式化结果
+pnpm format:check  # CI 使用的检查
+```
+
+开发单个插件时使用过滤命令，例如：
+
+```bash
+pnpm --filter @saltfishpr/opencode-tokenspeed dev      # 监听构建 Desktop 界面包
+pnpm --filter @saltfishpr/opencode-tokenspeed build
+```
+
+本地调试 Desktop 插件时，把包目录的绝对路径加入全局 `~/.config/opencode/opencode.json(c)` 的 `plugins` 数组，并移除同名的 npm 包条目，避免同时加载两份。具体调试与重载方式见 [`packages/opencode-acp/DEVELOPMENT.md`](./packages/opencode-acp/DEVELOPMENT.md)。
+
+## License
+
+[MIT](./LICENSE)

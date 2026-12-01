@@ -74,8 +74,7 @@ export class AcpSession {
               additionalDirectories: this.state.effectiveAdditionalDirectories(),
               sessionId: this.sessionId,
             }),
-          setTitle: (title) =>
-            this.client.setSessionTitleUnstable(this.sessionId, title),
+          setTitle: (title) => this.client.setSessionTitleUnstable(this.sessionId, title),
         }
       : null;
   }
@@ -94,15 +93,10 @@ export class AcpSession {
     return this.emitter.subscribe(listener);
   }
 
-  async prompt(
-    input: PromptInput,
-    options?: { signal?: AbortSignal },
-  ): Promise<PromptResponse> {
+  async prompt(input: PromptInput, options?: { signal?: AbortSignal }): Promise<PromptResponse> {
     this.assertRoot("prompt");
     if (this.state.lifecycle !== "active") {
-      throw new AcpSessionBusyError(
-        `Session "${this.sessionId}" is ${this.state.lifecycle}, not active`,
-      );
+      throw new AcpSessionBusyError(`Session "${this.sessionId}" is ${this.state.lifecycle}, not active`);
     }
     if (this.state.isPrompting) {
       throw new AcpSessionBusyError(`Session "${this.sessionId}" is already prompting`);
@@ -212,10 +206,7 @@ export class AcpSession {
     await this.setConfigOption(option.id, modelId);
   }
 
-  async setConfigOption(
-    configId: string,
-    value: string | boolean,
-  ): Promise<readonly ConfigOption[]> {
+  async setConfigOption(configId: string, value: string | boolean): Promise<readonly ConfigOption[]> {
     this.assertWritable("setConfigOption");
     const option = this.state.configOptions.find((entry) => entry.id === configId);
     if (!option) {
@@ -226,21 +217,15 @@ export class AcpSession {
 
     if (option.type === "boolean") {
       if (typeof value !== "boolean") {
-        throw new AcpInvalidArgumentError(
-          `Config option "${configId}" expects a boolean value`,
-        );
+        throw new AcpInvalidArgumentError(`Config option "${configId}" expects a boolean value`);
       }
       params = { sessionId: this.sessionId, configId, type: "boolean", value };
     } else {
       if (typeof value !== "string") {
-        throw new AcpInvalidArgumentError(
-          `Config option "${configId}" expects a string value`,
-        );
+        throw new AcpInvalidArgumentError(`Config option "${configId}" expects a string value`);
       }
       if (!option.options.some((entry) => entry.value === value)) {
-        throw new AcpInvalidArgumentError(
-          `Config option "${configId}" has no value "${value}"`,
-        );
+        throw new AcpInvalidArgumentError(`Config option "${configId}" has no value "${value}"`);
       }
       params = { sessionId: this.sessionId, configId, value };
     }
@@ -310,8 +295,7 @@ export class AcpSession {
 
     if (
       this.state.loading &&
-      (update.sessionUpdate === "config_option_update" ||
-        update.sessionUpdate === "current_mode_update")
+      (update.sessionUpdate === "config_option_update" || update.sessionUpdate === "current_mode_update")
     ) {
       this.state.pendingStateUpdates.push(update);
       return;
@@ -344,10 +328,7 @@ export class AcpSession {
     if (this.closedResolved) {
       return;
     }
-    const deferredUpdates = this.state.finishLoading(
-      response.configOptions ?? null,
-      response.modes ?? null,
-    );
+    const deferredUpdates = this.state.finishLoading(response.configOptions ?? null, response.modes ?? null);
     this.state.lifecycle = "active";
     this.state.touch();
 
@@ -432,9 +413,7 @@ export class AcpSession {
   private assertWritable(operation: string): void {
     this.assertRoot(operation);
     if (this.state.lifecycle !== "active") {
-      throw new AcpSessionBusyError(
-        `Session "${this.sessionId}" is ${this.state.lifecycle}, not active`,
-      );
+      throw new AcpSessionBusyError(`Session "${this.sessionId}" is ${this.state.lifecycle}, not active`);
     }
     if (!this.client.isReady()) {
       throw new AcpSessionBusyError("ACP client is not ready");

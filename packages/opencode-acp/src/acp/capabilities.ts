@@ -1,16 +1,7 @@
 import type { SessionCapabilities as UnstableSessionCapabilities } from "@agentclientprotocol/sdk/unstable";
-import type {
-  AgentCapabilities,
-  ClientCapabilities,
-  McpServer,
-  SystemPrompt,
-} from "@agentclientprotocol/sdk";
+import type { AgentCapabilities, ClientCapabilities, McpServer, SystemPrompt } from "@agentclientprotocol/sdk";
 
-import {
-  AcpInvalidArgumentError,
-  AcpInvalidHostError,
-  AcpUnsupportedCapabilityError,
-} from "./errors.js";
+import { AcpInvalidArgumentError, AcpInvalidHostError, AcpUnsupportedCapabilityError } from "./errors.js";
 import type { AcpHost } from "./types/public.js";
 
 export interface ClientCapabilityOptions {
@@ -27,15 +18,11 @@ export function validateHost(host?: AcpHost): void {
     (method) => typeof host.terminal?.[method] !== "function",
   );
   if (missing.length > 0) {
-    throw new AcpInvalidHostError(
-      `host.terminal must provide all five methods; missing: ${missing.join(", ")}`,
-    );
+    throw new AcpInvalidHostError(`host.terminal must provide all five methods; missing: ${missing.join(", ")}`);
   }
 }
 
-export function buildClientCapabilities(
-  options: ClientCapabilityOptions,
-): ClientCapabilities {
+export function buildClientCapabilities(options: ClientCapabilityOptions): ClientCapabilities {
   const host = options.host;
   const capabilities: ClientCapabilities = {
     session: {
@@ -89,10 +76,7 @@ export function buildClientCapabilities(
   return capabilities;
 }
 
-export function hasMcpCapability(
-  capabilities: AgentCapabilities | null,
-  server: McpServer,
-): boolean {
+export function hasMcpCapability(capabilities: AgentCapabilities | null, server: McpServer): boolean {
   if (!("type" in server)) {
     return true;
   }
@@ -105,10 +89,7 @@ export function hasMcpCapability(
   return false;
 }
 
-export function assertMcpServersSupported(
-  capabilities: AgentCapabilities | null,
-  servers: readonly McpServer[],
-): void {
+export function assertMcpServersSupported(capabilities: AgentCapabilities | null, servers: readonly McpServer[]): void {
   for (const server of servers) {
     if (!hasMcpCapability(capabilities, server)) {
       const type = "type" in server ? server.type : "stdio";
@@ -123,9 +104,7 @@ export function assertAdditionalDirectoriesSupported(
 ): void {
   if (directories && directories.length > 0) {
     if (!capabilities?.sessionCapabilities?.additionalDirectories) {
-      throw new AcpUnsupportedCapabilityError(
-        "sessionCapabilities.additionalDirectories",
-      );
+      throw new AcpUnsupportedCapabilityError("sessionCapabilities.additionalDirectories");
     }
   }
 }
@@ -142,124 +121,80 @@ export function assertSystemPromptSupported(
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.systemPrompt");
   }
   if (systemPrompt.mode === "override" && !support.mode?.override) {
-    throw new AcpUnsupportedCapabilityError(
-      "sessionCapabilities.systemPrompt.mode.override",
-    );
+    throw new AcpUnsupportedCapabilityError("sessionCapabilities.systemPrompt.mode.override");
   }
   if (systemPrompt.mode !== "append" && systemPrompt.mode !== "override") {
-    throw new AcpInvalidArgumentError(
-      `Unsupported system prompt mode "${systemPrompt.mode}"`,
-    );
+    throw new AcpInvalidArgumentError(`Unsupported system prompt mode "${systemPrompt.mode}"`);
   }
 }
 
-export function assertLoadSessionSupported(
-  capabilities: AgentCapabilities | null,
-): void {
+export function assertLoadSessionSupported(capabilities: AgentCapabilities | null): void {
   if (!capabilities?.loadSession) {
     throw new AcpUnsupportedCapabilityError("loadSession");
   }
 }
 
-export function assertListSessionsSupported(
-  capabilities: AgentCapabilities | null,
-): void {
+export function assertListSessionsSupported(capabilities: AgentCapabilities | null): void {
   if (!capabilities?.sessionCapabilities?.list) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.list");
   }
 }
 
-export function assertDeleteSessionSupported(
-  capabilities: AgentCapabilities | null,
-): void {
+export function assertDeleteSessionSupported(capabilities: AgentCapabilities | null): void {
   if (!capabilities?.sessionCapabilities?.delete) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.delete");
   }
 }
 
-export function assertResumeSessionSupported(
-  capabilities: AgentCapabilities | null,
-): void {
+export function assertResumeSessionSupported(capabilities: AgentCapabilities | null): void {
   if (!capabilities?.sessionCapabilities?.resume) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.resume");
   }
 }
 
-export function assertCloseSessionSupported(
-  capabilities: AgentCapabilities | null,
-): void {
+export function assertCloseSessionSupported(capabilities: AgentCapabilities | null): void {
   if (!capabilities?.sessionCapabilities?.close) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.close");
   }
 }
 
-export function assertForkSessionSupported(
-  capabilities: AgentCapabilities | null,
-): void {
-  const sessionCapabilities = capabilities?.sessionCapabilities as
-    | UnstableSessionCapabilities
-    | undefined;
+export function assertForkSessionSupported(capabilities: AgentCapabilities | null): void {
+  const sessionCapabilities = capabilities?.sessionCapabilities as UnstableSessionCapabilities | undefined;
   if (!sessionCapabilities?.fork) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.fork");
   }
 }
 
-export function assertSessionStatusSupported(
-  capabilities: AgentCapabilities | null,
-): void {
-  const sessionCapabilities = capabilities?.sessionCapabilities as
-    | UnstableSessionCapabilities
-    | undefined;
+export function assertSessionStatusSupported(capabilities: AgentCapabilities | null): void {
+  const sessionCapabilities = capabilities?.sessionCapabilities as UnstableSessionCapabilities | undefined;
   if (!sessionCapabilities?.status) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.status");
   }
 }
 
-export function assertSessionOptionsSupported(
-  capabilities: AgentCapabilities | null,
-): void {
-  const sessionCapabilities = capabilities?.sessionCapabilities as
-    | UnstableSessionCapabilities
-    | undefined;
+export function assertSessionOptionsSupported(capabilities: AgentCapabilities | null): void {
+  const sessionCapabilities = capabilities?.sessionCapabilities as UnstableSessionCapabilities | undefined;
   if (!sessionCapabilities?.options) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.options");
   }
 }
 
-export function assertSessionOptionsSessionSupported(
-  capabilities: AgentCapabilities | null,
-): void {
-  const sessionCapabilities = capabilities?.sessionCapabilities as
-    | UnstableSessionCapabilities
-    | undefined;
-  if (
-    !capabilities?.loadSession &&
-    !sessionCapabilities?.resume &&
-    !sessionCapabilities?.fork
-  ) {
-    throw new AcpUnsupportedCapabilityError(
-      "loadSession, sessionCapabilities.resume, or sessionCapabilities.fork",
-    );
+export function assertSessionOptionsSessionSupported(capabilities: AgentCapabilities | null): void {
+  const sessionCapabilities = capabilities?.sessionCapabilities as UnstableSessionCapabilities | undefined;
+  if (!capabilities?.loadSession && !sessionCapabilities?.resume && !sessionCapabilities?.fork) {
+    throw new AcpUnsupportedCapabilityError("loadSession, sessionCapabilities.resume, or sessionCapabilities.fork");
   }
 }
 
-export function assertSessionTitleSupported(
-  capabilities: AgentCapabilities | null,
-): void {
-  const sessionCapabilities = capabilities?.sessionCapabilities as
-    | UnstableSessionCapabilities
-    | undefined;
+export function assertSessionTitleSupported(capabilities: AgentCapabilities | null): void {
+  const sessionCapabilities = capabilities?.sessionCapabilities as UnstableSessionCapabilities | undefined;
   if (!sessionCapabilities?.title) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.title");
   }
 }
 
-export function assertInitialConfigOptionsSupported(
-  capabilities: AgentCapabilities | null,
-): void {
-  const sessionCapabilities = capabilities?.sessionCapabilities as
-    | UnstableSessionCapabilities
-    | undefined;
+export function assertInitialConfigOptionsSupported(capabilities: AgentCapabilities | null): void {
+  const sessionCapabilities = capabilities?.sessionCapabilities as UnstableSessionCapabilities | undefined;
   if (!sessionCapabilities?.options) {
     throw new AcpUnsupportedCapabilityError("sessionCapabilities.options");
   }

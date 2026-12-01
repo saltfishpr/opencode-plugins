@@ -102,10 +102,7 @@ function applyContentChunk(
   state.lastMessageByRole.set(role, message);
 }
 
-function findOrCreateToolCall(
-  state: SessionState,
-  toolCallId: string,
-): ToolCallState {
+function findOrCreateToolCall(state: SessionState, toolCallId: string): ToolCallState {
   let toolCall = state.toolCallById.get(toolCallId);
   if (!toolCall) {
     toolCall = {
@@ -168,10 +165,7 @@ function applyToolCallUpdate(state: SessionState, update: ToolCallUpdate): void 
   }
 }
 
-function applyConfigOptions(
-  state: SessionState,
-  configOptions: readonly SessionConfigOption[],
-): void {
+function applyConfigOptions(state: SessionState, configOptions: readonly SessionConfigOption[]): void {
   state.hasConfigOptions = true;
   state.configOptions = normalizeConfigOptions(configOptions);
 }
@@ -200,10 +194,7 @@ function applyCompactionUpdate(state: SessionState, update: CompactionUpdate): v
   compaction.status = update.status;
 
   if (hasOwn(update, "summary")) {
-    compaction.summary =
-      update.summary == null || update.summary.length === 0
-        ? null
-        : [...update.summary];
+    compaction.summary = update.summary == null || update.summary.length === 0 ? null : [...update.summary];
   }
 
   if (hasOwn(update, "error")) {
@@ -211,13 +202,8 @@ function applyCompactionUpdate(state: SessionState, update: CompactionUpdate): v
   }
 }
 
-function applyCompactionSummaryChunk(
-  state: SessionState,
-  update: CompactionSummaryChunk,
-): void {
-  let compaction: CompactionState | undefined = state.compactions.get(
-    update.compactionId,
-  );
+function applyCompactionSummaryChunk(state: SessionState, update: CompactionSummaryChunk): void {
+  let compaction: CompactionState | undefined = state.compactions.get(update.compactionId);
   if (!compaction) {
     compaction = {
       compactionId: update.compactionId,
@@ -234,9 +220,7 @@ function applyCompactionSummaryChunk(
 }
 
 function applySessionMessage(state: SessionState, update: SessionMessage): void {
-  let message: SessionMessageState | undefined = state.sessionMessages.get(
-    update.messageId,
-  );
+  let message: SessionMessageState | undefined = state.sessionMessages.get(update.messageId);
   if (!message) {
     message = {
       messageId: update.messageId,
@@ -262,20 +246,12 @@ function applySessionMessage(state: SessionState, update: SessionMessage): void 
     message.recipientMessageId = update.recipientMessageId ?? null;
   }
   if (hasOwn(update, "content")) {
-    message.content =
-      update.content == null || update.content.length === 0
-        ? []
-        : [...update.content];
+    message.content = update.content == null || update.content.length === 0 ? [] : [...update.content];
   }
 }
 
-function applySessionMessageChunk(
-  state: SessionState,
-  update: SessionMessageChunk,
-): void {
-  let message: SessionMessageState | undefined = state.sessionMessages.get(
-    update.messageId,
-  );
+function applySessionMessageChunk(state: SessionState, update: SessionMessageChunk): void {
+  let message: SessionMessageState | undefined = state.sessionMessages.get(update.messageId);
   if (!message) {
     message = {
       messageId: update.messageId,

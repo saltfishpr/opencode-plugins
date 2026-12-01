@@ -29,7 +29,6 @@ export async function loadUnstableProfile(): Promise<SdkProfile> {
     name: "unstable",
     PROTOCOL_VERSION: unstable.PROTOCOL_VERSION,
     createApp: (name) => unstable.client({ name }) as unknown as acp.ClientApp,
-    createStream: (output, input, options) =>
-      unstable.ndJsonStream(output, input, options) as unknown as acp.Stream,
+    createStream: (output, input, options) => unstable.ndJsonStream(output, input, options) as unknown as acp.Stream,
   };
 }

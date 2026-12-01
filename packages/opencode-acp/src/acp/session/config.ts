@@ -1,14 +1,6 @@
-import type {
-  SessionConfigOption,
-  SessionConfigSelectGroup,
-  SessionModeState,
-} from "@agentclientprotocol/sdk";
+import type { SessionConfigOption, SessionConfigSelectGroup, SessionModeState } from "@agentclientprotocol/sdk";
 
-import type {
-  ConfigOption,
-  ConfigSelectGroup,
-  ConfigSelectOption,
-} from "../types/public.js";
+import type { ConfigOption, ConfigSelectGroup, ConfigSelectOption } from "../types/public.js";
 
 function textOrNull(value: string | null | undefined): string | null {
   return value ?? null;
@@ -26,9 +18,7 @@ function normalizeSelectOption(
   };
 }
 
-export function normalizeConfigOptions(
-  options: readonly SessionConfigOption[] | null | undefined,
-): ConfigOption[] {
+export function normalizeConfigOptions(options: readonly SessionConfigOption[] | null | undefined): ConfigOption[] {
   const normalized: ConfigOption[] = [];
 
   for (const option of options ?? []) {
@@ -54,9 +44,7 @@ export function normalizeConfigOptions(
       const groups: ConfigSelectGroup[] = rawGroups.map((group) => ({
         id: group.group,
         name: group.name,
-        options: group.options.map((entry) =>
-          normalizeSelectOption(entry, { id: group.group, name: group.name }),
-        ),
+        options: group.options.map((entry) => normalizeSelectOption(entry, { id: group.group, name: group.name })),
       }));
       normalized.push({
         id: option.id,
@@ -78,8 +66,8 @@ export function normalizeConfigOptions(
       category: option.category ?? null,
       type: "select",
       currentValue: option.currentValue,
-      options: (option.options as import("@agentclientprotocol/sdk").SessionConfigSelectOption[]).map(
-        (entry) => normalizeSelectOption(entry, null),
+      options: (option.options as import("@agentclientprotocol/sdk").SessionConfigSelectOption[]).map((entry) =>
+        normalizeSelectOption(entry, null),
       ),
       groups: null,
     });
@@ -88,10 +76,7 @@ export function normalizeConfigOptions(
   return normalized;
 }
 
-export function findConfigOption(
-  options: readonly ConfigOption[],
-  configId: string,
-): ConfigOption | undefined {
+export function findConfigOption(options: readonly ConfigOption[], configId: string): ConfigOption | undefined {
   return options.find((option) => option.id === configId);
 }
 
@@ -121,10 +106,7 @@ export function deriveMode(
   return modes?.currentModeId ?? null;
 }
 
-export function deriveModel(
-  hasConfigOptions: boolean,
-  configOptions: readonly ConfigOption[],
-): string | null {
+export function deriveModel(hasConfigOptions: boolean, configOptions: readonly ConfigOption[]): string | null {
   if (!hasConfigOptions) {
     return null;
   }

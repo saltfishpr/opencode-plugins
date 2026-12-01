@@ -10,11 +10,7 @@ import type {
   UsageUpdate,
 } from "@agentclientprotocol/sdk";
 
-import type {
-  ConfigOption,
-  SessionLifecycle,
-  SessionStatusSnapshot,
-} from "../types/public.js";
+import type { ConfigOption, SessionLifecycle, SessionStatusSnapshot } from "../types/public.js";
 import { normalizeConfigOptions } from "./config.js";
 
 export type MessageRole = "user" | "assistant" | "thought";
@@ -127,8 +123,7 @@ export class SessionState {
     this.rootCwd = init.cwd;
     this.rootAdditionalDirectories = [...init.additionalDirectories];
     this.reportedCwd = init.kind === "root" ? init.cwd : null;
-    this.reportedAdditionalDirectories =
-      init.kind === "root" ? [...init.additionalDirectories] : null;
+    this.reportedAdditionalDirectories = init.kind === "root" ? [...init.additionalDirectories] : null;
   }
 
   touch(): void {

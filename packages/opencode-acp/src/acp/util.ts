@@ -18,10 +18,7 @@ export function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-export function mergeEnv(
-  base: NodeJS.ProcessEnv,
-  extra?: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
+export function mergeEnv(base: NodeJS.ProcessEnv, extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const merged: NodeJS.ProcessEnv = { ...base, ...extra };
   for (const [key, value] of Object.entries(merged)) {
     if (value === undefined) {

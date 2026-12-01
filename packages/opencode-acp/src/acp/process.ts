@@ -236,9 +236,12 @@ export class AgentProcess {
 
     this.kill("SIGTERM");
 
-    const forceTimer = setTimeout(() => {
-      this.kill("SIGKILL");
-    }, Math.max(1, disposeMs));
+    const forceTimer = setTimeout(
+      () => {
+        this.kill("SIGKILL");
+      },
+      Math.max(1, disposeMs),
+    );
 
     await Promise.race([exited, sleep(disposeMs + 1_000)]);
     clearTimeout(forceTimer);

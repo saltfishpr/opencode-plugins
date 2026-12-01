@@ -28,10 +28,7 @@ export class AcpSpawnError extends AcpError {
 
 export class AcpInitializeTimeoutError extends AcpError {
   constructor(readonly timeoutMs: number) {
-    super(
-      "ACP_INITIALIZE_TIMEOUT",
-      `ACP initialize did not complete within ${timeoutMs}ms`,
-    );
+    super("ACP_INITIALIZE_TIMEOUT", `ACP initialize did not complete within ${timeoutMs}ms`);
   }
 }
 
@@ -41,11 +38,7 @@ export class AcpTimeoutError extends AcpError {
     readonly timeoutMs: number,
     options?: { cause?: unknown },
   ) {
-    super(
-      "ACP_REQUEST_TIMEOUT",
-      `ACP request "${method}" did not complete within ${timeoutMs}ms`,
-      options,
-    );
+    super("ACP_REQUEST_TIMEOUT", `ACP request "${method}" did not complete within ${timeoutMs}ms`, options);
   }
 }
 
@@ -67,13 +60,9 @@ export class AcpProcessExitedError extends AcpError {
     readonly signal: string | null,
     readonly stderr: string,
   ) {
-    const status =
-      exitCode !== null ? `code ${exitCode}` : signal ? `signal ${signal}` : "unknown status";
+    const status = exitCode !== null ? `code ${exitCode}` : signal ? `signal ${signal}` : "unknown status";
     const tail = stderr.trim();
-    super(
-      "ACP_PROCESS_EXITED",
-      `ACP agent process exited (${status})${tail ? `: ${tail.slice(-2000)}` : ""}`,
-    );
+    super("ACP_PROCESS_EXITED", `ACP agent process exited (${status})${tail ? `: ${tail.slice(-2000)}` : ""}`);
   }
 }
 
@@ -91,10 +80,7 @@ export class AcpDisposedError extends AcpError {
 
 export class AcpUnsupportedCapabilityError extends AcpError {
   constructor(readonly capability: string) {
-    super(
-      "ACP_UNSUPPORTED_CAPABILITY",
-      `The agent or client does not support ${capability}`,
-    );
+    super("ACP_UNSUPPORTED_CAPABILITY", `The agent or client does not support ${capability}`);
   }
 }
 
@@ -123,7 +109,10 @@ export class AcpInvalidHostError extends AcpError {
 }
 
 export class AcpAuthRequiredError extends AcpError {
-  constructor(readonly data?: unknown, message = "The agent requires authentication") {
+  constructor(
+    readonly data?: unknown,
+    message = "The agent requires authentication",
+  ) {
     super("ACP_AUTH_REQUIRED", message);
   }
 }
@@ -161,10 +150,7 @@ export class AcpSessionBusyError extends AcpError {
 
 export class AcpReadOnlySessionError extends AcpError {
   constructor(operation: string) {
-    super(
-      "ACP_READ_ONLY_SESSION",
-      `Subagent sessions are read-only; "${operation}" is not permitted`,
-    );
+    super("ACP_READ_ONLY_SESSION", `Subagent sessions are read-only; "${operation}" is not permitted`);
   }
 }
 
@@ -223,9 +209,7 @@ export function isAuthRequiredError(error: unknown): boolean {
   return (
     error instanceof RequestError &&
     error.code === -32000 &&
-    (error.data === undefined ||
-      error.data === null ||
-      typeof error.data === "object")
+    (error.data === undefined || error.data === null || typeof error.data === "object")
   );
 }
 

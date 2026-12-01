@@ -1,10 +1,4 @@
-import type {
-  ContentBlock,
-  Diff,
-  SessionReference,
-  Terminal,
-  ToolCallContent,
-} from "@agentclientprotocol/sdk";
+import type { ContentBlock, Diff, SessionReference, Terminal, ToolCallContent } from "@agentclientprotocol/sdk";
 
 import type {
   ClientSnapshot,
@@ -52,17 +46,13 @@ function toolCallSessions(content: readonly ToolCallContent[]): SessionReference
     }));
 }
 
-function subagentSnapshot(
-  meta: SubagentMeta,
-  parent: SessionState,
-): SubagentSnapshot {
+function subagentSnapshot(meta: SubagentMeta, parent: SessionState): SubagentSnapshot {
   return {
     sessionId: meta.sessionId,
     title: meta.title,
     description: meta.description,
     cwd: meta.reportedCwd ?? parent.effectiveCwd(),
-    additionalDirectories:
-      meta.reportedAdditionalDirectories ?? parent.effectiveAdditionalDirectories(),
+    additionalDirectories: meta.reportedAdditionalDirectories ?? parent.effectiveAdditionalDirectories(),
     capabilities: meta.capabilities,
     state: meta.state,
   };
@@ -75,10 +65,7 @@ function subagentCapabilities(state: SessionState) {
   return state.parent.subagents.get(state.sessionId)?.capabilities ?? null;
 }
 
-export function buildSessionSnapshot(
-  state: SessionState,
-  clientReady: boolean,
-): SessionSnapshot {
+export function buildSessionSnapshot(state: SessionState, clientReady: boolean): SessionSnapshot {
   const messages: MessageSnapshot[] = state.messages.map((message) => ({
     id: message.id,
     role: message.role,
@@ -113,22 +100,16 @@ export function buildSessionSnapshot(
         },
   );
 
-  const compactions: CompactionSnapshot[] = [...state.compactions.values()].map(
-    (compaction) => ({
-      compactionId: compaction.compactionId,
-      status: compaction.status,
-      summary: compaction.summary ? [...compaction.summary] : null,
-      error: compaction.error,
-    }),
-  );
+  const compactions: CompactionSnapshot[] = [...state.compactions.values()].map((compaction) => ({
+    compactionId: compaction.compactionId,
+    status: compaction.status,
+    summary: compaction.summary ? [...compaction.summary] : null,
+    error: compaction.error,
+  }));
 
-  const subagents: SubagentSnapshot[] = [...state.subagents.values()].map((meta) =>
-    subagentSnapshot(meta, state),
-  );
+  const subagents: SubagentSnapshot[] = [...state.subagents.values()].map((meta) => subagentSnapshot(meta, state));
 
-  const sessionMessages: SessionMessageSnapshot[] = [
-    ...state.sessionMessages.values(),
-  ].map((message) => ({
+  const sessionMessages: SessionMessageSnapshot[] = [...state.sessionMessages.values()].map((message) => ({
     messageId: message.messageId,
     senderSessionId: message.senderSessionId,
     recipientSessionId: message.recipientSessionId,
@@ -138,9 +119,7 @@ export function buildSessionSnapshot(
   }));
 
   const canConfigure =
-    state.kind === "root" &&
-    state.lifecycle === "active" &&
-    (state.hasConfigOptions || state.modes !== null);
+    state.kind === "root" && state.lifecycle === "active" && (state.hasConfigOptions || state.modes !== null);
 
   return Object.freeze({
     sessionId: state.sessionId,
@@ -173,15 +152,8 @@ export function buildSessionSnapshot(
     isPrompting: state.isPrompting,
     agentStatus: state.agentStatus ? { ...state.agentStatus } : null,
     revision: state.revision,
-    canPrompt:
-      clientReady &&
-      state.kind === "root" &&
-      state.lifecycle === "active" &&
-      !state.isPrompting,
-    canCancel:
-      state.kind === "root"
-        ? state.isPrompting
-        : subagentCapabilities(state)?.cancel != null,
+    canPrompt: clientReady && state.kind === "root" && state.lifecycle === "active" && !state.isPrompting,
+    canCancel: state.kind === "root" ? state.isPrompting : subagentCapabilities(state)?.cancel != null,
     canConfigure,
     canClose: state.kind === "root" && state.lifecycle === "active",
   });

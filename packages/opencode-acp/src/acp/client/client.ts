@@ -67,11 +67,7 @@ import { createLogger, type AcpLogger } from "../logger.js";
 import { M } from "../methods.js";
 import { AgentProcess, type ProcessExitInfo } from "../process.js";
 import { loadUnstableProfile, stableProfile, type SdkProfile } from "../sdk/profile.js";
-import {
-  deriveMode,
-  deriveModel,
-  normalizeConfigOptions,
-} from "../session/config.js";
+import { deriveMode, deriveModel, normalizeConfigOptions } from "../session/config.js";
 import { validateSystemPrompt } from "../session/content.js";
 import { AcpSession } from "../session/session.js";
 import { buildClientSnapshot } from "../session/snapshot.js";
@@ -95,13 +91,7 @@ import type {
   SessionOptionsSnapshot,
   SessionStatus,
 } from "../types/public.js";
-import {
-  estimateBytes,
-  mergeEnv,
-  requireAbsolutePath,
-  requireAbsolutePaths,
-  resolveProcessCwd,
-} from "../util.js";
+import { estimateBytes, mergeEnv, requireAbsolutePath, requireAbsolutePaths, resolveProcessCwd } from "../util.js";
 
 interface NormalizedOptions {
   command: string;
@@ -184,9 +174,7 @@ export class AcpClient {
     this.options = normalizeOptions(options);
     this.logger = createLogger(options.logger);
     this.emitter = new TypedEmitter((error) => this.reportListenerError(error));
-    this.experimental = options.experimental?.unstable
-      ? createExperimentalApi(this)
-      : null;
+    this.experimental = options.experimental?.unstable ? createExperimentalApi(this) : null;
   }
 
   get state(): ClientState {
@@ -259,11 +247,7 @@ export class AcpClient {
     if (this.startPromise) {
       return this.startPromise;
     }
-    if (
-      this.clientState === "starting" ||
-      this.clientState === "restarting" ||
-      this.clientState === "disposing"
-    ) {
+    if (this.clientState === "starting" || this.clientState === "restarting" || this.clientState === "disposing") {
       throw new AcpSessionBusyError(`ACP client is ${this.clientState}`);
     }
 
@@ -287,10 +271,7 @@ export class AcpClient {
     return this.disposePromise;
   }
 
-  async authenticate(
-    methodId: string,
-    options?: { force?: boolean },
-  ): Promise<void> {
+  async authenticate(methodId: string, options?: { force?: boolean }): Promise<void> {
     this.requireReady();
     const method = this.authMethodsValue.find((entry) => entry.id === methodId);
     if (!method) {
@@ -349,13 +330,9 @@ export class AcpClient {
         {
           cwd: prepared.cwd,
           mcpServers: prepared.mcpServers,
-          ...(prepared.additionalDirectories
-            ? { additionalDirectories: prepared.additionalDirectories }
-            : {}),
+          ...(prepared.additionalDirectories ? { additionalDirectories: prepared.additionalDirectories } : {}),
           ...(prepared.systemPrompt ? { systemPrompt: prepared.systemPrompt } : {}),
-          ...(prepared.configOptions
-            ? { configOptions: [...prepared.configOptions] }
-            : {}),
+          ...(prepared.configOptions ? { configOptions: [...prepared.configOptions] } : {}),
         },
         { signal },
       ),
@@ -386,13 +363,9 @@ export class AcpClient {
         sessionId: options.sessionId,
         cwd: prepared.cwd,
         mcpServers: prepared.mcpServers,
-        ...(prepared.additionalDirectories
-          ? { additionalDirectories: prepared.additionalDirectories }
-          : {}),
+        ...(prepared.additionalDirectories ? { additionalDirectories: prepared.additionalDirectories } : {}),
         ...(prepared.systemPrompt ? { systemPrompt: prepared.systemPrompt } : {}),
-        ...(prepared.configOptions
-          ? { configOptions: [...prepared.configOptions] }
-          : {}),
+        ...(prepared.configOptions ? { configOptions: [...prepared.configOptions] } : {}),
       });
       session.finishLoading(response);
       this.emitSession("ready", options.sessionId);
@@ -432,13 +405,9 @@ export class AcpClient {
         sessionId: options.sessionId,
         cwd: prepared.cwd,
         mcpServers: prepared.mcpServers,
-        ...(prepared.additionalDirectories
-          ? { additionalDirectories: prepared.additionalDirectories }
-          : {}),
+        ...(prepared.additionalDirectories ? { additionalDirectories: prepared.additionalDirectories } : {}),
         ...(prepared.systemPrompt ? { systemPrompt: prepared.systemPrompt } : {}),
-        ...(prepared.configOptions
-          ? { configOptions: [...prepared.configOptions] }
-          : {}),
+        ...(prepared.configOptions ? { configOptions: [...prepared.configOptions] } : {}),
       });
       session.finishLoading(response);
       this.emitSession("ready", options.sessionId);
@@ -462,9 +431,7 @@ export class AcpClient {
     }
     return this.requestAgent(M.sessionList, {
       ...(options?.cwd !== undefined ? { cwd: options.cwd } : {}),
-      ...(options?.cursor !== undefined && options.cursor !== null
-        ? { cursor: options.cursor }
-        : {}),
+      ...(options?.cursor !== undefined && options.cursor !== null ? { cursor: options.cursor } : {}),
     });
   }
 
@@ -503,10 +470,7 @@ export class AcpClient {
     if (session?.state.lifecycle === "loading") {
       throw new AcpSessionBusyError(`Session "${sessionId}" is still loading`);
     }
-    if (
-      session &&
-      (session.state.lifecycle === "closed" || session.state.lifecycle === "deleted")
-    ) {
+    if (session && (session.state.lifecycle === "closed" || session.state.lifecycle === "deleted")) {
       return;
     }
 
@@ -610,9 +574,7 @@ export class AcpClient {
       child.state.reportedCwd = update.cwd ?? null;
     }
     if (hasOwn(update, "additionalDirectories")) {
-      meta.reportedAdditionalDirectories = update.additionalDirectories
-        ? [...update.additionalDirectories]
-        : null;
+      meta.reportedAdditionalDirectories = update.additionalDirectories ? [...update.additionalDirectories] : null;
       child.state.reportedAdditionalDirectories = update.additionalDirectories
         ? [...update.additionalDirectories]
         : null;
@@ -673,13 +635,9 @@ export class AcpClient {
       sessionId: options.sessionId,
       cwd: prepared.cwd,
       mcpServers: prepared.mcpServers,
-      ...(prepared.additionalDirectories
-        ? { additionalDirectories: prepared.additionalDirectories }
-        : {}),
+      ...(prepared.additionalDirectories ? { additionalDirectories: prepared.additionalDirectories } : {}),
       ...(prepared.systemPrompt ? { systemPrompt: prepared.systemPrompt } : {}),
-      ...(prepared.configOptions
-        ? { configOptions: [...prepared.configOptions] }
-        : {}),
+      ...(prepared.configOptions ? { configOptions: [...prepared.configOptions] } : {}),
     };
 
     const unstableCtx = this.requireUnstableContext(UM.sessionFork);
@@ -710,9 +668,7 @@ export class AcpClient {
   }
 
   /** @internal */
-  async getSessionOptionsUnstable(
-    options: SessionOptionsQuery,
-  ): Promise<SessionOptionsSnapshot> {
+  async getSessionOptionsUnstable(options: SessionOptionsQuery): Promise<SessionOptionsSnapshot> {
     const ctx = this.requireUnstableContext(UM.sessionOptions);
     assertSessionOptionsSupported(this.agentCapabilitiesValue);
 
@@ -721,10 +677,7 @@ export class AcpClient {
       options.additionalDirectories !== undefined
         ? requireAbsolutePaths(options.additionalDirectories, "additionalDirectories")
         : undefined;
-    assertAdditionalDirectoriesSupported(
-      this.agentCapabilitiesValue,
-      additionalDirectories,
-    );
+    assertAdditionalDirectoriesSupported(this.agentCapabilitiesValue, additionalDirectories);
     const supportsAdditionalDirectories = Boolean(
       this.agentCapabilitiesValue?.sessionCapabilities?.additionalDirectories,
     );
@@ -740,8 +693,7 @@ export class AcpClient {
     try {
       const response = await ctx.request(UM.sessionOptions, {
         cwd,
-        ...(additionalDirectories !== undefined &&
-        (additionalDirectories.length > 0 || supportsAdditionalDirectories)
+        ...(additionalDirectories !== undefined && (additionalDirectories.length > 0 || supportsAdditionalDirectories)
           ? { additionalDirectories: [...additionalDirectories] }
           : {}),
         ...(options.sessionId != null ? { sessionId: options.sessionId } : {}),
@@ -749,11 +701,7 @@ export class AcpClient {
       return normalizeSessionOptions(response);
     } catch (error) {
       if (options.sessionId != null) {
-        throw this.mapSessionRequestError(
-          UM.sessionOptions,
-          options.sessionId,
-          error,
-        );
+        throw this.mapSessionRequestError(UM.sessionOptions, options.sessionId, error);
       }
       throw mapRequestError(UM.sessionOptions, error);
     }
@@ -789,11 +737,7 @@ export class AcpClient {
     return this.ctx as unknown as UnstableClientContext;
   }
 
-  private mapSessionRequestError(
-    method: string,
-    sessionId: string,
-    error: unknown,
-  ): AcpError {
+  private mapSessionRequestError(method: string, sessionId: string, error: unknown): AcpError {
     if (error instanceof acp.RequestError && error.code === -32002) {
       return new AcpSessionNotFoundError(sessionId);
     }
@@ -806,9 +750,7 @@ export class AcpClient {
     this.processExitError = null;
 
     try {
-      this.profile = this.options.unstable
-        ? await loadUnstableProfile()
-        : stableProfile;
+      this.profile = this.options.unstable ? await loadUnstableProfile() : stableProfile;
 
       if (this.disposed) {
         throw new AcpDisposedError();
@@ -854,9 +796,7 @@ export class AcpClient {
       const stream = this.profile.createStream(
         Writable.toWeb(processHandle.stdin as unknown as Writable),
         Readable.toWeb(processHandle.stdout as unknown as Readable),
-        this.options.maxMessageBytes !== undefined
-          ? { maxMessageBytes: this.options.maxMessageBytes }
-          : undefined,
+        this.options.maxMessageBytes !== undefined ? { maxMessageBytes: this.options.maxMessageBytes } : undefined,
       );
       const connection = app.connect(stream);
       this.connection = connection;
@@ -876,9 +816,7 @@ export class AcpClient {
               capabilitiesMeta: this.options.capabilitiesMeta,
             }),
             clientInfo: this.options.clientInfo,
-            ...(this.options.initializeMeta
-              ? { _meta: this.options.initializeMeta }
-              : {}),
+            ...(this.options.initializeMeta ? { _meta: this.options.initializeMeta } : {}),
           },
           { timeoutMs: this.options.timeouts.initializeMs },
         );
@@ -890,10 +828,7 @@ export class AcpClient {
       }
 
       if (response.protocolVersion !== this.profile.PROTOCOL_VERSION) {
-        throw new AcpProtocolVersionError(
-          response.protocolVersion,
-          this.profile.PROTOCOL_VERSION,
-        );
+        throw new AcpProtocolVersionError(response.protocolVersion, this.profile.PROTOCOL_VERSION);
       }
       if (this.disposed) {
         throw new AcpDisposedError();
@@ -966,9 +901,7 @@ export class AcpClient {
       throw new AcpSessionBusyError("ACP client is already starting");
     }
     if (this.sessionMap.size > 0 && !force) {
-      throw new AcpSessionBusyError(
-        "Restarting invalidates all sessions; close them first or pass force: true",
-      );
+      throw new AcpSessionBusyError("Restarting invalidates all sessions; close them first or pass force: true");
     }
 
     this.setClientState("restarting");
@@ -1016,14 +949,8 @@ export class AcpClient {
       }
 
       try {
-        const outcome = await handler(
-          params,
-          this.hostContext(params.sessionId, signal, M.requestPermission),
-        );
-        if (
-          outcome.outcome === "selected" &&
-          !params.options.some((option) => option.optionId === outcome.optionId)
-        ) {
+        const outcome = await handler(params, this.hostContext(params.sessionId, signal, M.requestPermission));
+        if (outcome.outcome === "selected" && !params.options.some((option) => option.optionId === outcome.optionId)) {
           this.reportError(
             new AcpRequestError(
               M.requestPermission,
@@ -1044,10 +971,7 @@ export class AcpClient {
     if (readTextFile) {
       app.onRequest(M.fsReadTextFile, async ({ params, signal }) => {
         try {
-          const result = await readTextFile(
-            params,
-            this.hostContext(params.sessionId, signal, M.fsReadTextFile),
-          );
+          const result = await readTextFile(params, this.hostContext(params.sessionId, signal, M.fsReadTextFile));
           return typeof result === "string" ? { content: result } : result;
         } catch (error) {
           throw this.toRequestError(error);
@@ -1059,10 +983,7 @@ export class AcpClient {
     if (writeTextFile) {
       app.onRequest(M.fsWriteTextFile, async ({ params, signal }) => {
         try {
-          const result = await writeTextFile(
-            params,
-            this.hostContext(params.sessionId, signal, M.fsWriteTextFile),
-          );
+          const result = await writeTextFile(params, this.hostContext(params.sessionId, signal, M.fsWriteTextFile));
           return result ?? {};
         } catch (error) {
           throw this.toRequestError(error);
@@ -1074,54 +995,35 @@ export class AcpClient {
     if (terminal) {
       app.onRequest(M.terminalCreate, async ({ params, signal }) => {
         try {
-          return await terminal.create(
-            params,
-            this.hostContext(params.sessionId, signal, M.terminalCreate),
-          );
+          return await terminal.create(params, this.hostContext(params.sessionId, signal, M.terminalCreate));
         } catch (error) {
           throw this.toRequestError(error);
         }
       });
       app.onRequest(M.terminalOutput, async ({ params, signal }) => {
         try {
-          return await terminal.output(
-            params,
-            this.hostContext(params.sessionId, signal, M.terminalOutput),
-          );
+          return await terminal.output(params, this.hostContext(params.sessionId, signal, M.terminalOutput));
         } catch (error) {
           throw this.toRequestError(error);
         }
       });
       app.onRequest(M.terminalWaitForExit, async ({ params, signal }) => {
         try {
-          return await terminal.waitForExit(
-            params,
-            this.hostContext(params.sessionId, signal, M.terminalWaitForExit),
-          );
+          return await terminal.waitForExit(params, this.hostContext(params.sessionId, signal, M.terminalWaitForExit));
         } catch (error) {
           throw this.toRequestError(error);
         }
       });
       app.onRequest(M.terminalKill, async ({ params, signal }) => {
         try {
-          return (
-            (await terminal.kill(
-              params,
-              this.hostContext(params.sessionId, signal, M.terminalKill),
-            )) ?? {}
-          );
+          return (await terminal.kill(params, this.hostContext(params.sessionId, signal, M.terminalKill))) ?? {};
         } catch (error) {
           throw this.toRequestError(error);
         }
       });
       app.onRequest(M.terminalRelease, async ({ params, signal }) => {
         try {
-          return (
-            (await terminal.release(
-              params,
-              this.hostContext(params.sessionId, signal, M.terminalRelease),
-            )) ?? {}
-          );
+          return (await terminal.release(params, this.hostContext(params.sessionId, signal, M.terminalRelease))) ?? {};
         } catch (error) {
           throw this.toRequestError(error);
         }
@@ -1133,13 +1035,8 @@ export class AcpClient {
       app.onRequest(M.elicitationCreate, async ({ params, signal }) => {
         try {
           const sessionId =
-            "sessionId" in params && typeof params.sessionId === "string"
-              ? params.sessionId
-              : undefined;
-          return await elicitation.create(
-            params,
-            this.hostContext(sessionId, signal, M.elicitationCreate),
-          );
+            "sessionId" in params && typeof params.sessionId === "string" ? params.sessionId : undefined;
+          return await elicitation.create(params, this.hostContext(sessionId, signal, M.elicitationCreate));
         } catch (error) {
           throw this.toRequestError(error);
         }
@@ -1171,9 +1068,7 @@ export class AcpClient {
 
   private stageUnknownUpdate(sessionId: string, update: SessionUpdate): void {
     if (this.pendingNewRequests.size === 0) {
-      this.logger.warn(
-        `Received session/update for unknown session "${sessionId}"`,
-      );
+      this.logger.warn(`Received session/update for unknown session "${sessionId}"`);
       return;
     }
 
@@ -1230,10 +1125,7 @@ export class AcpClient {
       this.pendingUpdates.push(...remaining);
     }
 
-    this.pendingUpdateBytes = this.pendingUpdates.reduce(
-      (total, entry) => total + entry.bytes,
-      0,
-    );
+    this.pendingUpdateBytes = this.pendingUpdates.reduce((total, entry) => total + entry.bytes, 0);
   }
 
   /**
@@ -1242,13 +1134,8 @@ export class AcpClient {
    */
   private discardClosedSession(sessionId: string): void {
     const existing = this.sessionMap.get(sessionId);
-    if (
-      existing &&
-      (existing.state.lifecycle === "loading" || existing.state.lifecycle === "active")
-    ) {
-      throw new AcpSessionBusyError(
-        `Session "${sessionId}" is already active on this connection`,
-      );
+    if (existing && (existing.state.lifecycle === "loading" || existing.state.lifecycle === "active")) {
+      throw new AcpSessionBusyError(`Session "${sessionId}" is already active on this connection`);
     }
     if (existing) {
       this.removeSessionTree(sessionId);
@@ -1290,9 +1177,7 @@ export class AcpClient {
       const response = await request(pending.controller.signal);
       if (pending.controller.signal.aborted) {
         const reason = pending.controller.signal.reason;
-        throw reason instanceof AcpError
-          ? reason
-          : new AcpCancelledError();
+        throw reason instanceof AcpError ? reason : new AcpCancelledError();
       }
 
       const state = new SessionState({
@@ -1342,10 +1227,7 @@ export class AcpClient {
       options.additionalDirectories !== undefined
         ? requireAbsolutePaths(options.additionalDirectories, "additionalDirectories")
         : undefined;
-    assertAdditionalDirectoriesSupported(
-      this.agentCapabilitiesValue,
-      additionalDirectories,
-    );
+    assertAdditionalDirectoriesSupported(this.agentCapabilitiesValue, additionalDirectories);
     const supportsAdditionalDirectories = Boolean(
       this.agentCapabilitiesValue?.sessionCapabilities?.additionalDirectories,
     );
@@ -1353,8 +1235,7 @@ export class AcpClient {
     validateSystemPrompt(options.systemPrompt);
     assertSystemPromptSupported(this.agentCapabilitiesValue, options.systemPrompt);
 
-    const configOptions =
-      options.configOptions !== undefined ? [...options.configOptions] : undefined;
+    const configOptions = options.configOptions !== undefined ? [...options.configOptions] : undefined;
     if (configOptions && configOptions.length > 0) {
       if (this.profile?.name !== "unstable") {
         throw new AcpUnstableFeatureError("sessionCapabilities.options");
@@ -1365,8 +1246,7 @@ export class AcpClient {
     return {
       cwd,
       mcpServers,
-      ...(additionalDirectories !== undefined &&
-      (additionalDirectories.length > 0 || supportsAdditionalDirectories)
+      ...(additionalDirectories !== undefined && (additionalDirectories.length > 0 || supportsAdditionalDirectories)
         ? { additionalDirectories }
         : {}),
       ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
@@ -1381,8 +1261,7 @@ export class AcpClient {
     options?: { timeoutMs?: number; signal?: AbortSignal },
   ): Promise<acp.AgentRequestResponsesByMethod[Method]> {
     const timeoutMs = options?.timeoutMs ?? 0;
-    const timeoutSignal =
-      timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+    const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
     const signals: AbortSignal[] = [];
     if (options?.signal) {
       signals.push(options.signal);
@@ -1390,20 +1269,13 @@ export class AcpClient {
     if (timeoutSignal) {
       signals.push(timeoutSignal);
     }
-    const signal =
-      signals.length === 0
-        ? undefined
-        : signals.length === 1
-          ? signals[0]
-          : AbortSignal.any(signals);
+    const signal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
 
     try {
       return await ctx.request(
         method,
         params,
-        signal
-          ? { cancellationSignal: signal, stopWaitingOnCancel: true }
-          : undefined,
+        signal ? { cancellationSignal: signal, stopWaitingOnCancel: true } : undefined,
       );
     } catch (error) {
       if (this.processExitError) {
@@ -1438,11 +1310,7 @@ export class AcpClient {
     }
   }
 
-  private hostContext(
-    sessionId: string | undefined,
-    signal: AbortSignal,
-    method: string,
-  ): HostContext {
+  private hostContext(sessionId: string | undefined, signal: AbortSignal, method: string): HostContext {
     return {
       client: this,
       session: sessionId ? this.sessionMap.get(sessionId) : undefined,
@@ -1456,9 +1324,7 @@ export class AcpClient {
     if (error instanceof acp.RequestError) {
       return error;
     }
-    return acp.RequestError.internalError(
-      error instanceof Error ? error.message : String(error),
-    );
+    return acp.RequestError.internalError(error instanceof Error ? error.message : String(error));
   }
 
   private handleProcessExit(info: ProcessExitInfo): void {
@@ -1536,10 +1402,7 @@ export class AcpClient {
     });
   }
 
-  private emitSession(
-    action: "created" | "ready" | "closed" | "deleted" | "failed",
-    sessionId: string,
-  ): void {
+  private emitSession(action: "created" | "ready" | "closed" | "deleted" | "failed", sessionId: string): void {
     this.emitter.emit({ type: "session", action, sessionId });
     this.touchClient();
   }
@@ -1583,14 +1446,10 @@ function normalizeOptions(options: AcpClientOptions): NormalizedOptions {
     maxStderrBytes: options.maxStderrBytes ?? 64 * 1024,
     maxPendingUpdates: options.maxPendingUpdates ?? 1024,
     maxPendingUpdateBytes: options.maxPendingUpdateBytes ?? 16 * 1024 * 1024,
-    ...(options.maxMessageBytes !== undefined
-      ? { maxMessageBytes: options.maxMessageBytes }
-      : {}),
+    ...(options.maxMessageBytes !== undefined ? { maxMessageBytes: options.maxMessageBytes } : {}),
     logger: options.logger ?? {},
     ...(options.initializeMeta ? { initializeMeta: options.initializeMeta } : {}),
-    ...(options.capabilitiesMeta
-      ? { capabilitiesMeta: options.capabilitiesMeta }
-      : {}),
+    ...(options.capabilitiesMeta ? { capabilitiesMeta: options.capabilitiesMeta } : {}),
     unstable: options.experimental?.unstable === true,
   };
 }

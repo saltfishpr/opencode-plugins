@@ -8,10 +8,7 @@ import type {
   SystemPrompt,
 } from "@agentclientprotocol/sdk";
 
-import {
-  AcpInvalidArgumentError,
-  AcpUnsupportedContentError,
-} from "../errors.js";
+import { AcpInvalidArgumentError, AcpUnsupportedContentError } from "../errors.js";
 import type { PromptInput } from "../types/public.js";
 
 export function normalizePrompt(input: PromptInput): ContentBlock[] {
@@ -24,10 +21,7 @@ export function normalizePrompt(input: PromptInput): ContentBlock[] {
   return [input as ContentBlock];
 }
 
-export function validatePromptContent(
-  blocks: readonly ContentBlock[],
-  capabilities: AgentCapabilities | null,
-): void {
+export function validatePromptContent(blocks: readonly ContentBlock[], capabilities: AgentCapabilities | null): void {
   if (blocks.length === 0) {
     throw new AcpInvalidArgumentError("Prompt must contain at least one content block");
   }
@@ -49,10 +43,7 @@ export function validatePromptContent(
         break;
       case "resource":
         if (!capabilities?.promptCapabilities?.embeddedContext) {
-          throw new AcpUnsupportedContentError(
-            "resource",
-            "promptCapabilities.embeddedContext",
-          );
+          throw new AcpUnsupportedContentError("resource", "promptCapabilities.embeddedContext");
         }
         break;
       default:
@@ -73,9 +64,7 @@ export function validateSystemPrompt(systemPrompt: SystemPrompt | undefined): vo
   }
   for (const block of systemPrompt.content) {
     if (block.type !== "text") {
-      throw new AcpInvalidArgumentError(
-        `systemPrompt only supports text content blocks, received "${block.type}"`,
-      );
+      throw new AcpInvalidArgumentError(`systemPrompt only supports text content blocks, received "${block.type}"`);
     }
   }
 }

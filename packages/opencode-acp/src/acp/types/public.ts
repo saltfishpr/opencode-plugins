@@ -53,25 +53,11 @@ import type { AcpSession } from "../session/session.js";
 
 export type MaybePromise<T> = T | Promise<T>;
 
-export type ClientState =
-  | "idle"
-  | "starting"
-  | "ready"
-  | "restarting"
-  | "disposing"
-  | "disposed"
-  | "failed"
-  | "exited";
+export type ClientState = "idle" | "starting" | "ready" | "restarting" | "disposing" | "disposed" | "failed" | "exited";
 
 export type SessionLifecycle = "loading" | "active" | "closed" | "deleted" | "failed";
 
-export type SessionCloseReason =
-  | "closed"
-  | "deleted"
-  | "disposed"
-  | "process-exited"
-  | "load-failed"
-  | "restarted";
+export type SessionCloseReason = "closed" | "deleted" | "disposed" | "process-exited" | "load-failed" | "restarted";
 
 export interface SessionCloseInfo {
   readonly reason: SessionCloseReason;
@@ -300,58 +286,28 @@ export interface TerminalAuthResult {
 }
 
 export interface AcpHost {
-  permission?: (
-    request: RequestPermissionRequest,
-    ctx: HostContext,
-  ) => MaybePromise<RequestPermissionOutcome>;
+  permission?: (request: RequestPermissionRequest, ctx: HostContext) => MaybePromise<RequestPermissionOutcome>;
 
   fs?: {
-    readTextFile?: (
-      request: ReadTextFileRequest,
-      ctx: HostContext,
-    ) => MaybePromise<string | ReadTextFileResponse>;
-    writeTextFile?: (
-      request: WriteTextFileRequest,
-      ctx: HostContext,
-    ) => MaybePromise<void | WriteTextFileResponse>;
+    readTextFile?: (request: ReadTextFileRequest, ctx: HostContext) => MaybePromise<string | ReadTextFileResponse>;
+    writeTextFile?: (request: WriteTextFileRequest, ctx: HostContext) => MaybePromise<void | WriteTextFileResponse>;
   };
 
   terminal?: {
-    create: (
-      request: CreateTerminalRequest,
-      ctx: HostContext,
-    ) => MaybePromise<CreateTerminalResponse>;
-    output: (
-      request: TerminalOutputRequest,
-      ctx: HostContext,
-    ) => MaybePromise<TerminalOutputResponse>;
-    waitForExit: (
-      request: WaitForTerminalExitRequest,
-      ctx: HostContext,
-    ) => MaybePromise<WaitForTerminalExitResponse>;
-    kill: (
-      request: KillTerminalRequest,
-      ctx: HostContext,
-    ) => MaybePromise<void | KillTerminalResponse>;
-    release: (
-      request: ReleaseTerminalRequest,
-      ctx: HostContext,
-    ) => MaybePromise<void | ReleaseTerminalResponse>;
+    create: (request: CreateTerminalRequest, ctx: HostContext) => MaybePromise<CreateTerminalResponse>;
+    output: (request: TerminalOutputRequest, ctx: HostContext) => MaybePromise<TerminalOutputResponse>;
+    waitForExit: (request: WaitForTerminalExitRequest, ctx: HostContext) => MaybePromise<WaitForTerminalExitResponse>;
+    kill: (request: KillTerminalRequest, ctx: HostContext) => MaybePromise<void | KillTerminalResponse>;
+    release: (request: ReleaseTerminalRequest, ctx: HostContext) => MaybePromise<void | ReleaseTerminalResponse>;
   };
 
   elicitation?: {
-    create: (
-      request: CreateElicitationRequest,
-      ctx: HostContext,
-    ) => MaybePromise<CreateElicitationResponse>;
+    create: (request: CreateElicitationRequest, ctx: HostContext) => MaybePromise<CreateElicitationResponse>;
     complete?: (notification: CompleteElicitationNotification) => void;
     modes?: readonly ("form" | "url")[];
   };
 
-  terminalAuth?: (
-    invocation: TerminalAuthInvocation,
-    ctx: HostContext,
-  ) => MaybePromise<TerminalAuthResult>;
+  terminalAuth?: (invocation: TerminalAuthInvocation, ctx: HostContext) => MaybePromise<TerminalAuthResult>;
 
   notice?: (notice: Notice, ctx: HostContext) => void;
 }

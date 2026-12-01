@@ -40,10 +40,10 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 
 ### 一键安装全部插件（从 Git 源码）
 
-根目录的 [`install.sh`](./install.sh) 会把仓库克隆到 OpenCode 配置目录，安装依赖并构建，然后把 `packages/` 下的每个插件软链到全局插件目录。重复执行会拉取指定分支的最新代码并重新构建。
+[`install-plugins.sh`](./scripts/install-plugins.sh) 会把仓库克隆到 OpenCode 配置目录，安装依赖并构建，然后把 `packages/` 下的每个插件软链到全局插件目录。重复执行会拉取指定分支的最新代码并重新构建。
 
 ```bash
-./install.sh
+./scripts/install-plugins.sh
 ```
 
 常用参数：

@@ -1,0 +1,44 @@
+{
+  "name": "@saltfishpr/opencode-acp",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Expose external ACP agents as OpenCode providers",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saltfishpr/opencode-plugins.git",
+    "directory": "packages/opencode-acp"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "typecheck": "tsc --noEmit",
+    "prepack": "pnpm run build"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "catalog:",
+    "@ai-sdk/provider": "catalog:",
+    "@opencode/plugin": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@kobalte/core": "catalog:",
+    "@types/node": "catalog:",
+    "solid-js": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plugin-solid": "catalog:"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "@saltfishpr/opencode-deepseek-websearch",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OpenCode plugin that connects the built-in websearch tool to the DeepSeek Search API.",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saltfishpr/opencode-plugins.git",
+    "directory": "packages/opencode-deepseek-websearch"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode/plugin": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

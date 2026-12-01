@@ -1,6 +1,6 @@
 {
   "name": "@saltfishpr/opencode-project-sessions",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "A project-grouped session navigator for OpenCode Desktop.",
   "license": "MIT",

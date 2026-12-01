@@ -1,6 +1,6 @@
 {
   "name": "@saltfishpr/opencode-acp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Expose external ACP agents as OpenCode providers",
   "license": "MIT",

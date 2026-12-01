@@ -38,6 +38,5 @@
 
 - 单次构建：`pnpm --filter @saltfishpr/opencode-acp build`。开发时使用上面的监听构建。
 - `src/index.ts` 由 OpenCode 直接加载，无需预打包。
-- 提交构建后的 `dist/gui-experimental.cjs`：从 Git 安装和本地目录加载都会直接使用它。
 - 发布前使用安装后的包验证，不要只测试本地目录副本。`prepack` 会在发布前自动构建。
 - 发布由仓库根目录的 changesets 流程完成，不要在本机直接 `npm publish`。

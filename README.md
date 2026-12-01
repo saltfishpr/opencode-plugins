@@ -24,6 +24,27 @@ opencode plugin add @saltfishpr/opencode-footer@latest
 
 `@latest` 会跟随最新版本自动更新；需要固定版本时改用 `@0.1.0` 这样的精确版本。Desktop 只从内置的本地服务器加载插件界面，因此即使只在本机使用，也要把它加到全局配置。
 
+## 从源码使用
+
+插件通过 npm 分发，仓库不包含构建产物。想使用未发布的代码时，clone 后本地构建：
+
+```bash
+git clone https://github.com/saltfishpr/opencode-plugins.git
+cd opencode-plugins
+pnpm install
+pnpm build
+```
+
+需要 Node 22.12 或更高，以及 pnpm 11。构建完成后，把要用的包目录绝对路径加进全局 `~/.config/opencode/opencode.json(c)`：
+
+```jsonc
+{
+  "plugins": ["/absolute/path/to/opencode-plugins/packages/opencode-footer"],
+}
+```
+
+Desktop 通过包的 `exports` 读取 `dist/gui-experimental.cjs`，所以源码改动后需要重新构建；调试时用 `pnpm --filter <包名> dev` 保持监听构建。
+
 ## 开发
 
 ```bash
@@ -31,20 +52,6 @@ pnpm install
 pnpm typecheck
 pnpm build
 pnpm format
-```
-
-本地调试单个插件时，把包目录的绝对路径加入全局 `~/.config/opencode/opencode.json(c)` 的 `plugins` 数组：
-
-```jsonc
-{
-  "plugins": ["/Users/you/repos/opencode-plugins/packages/opencode-footer"],
-}
-```
-
-GUI 插件改动后运行监听构建，Desktop 中的界面会随之刷新：
-
-```bash
-pnpm --filter @saltfishpr/opencode-footer dev
 ```
 
 ## 结构
@@ -61,8 +68,15 @@ packages/
 ```
 
 - 共享依赖版本固定在 `pnpm-workspace.yaml` 的 `catalog` 中，升级依赖只改这一处。
-- 每个包的 `dist/gui-experimental.cjs` 纳入版本控制；CI 会检查构建产物与源码一致。
 - 插件 id 与包名解耦：server 入口在 `Plugin.define` 中显式声明 id；footer、navigation-rail、project-sessions 原本只有 GUI 入口，额外提供一个只声明 id 的 server 入口来保持 id 稳定。改包名不会影响设置键和命令 id。
+
+## 升级 OpenCode 依赖
+
+`@opencode/plugin` 和 `@opencode/client` 的版本固定在根目录 `pnpm-workspace.yaml` 的 `catalog` 中，其他共享依赖也在同一个 `catalog` 里。升级步骤：
+
+1. 修改 `catalog` 中的版本号，运行 `pnpm install` 更新 lockfile。
+2. 运行 `pnpm typecheck` 和 `pnpm build` 确认构建通过。
+3. 用目标版本的 OpenCode 验证受影响的插件入口（server、GUI、TUI）。
 
 ## 发布
 

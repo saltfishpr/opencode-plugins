@@ -1,6 +1,6 @@
 # opencode-acp
 
-在 OpenCode Desktop 中接入外部 ACP agent。选中对应 agent 提供的模型后，对话、思考和工具执行都在 agent 自身环境中完成，OpenCode 负责展示流式回复、工具卡片、代码 diff、权限审批和会话历史。
+在 OpenCode Desktop 中接入外部 ACP（Agent Client Protocol）agent。选中对应 agent 提供的模型后，对话、思考和工具执行都在 agent 自身环境中完成，OpenCode 负责展示流式回复、工具卡片、代码 diff、权限审批和会话历史。
 
 内置 **Antigravity**（`agy`）预设，也支持添加任意自定义 ACP agent。
 
@@ -52,16 +52,16 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 
 - 像普通对话一样输入内容并发送。
 - 支持粘贴或上传图片、音频和文件附件：
-  - 图片和音频是否可用取决于所选 agent 与模型的能力；单张图片上限 5 MB，单段音频上限 20 MB，超出或不支持时会被忽略并在回复中提示。
+  - 图片和音频是否可用取决于所选 agent 与模型的能力；单张图片上限 5 MB，单段音频上限 20 MB，超出或不支持时插件会忽略，并在回复中提示。
   - 本地文本文件在 1 MB 以内且 agent 支持时会自动附带内容，其余文件以链接方式传递。
 - 如果 agent 回复中包含图片或音频，文件会保存在服务器临时目录中，回复正文会列出文件路径。
 
 ### 工具执行、审批与中断
 
 - 命令执行、文件修改等操作由 agent 在其自身环境中完成，OpenCode 负责展示工具卡片与 diff。
-- OpenCode 还会显示 agent 提供的通知、计划清单和上下文压缩摘要；agent 需要补充输入时会弹出表单。
+- OpenCode 还会显示 agent 提供的通知、计划清单和上下文压缩摘要；agent 需要补充输入时，由 OpenCode 弹出表单。
 - OpenCode 自带的 revert / snapshot 对远端 agent 的文件修改无效，需要回退改动时请使用 `git`。
-- 需要确认的操作会弹出权限卡片：
+- OpenCode 会为需要确认的操作弹出权限卡片：
   - **允许一次**：仅放行当前这次操作。
   - **始终允许**：放行当前操作，并记住该项目的同类规则，后续相同请求不再弹窗。
   - **拒绝**：拒绝当前操作并中断本轮回复。
@@ -71,7 +71,7 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 
 - 当前会话使用 ACP 模型时，输入 `/` 会列出该 agent 报告的命令，格式为 `/acp:<name>`（例如 `/acp:web`）。
 - 直接执行 `/acp:<name> [参数]` 即可把原始 `/<name> [参数]` 发给 agent。带参数的命令会保留 `/` 后的全部文本。
-- 命令由 agent 在会话中报告；新会话在 agent 报告命令后出现。在输入框切换模型后，发送下一条消息时，斜杠命令和 ACP 菜单才会按新模型更新。
+- 命令由 agent 在会话中报告；新会话在 agent 报告命令后出现。在输入框切换模型后，斜杠命令和 ACP 菜单不会立即更新；发送下一条消息时，才按新模型更新。
 - 与 OpenCode 内置命令重名时同样使用 `/acp:<name>`，例如 `/acp:compact`。
 - 旧版的 `/acp <命令>` 转发写法已移除；请统一使用 `/acp:<命令>`。
 

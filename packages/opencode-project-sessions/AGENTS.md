@@ -6,7 +6,6 @@
 
 - 使用 pnpm 安装依赖。运行 `pnpm run dev` 监听 `src/` 变更并重新构建；本地目录加载的插件在重新构建后自动重载。
 - 源码变更后运行 `pnpm run typecheck` 和 `pnpm run build`。文档变更后核对描述与源码一致。
-- `dist/gui-experimental.cjs` 已纳入版本控制，供本地目录安装直接使用。通过构建更新产物，不直接编辑产物；提交源码时包含对应产物。
 - 提交前检查 `git diff --check`。未经用户要求，不新增单元测试。
 
 ## OpenCode 集成
@@ -14,7 +13,7 @@
 当前依赖 OpenCode 2.4.x 的 experimental GUI plugin API。升级依赖或调整集成时，先核实目标版本的 API；官方文档入口为 <https://opencode.ai/docs/build/plugins/gui>。
 
 - 插件 id 为 `opencode-project-sessions`，命令、快捷键和 store 都以它为前缀；GUI 入口不声明 id。
-- 插件只有 GUI 入口，不添加 server 入口或额外认证流程。查询使用 `ctx.servers.get(id).client`，复用 Desktop 已认证的连接。
+- 插件有 server 和 GUI 两个入口；server 入口只声明 id，不添加额外认证流程。查询使用 `ctx.servers.get(id).client`，复用 Desktop 已认证的连接。
 - 入口按钮注册在 `session.header`，排序值为 `30`，位于内置“摘要”的 `20` 之后；主页通过命令面板和快捷键访问。
 - 命令 ID 为 `opencode-project-sessions.open`。通过 `Command.bind` 提供默认快捷键，用户设置优先；Tooltip 通过 `ctx.keybinds.keybind` 读取生效值。
 - 中文语言键使用 `zh`，英文使用 `en`。宿主按语言键精确匹配，`zh-CN` 会导致简体中文界面回退英文。用户可见文案通过 `ctx.t` 获取。

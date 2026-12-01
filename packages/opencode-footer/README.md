@@ -15,7 +15,7 @@ OpenCode Desktop 插件，在窗口底部左侧显示当前会话的连接状态
 | pwd         | 会话工作区根目录的绝对路径，位于 `$HOME` 下时折叠为 `~` | `MountedSession.directory`               |
 | 分支        | 当前 Git 分支，前面带分支图标                           | server 同步的 VCS 数据                   |
 
-- 首页和新建会话页不显示：这些页面在 composer 旁已经展示项目、路径和分支。
+- 首页和新建会话页不显示：这些页面在输入框（composer）旁已经展示项目、路径和分支。
 - 非 Git 仓库或分支尚未加载时隐藏分支段。
 - 路径过长时显示省略号。
 
@@ -55,5 +55,5 @@ pnpm dev     # 监听变更并重新构建，Desktop 中的界面随之刷新
 ## 限制
 
 - 需要 OpenCode Desktop 2.3.0 或更高版本（当前按 2.4.x 构建）；GUI 插件 API 目前仍标记为 experimental。
-- 分支来自 server 的同步 VCS 数据，仓库外的 `git switch` 依赖 server 推送 `vcs.branch.updated`；若分支未及时更新，切换一次会话即可触发重新同步。
-- 插件只覆盖 GUI，不包含 server 或 TUI 部分。
+- 分支来自 server 的同步 VCS 数据。在 OpenCode 之外执行 `git switch` 后，分支更新依赖 server 推送 `vcs.branch.updated`；若分支未及时更新，切换一次会话即可触发重新同步。
+- 插件只提供 GUI 界面，不包含 TUI 部分。

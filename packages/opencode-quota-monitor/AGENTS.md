@@ -50,7 +50,7 @@ interface Provider {
 
 同一个 provider 可以根据凭据支持不同计费模式。认证方式与计费模式相互独立，例如 Copilot 的 key 查询订阅额度。
 
-缺失或无效的数据由 `parse` 返回 `undefined`；该值表示无数据，与 0 区分。不支持该 provider、没有可用凭据或解析为空时 RPC 返回 `null`；凭据读取、HTTP、超时或网络失败返回 `unavailable` 错误，`data.reason` 为 `credential`、`http`、`timeout` 或 `network`。GUI 保留上次成功快照并在 tooltip 标记失败。RPC 在成功解析后添加 `updatedAt`。`resetsAt` 和 `updatedAt` 均为毫秒级 Unix 时间戳。
+缺失或无效的数据由 `parse` 返回 `undefined`；该值表示无数据，与 0 区分。不支持该 provider、没有可用凭据或解析为空时，RPC 返回 `null`。凭据读取、HTTP、超时或网络失败时，RPC 返回 `unavailable` 错误，`data.reason` 为 `credential`、`http`、`timeout` 或 `network`。GUI 保留上次成功快照并在 tooltip 标记失败。RPC 在成功解析后添加 `updatedAt`。`resetsAt` 和 `updatedAt` 均为毫秒级 Unix 时间戳。
 
 新增 provider 时，实现 `Provider` 并加入 `src/providers.ts` 的 `providers` 数组，RPC 和 GUI 自动适配。上游 usage 接口变更时，更新对应实现。
 

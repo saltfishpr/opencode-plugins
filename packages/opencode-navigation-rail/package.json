@@ -37,8 +37,5 @@
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plugin-solid": "catalog:"
-  },
-  "engines": {
-    "node": "^20.19.0 || >=22.12.0"
   }
 }

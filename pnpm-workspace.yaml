@@ -20,3 +20,9 @@ catalog:
 
 allowBuilds:
   esbuild: true
+
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - "@types/estree@1.0.11"
+  - "@types/node@22.20.7"
+minimumReleaseAgeExcludePrune: true

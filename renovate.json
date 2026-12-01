@@ -1,0 +1,15 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":maintainLockFilesWeekly"],
+  "minimumReleaseAge": "1 day",
+  "packageRules": [
+    {
+      "matchPackageNames": ["@opencode/client", "@opencode/plugin"],
+      "groupName": "OpenCode SDK"
+    },
+    {
+      "matchPackageNames": ["solid-js", "vite-plugin-solid", "@kobalte/core", "@opentui/core", "@opentui/solid"],
+      "groupName": "Solid UI"
+    }
+  ]
+}

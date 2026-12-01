@@ -27,7 +27,7 @@ import type {
   SessionSubagentView,
   SetSessionOptionInput,
 } from "./rpc.js";
-import { readStoredAcpMetadata, type ResolvedAcpSessionMetadata } from "./session-metadata.js";
+import { readAcpMetadata, type AcpSessionMetadata } from "./session-metadata.js";
 
 /** Latest ACP title per OpenCode session, bounded so abandoned sessions do not leak. */
 export class SessionTitles {
@@ -76,29 +76,11 @@ export async function syncAcpTitle(
 }
 
 /**
- * Parses `metadata.acp`. Older sessions have no `cwd`; the OpenCode session's
- * own directory is the only safe substitute.
- */
-export function readAcpMetadata(metadata: unknown, fallbackCwd?: string): ResolvedAcpSessionMetadata | undefined {
-  const stored = readStoredAcpMetadata(metadata);
-  if (stored === undefined) return undefined;
-
-  const cwd = stored.cwd ?? fallbackCwd;
-  if (cwd === undefined) return undefined;
-
-  return { ...stored, cwd };
-}
-
-/**
  * Writes `metadata.acp`, keeping the fields the caller omits. OpenCode's
  * `session.update` replaces `metadata` wholesale, so the current value has to be
  * merged first.
  */
-export async function writeAcpMetadata(
-  ctx: Plugin.Context,
-  sessionID: string,
-  acp: ResolvedAcpSessionMetadata,
-): Promise<void> {
+export async function writeAcpMetadata(ctx: Plugin.Context, sessionID: string, acp: AcpSessionMetadata): Promise<void> {
   const info = await ctx.session.get({ sessionID });
   const previous = readAcpMetadata(info.metadata);
   // Only the same binding may keep the fields the caller omits.
@@ -186,7 +168,7 @@ export class SessionService {
           continue;
         }
 
-        const acp = readAcpMetadata(info.metadata, info.location.directory);
+        const acp = readAcpMetadata(info.metadata);
         if (acp === undefined) continue;
 
         const client = this.agents.get(acp.agent)?.client;
@@ -251,8 +233,7 @@ export class SessionService {
       return { status: "unavailable" };
     }
 
-    const fallbackCwd = info.location.directory;
-    const acp = readAcpMetadata(info.metadata, fallbackCwd);
+    const acp = readAcpMetadata(info.metadata);
     const agentID = acp?.agent ?? info.model?.providerID;
     if (agentID === undefined) return { status: "notAcp" };
 
@@ -426,7 +407,7 @@ export class SessionService {
       return empty("unavailable");
     }
 
-    const acp = readAcpMetadata(info.metadata, info.location.directory);
+    const acp = readAcpMetadata(info.metadata);
     const agentID = acp?.agent ?? info.model?.providerID;
     if (agentID === undefined) return empty("notAcp");
 
@@ -618,7 +599,7 @@ async function storedMode(ctx: Plugin.Context, input: RebuildSessionInput): Prom
 
   try {
     const info = await ctx.session.get({ sessionID: input.sessionID });
-    const acp = readAcpMetadata(info.metadata, input.cwd);
+    const acp = readAcpMetadata(info.metadata);
     if (acp === undefined || acp.agent !== input.agentID || acp.session !== input.acpSessionID) return undefined;
     return acp.mode;
   } catch (error) {

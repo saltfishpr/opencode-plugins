@@ -137,14 +137,19 @@ export type SessionMetaInput = z.infer<typeof SessionMetaInputSchema>;
 const SessionMetaStatusSchema = z.enum(["ok", "notAcp", "unbound", "unavailable"]);
 export type SessionMetaStatus = z.infer<typeof SessionMetaStatusSchema>;
 
-const SessionMetaViewSchema = z.strictObject({
-  status: SessionMetaStatusSchema,
-  agentID: z.string().optional(),
-  acpSessionID: z.string().optional(),
-  cwd: z.string().optional(),
-  localUpdatedAt: z.string().optional(),
-  remoteUpdatedAt: z.string().optional(),
-});
+const SessionMetaViewSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("ok"),
+    agentID: z.string(),
+    acpSessionID: z.string(),
+    cwd: z.string(),
+    localUpdatedAt: z.string().optional(),
+    remoteUpdatedAt: z.string().optional(),
+  }),
+  z.strictObject({ status: z.literal("unbound"), agentID: z.string() }),
+  z.strictObject({ status: z.literal("notAcp") }),
+  z.strictObject({ status: z.literal("unavailable") }),
+]);
 export type SessionMetaView = z.infer<typeof SessionMetaViewSchema>;
 
 const RebuildSessionInputSchema = z.strictObject({

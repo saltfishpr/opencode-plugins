@@ -1,11 +1,11 @@
 import type { MountedSession } from "@opencode/plugin/gui";
-import { readStoredAcpMetadata, type StoredAcpMetadata } from "../../session-metadata.js";
+import { readAcpMetadata, type AcpSessionMetadata } from "../../session-metadata.js";
 
 /** The package a provider uses when it is backed by this plugin. */
 export const ACP_PACKAGE = "aisdk:acp";
 
 /** Reads `metadata.acp` from the loaded session, if the server bound it to an ACP session. */
-export function acpMetadataOf(session: MountedSession): StoredAcpMetadata | undefined {
+export function acpMetadataOf(session: MountedSession): AcpSessionMetadata | undefined {
   let metadata: unknown;
   try {
     metadata = session.server.data.session.get(session.id)?.metadata;
@@ -13,7 +13,7 @@ export function acpMetadataOf(session: MountedSession): StoredAcpMetadata | unde
     return undefined;
   }
 
-  return readStoredAcpMetadata(metadata);
+  return readAcpMetadata(metadata);
 }
 
 /**

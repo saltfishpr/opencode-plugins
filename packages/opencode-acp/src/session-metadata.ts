@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** Optional fields tolerate any stored value; one bad field must not discard the whole binding. */
+/** `updatedAt` and `mode` are optional; a stored value of another type reads as absent. */
 const optionalText = z
   .unknown()
   .transform((value) => (typeof value === "string" && value.length > 0 ? value : undefined))
@@ -11,7 +11,7 @@ const AcpMetadataSchema = z
     agent: z.string().min(1),
     /** Session ID in ACP. */
     session: z.string().min(1),
-    cwd: optionalText,
+    cwd: z.string().min(1),
     updatedAt: optionalText,
     mode: optionalText,
   })
@@ -19,13 +19,9 @@ const AcpMetadataSchema = z
 
 const MetadataSchema = z.object({ acp: AcpMetadataSchema.optional() });
 
-export type StoredAcpMetadata = z.infer<typeof AcpMetadataSchema>;
+export type AcpSessionMetadata = z.infer<typeof AcpMetadataSchema>;
 
-export interface ResolvedAcpSessionMetadata extends StoredAcpMetadata {
-  readonly cwd: string;
-}
-
-export function readStoredAcpMetadata(metadata: unknown): StoredAcpMetadata | undefined {
+export function readAcpMetadata(metadata: unknown): AcpSessionMetadata | undefined {
   const parsed = MetadataSchema.safeParse(metadata);
   return parsed.success ? parsed.data.acp : undefined;
 }

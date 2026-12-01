@@ -1,7 +1,7 @@
 import { createKeyed, type MountedSession, type ServerRef } from "@opencode/plugin/gui";
 import { createEffect, createSignal, on, onCleanup } from "solid-js";
 import { AcpRpc, type RebuildSessionResult, type SessionMetaView } from "../rpc.js";
-import { readStoredAcpMetadata } from "../session-metadata.js";
+import { readAcpMetadata } from "../session-metadata.js";
 import type { GuiContext } from "./definition.js";
 import { retryUnavailable, rpcFailure, waitForLocation } from "./shared/location.js";
 import { acpMetadataOf, isAcpSession } from "./shared/session.js";
@@ -165,7 +165,7 @@ export function createSessionHydrator(ctx: GuiContext): SessionHydrator {
       server: session.server,
       agentID: meta.agent,
       acpSessionID: meta.session,
-      cwd: meta.cwd ?? session.directory,
+      cwd: meta.cwd,
       replaceSession: session,
     });
   };
@@ -240,7 +240,7 @@ export function createSessionHydrator(ctx: GuiContext): SessionHydrator {
 
     if (signal.aborted) return;
     // A session that has not sent its first ACP message has no binding yet.
-    if (meta.status !== "ok" || meta.agentID === undefined || meta.acpSessionID === undefined) return;
+    if (meta.status !== "ok") return;
     if (session.server.data.session.status(session.id) === "running") return;
 
     const record = hydrated.get(session.key);
@@ -255,7 +255,7 @@ export function createSessionHydrator(ctx: GuiContext): SessionHydrator {
       server: session.server,
       agentID: meta.agentID,
       acpSessionID: meta.acpSessionID,
-      cwd: meta.cwd ?? session.directory,
+      cwd: meta.cwd,
       replaceSession: session,
       signal,
     });
@@ -450,7 +450,7 @@ function sessionError(ctx: GuiContext, code: string): string {
 }
 
 function matchesProjection(metadata: unknown, agentID: string, acpSessionID: string): boolean {
-  const acp = readStoredAcpMetadata(metadata);
+  const acp = readAcpMetadata(metadata);
   return acp?.agent === agentID && acp.session === acpSessionID;
 }
 

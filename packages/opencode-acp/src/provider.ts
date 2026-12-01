@@ -17,7 +17,8 @@ import type { AcpClient, AcpSession, ConfigOption } from "./acp/index.js";
 import { applySessionMode, selectConfigOption, type AgentManager } from "./agents.js";
 import type { TurnContext } from "./interaction/permission.js";
 import { logDebug, logInfo, logWarn } from "./log.js";
-import { readAcpMetadata, restoreSessionMode, syncAcpTitle, writeAcpMetadata, type SessionTitles } from "./sessions.js";
+import { readAcpMetadata } from "./session-metadata.js";
+import { restoreSessionMode, syncAcpTitle, writeAcpMetadata, type SessionTitles } from "./sessions.js";
 import { buildResourceBlocks, lastUserPrompt, PromptFiles, type ResourceBlocks } from "./projector/media.js";
 import { EMPTY_USAGE, explainAcpError } from "./projector/model.js";
 import { streamSessionTurn, toStream } from "./projector/stream.js";
@@ -276,7 +277,7 @@ async function* run(
 
   // Rebuilds lock the ACP session, so turns must use the same key to exclude
   // each other.
-  const lockKey = readAcpMetadata(info.metadata, info.location.directory)?.session ?? sessionID;
+  const lockKey = readAcpMetadata(info.metadata)?.session ?? sessionID;
   const lock = deps.agents.lock(deps.agentID, lockKey);
   if (lock === undefined) {
     yield* say("ACP agent 配置正在更新或已停用，请重新选择可用的模型后重试。");
@@ -466,7 +467,7 @@ async function resolveSession(
   metadata: unknown,
   deps: TurnDeps,
 ): Promise<{ session: AcpSession; warning?: string }> {
-  const stored = readAcpMetadata(metadata, cwd);
+  const stored = readAcpMetadata(metadata);
   if (stored !== undefined && stored.agent === deps.agentID && stored.cwd === cwd) {
     const existing = client.getSession(stored.session);
     if (existing?.getSnapshot().lifecycle === "active") return { session: existing };

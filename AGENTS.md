@@ -27,7 +27,8 @@ pnpm --filter @saltfishpr/opencode-footer dev
 
 - 影响已发布包的行为变更，提交 PR 时附带 changeset：`pnpm changeset`。
 - 版本和 CHANGELOG 由 changesets 维护，不要手动改 `package.json` 的 version。
-- 发布由 `.github/workflows/release.yml` 完成，不要在本机直接 `npm publish`。
+- 发布由 `.github/workflows/release.yml` 通过 npm trusted publishing（OIDC）完成，仓库不保存 npm token。trusted publisher 的 workflow 文件名必须是 `release.yml`。
+- 只有新包的首次 bootstrap 需要在本机交互式登录后手动 `pnpm publish`；之后的版本不要在本机发布。
 
 ## 约定
 

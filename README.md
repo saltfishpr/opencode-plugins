@@ -66,10 +66,42 @@ packages/
 
 ## 发布
 
-使用 [changesets](https://github.com/changesets/changesets) 管理版本和发布：
+使用 [changesets](https://github.com/changesets/changesets) 管理版本，发布通过 npm [trusted publishing](https://docs.npmjs.com/trusted-publishers)（OIDC）完成，仓库不保存 npm token。
+
+首次发布时每个包只需 bootstrap 一次，因为 npm 只允许给已经存在的包配置 trusted publisher：
+
+1. 在本机登录 npm（需要开启 2FA）：
+
+   ```bash
+   npm login --registry=https://registry.npmjs.org
+   ```
+
+2. 在仓库根目录逐包发布 `0.1.0`：
+
+   ```bash
+   for dir in packages/*; do (cd "$dir" && pnpm publish --access public --no-git-checks); done
+   ```
+
+3. 为每个包配置 trusted publisher（需要 npm >= 11.15.0）：
+
+   ```bash
+   npm install -g npm@^11.15.0
+   for pkg in opencode-acp opencode-deepseek-websearch opencode-footer opencode-navigation-rail opencode-project-sessions opencode-quota-monitor opencode-tokenspeed; do
+     npm trust github "@saltfishpr/$pkg" \
+       --file release.yml \
+       --repo saltfishpr/opencode-plugins \
+       --allow-publish \
+       --registry https://registry.npmjs.org \
+       --yes
+   done
+   ```
+
+   新建的 trusted publisher 配置必须在 2 天内完成第一次 OIDC 发布，否则会过期。配置完成后尽快发一个 changeset 并合并 Version Packages PR。
+
+之后的日常发布：
 
 1. 改完代码后运行 `pnpm changeset`，选择受影响的包、版本类型并写变更说明。
 2. 合并 PR 后，Release workflow 自动创建 Version Packages PR，更新版本号和 `CHANGELOG.md`。
-3. 合并该 PR，workflow 把版本号变化的包发布到 npm，并打 git tag。
+3. 合并该 PR，workflow 通过 OIDC 把版本号变化的包发布到 npm，并打 git tag。
 
-首次发布前需要在仓库设置中添加 `NPM_TOKEN`（npm Automation token）。发布使用 npm provenance，仓库需要是 public。
+OIDC 发布会在 public 仓库中自动生成 npm provenance。`release.yml` 里的 bootstrap 检查会在有包尚未发布时跳过发布步骤，避免首次配置前反复失败。

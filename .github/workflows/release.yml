@@ -16,8 +16,6 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6.1.1
@@ -29,11 +27,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
-      - name: Note missing npm token
-        if: env.NPM_TOKEN == ''
-        run: echo "::notice::NPM_TOKEN is not configured; skipping the changesets release step."
+      - name: Check packages are bootstrapped
+        id: bootstrap
+        run: |
+          ready=true
+          for dir in packages/*; do
+            name=$(node -p "require('./$dir/package.json').name")
+            if ! npm view "$name" version >/dev/null 2>&1; then
+              echo "::notice::$name is not published yet; skipping the release step."
+              ready=false
+            fi
+          done
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
       - uses: changesets/action@v2.1.2
-        if: env.NPM_TOKEN != ''
+        if: steps.bootstrap.outputs.ready == 'true'
         with:
           version-script: pnpm changeset version
           publish-script: pnpm changeset publish
@@ -41,5 +48,4 @@ jobs:
           pr-title: "chore: release packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: true

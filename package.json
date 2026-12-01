@@ -16,6 +16,6 @@
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",
-    "prettier": "catalog:"
+    "prettier": "3.10.1"
   }
 }

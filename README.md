@@ -67,7 +67,7 @@ packages/
   opencode-tokenspeed/
 ```
 
-- 共享依赖版本固定在 `pnpm-workspace.yaml` 的 `catalog` 中，升级依赖只改这一处。
+- `pnpm-workspace.yaml` 的 `catalog` 统一管理公共依赖（多个包共用、宿主提供、需要跨包对齐的运行时依赖）的版本，升级时只改一处；包内专用的集成依赖和工具写在该包的 `package.json`。
 - 插件 id 与包名解耦：server 入口在 `Plugin.define` 中显式声明 id；footer、navigation-rail、project-sessions 原本只有 GUI 入口，额外提供一个只声明 id 的 server 入口来保持 id 稳定。改包名不会影响设置键和命令 id。
 
 ## 升级 OpenCode 依赖

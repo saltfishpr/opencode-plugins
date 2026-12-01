@@ -28,13 +28,13 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "catalog:",
-    "@ai-sdk/provider": "catalog:",
+    "@agentclientprotocol/sdk": "2.12.0",
+    "@ai-sdk/provider": "3.0.8",
     "@opencode/plugin": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@kobalte/core": "catalog:",
+    "@kobalte/core": "0.13.13",
     "@types/node": "catalog:",
     "solid-js": "catalog:",
     "typescript": "catalog:",

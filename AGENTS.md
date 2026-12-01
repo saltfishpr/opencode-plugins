@@ -18,7 +18,7 @@ pnpm --filter @saltfishpr/opencode-footer dev
 ## 结构
 
 - `packages/*` 是独立发布的包，包名统一为 `@saltfishpr/opencode-*`。不要修改包名或插件 id，二者都影响用户的配置、设置键和命令 id。
-- 共享依赖版本只写在 `pnpm-workspace.yaml` 的 `catalog` 中，包的 `package.json` 使用 `"catalog:"`。不要在包内写具体版本号。
+- `catalog` 统一管理公共依赖的版本：多个包共用的依赖、由 OpenCode 宿主提供的依赖（如 `@opencode/*`、`@opentui/*`、`effect`），以及需要跨包对齐的通用运行时依赖（如 `zod`）。包内专用的集成依赖和工具直接写在该包的 `package.json`。
 - footer、navigation-rail、project-sessions 原本只有 GUI 入口，现在额外提供一个只声明 id 的 server 入口。该入口不要添加任何逻辑。
 - 包的 `exports`、`files`、`publishConfig` 决定发布内容，修改时同时确认 GUI 入口和 server 入口都能被打包。
 

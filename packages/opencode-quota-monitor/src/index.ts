@@ -1,7 +1,7 @@
 import { Plugin, type Credential } from "@opencode/plugin";
 import { providers } from "./providers";
 import { Quota } from "./rpc";
-import type { QuotaSnapshot, UsageRequest } from "./types";
+import type { UsageRequest } from "./types";
 
 const USER_AGENT = "opencode-quota-monitor";
 
@@ -10,7 +10,7 @@ export default Plugin.define({
   async setup(ctx) {
     const registration = await ctx.rpc.register(Quota, {
       async read(input, { signal, error }) {
-        const { providerID } = input as { providerID: string };
+        const { providerID } = input;
         const provider = providers.find((item) => item.id === providerID);
         if (!provider) return null;
 

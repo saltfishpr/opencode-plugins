@@ -30,7 +30,8 @@
   },
   "dependencies": {
     "@opencode/plugin": "catalog:",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

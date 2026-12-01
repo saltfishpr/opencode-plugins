@@ -1,27 +1,5 @@
 import type { Credential } from "@opencode/plugin";
-
-export type QuotaWindow = {
-  label: string;
-  // Remaining percentage in the range 0–100.
-  remaining: number;
-  // Unix timestamp in milliseconds.
-  resetsAt?: number;
-};
-
-export type Balance = {
-  // Monetary amount; zero and negative balances are valid.
-  remaining: number;
-  // Uppercase ISO 4217 currency code, such as USD or CNY.
-  currency: string;
-};
-
-// Providers normalize upstream responses into one of these billing modes.
-export type QuotaData = { mode: "subscription"; windows: QuotaWindow[] } | { mode: "balance"; balances: Balance[] };
-
-export type QuotaSnapshot = QuotaData & {
-  // Time of the successful query, as a Unix timestamp in milliseconds.
-  updatedAt: number;
-};
+import type { QuotaData } from "./rpc";
 
 export interface UsageRequest {
   url: string;

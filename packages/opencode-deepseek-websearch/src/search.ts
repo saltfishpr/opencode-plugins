@@ -1,5 +1,5 @@
 import type { WebSearch } from "@opencode/plugin";
-import type { DeepSeekSearchResponse, SearchOptions } from "./types";
+import { DeepSeekSearchResponseSchema, type SearchOptions } from "./types";
 
 const SEARCH_PATH = "/v1/tools/search";
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -31,12 +31,12 @@ export async function search(
       throw new Error(`DeepSeek 网页搜索失败（HTTP ${response.status}）：${detail || response.statusText}`);
     }
 
-    const body = (await response.json()) as DeepSeekSearchResponse;
-    if (!Array.isArray(body?.results)) {
-      throw new Error("DeepSeek 网页搜索返回格式异常：缺少 results 数组");
+    const parsed = DeepSeekSearchResponseSchema.safeParse(await response.json());
+    if (!parsed.success) {
+      throw new Error("DeepSeek 网页搜索返回格式异常：响应结构不符合预期");
     }
 
-    return body.results.map((result) => {
+    return parsed.data.results.map((result) => {
       const title = result.title || undefined;
       const content = result.content || result.summary || result.snippet || undefined;
       // The web search schema encodes optional fields as optional keys, so undefined values must be omitted.

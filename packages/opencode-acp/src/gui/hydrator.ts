@@ -1,6 +1,7 @@
 import { createKeyed, type MountedSession, type ServerRef } from "@opencode/plugin/gui";
 import { createEffect, createSignal, on, onCleanup } from "solid-js";
 import { AcpRpc, type RebuildSessionResult, type SessionMetaView } from "../rpc.js";
+import { readStoredAcpMetadata } from "../session-metadata.js";
 import type { GuiContext } from "./definition.js";
 import { retryUnavailable, rpcFailure, waitForLocation } from "./shared/location.js";
 import { acpMetadataOf, isAcpSession } from "./shared/session.js";
@@ -298,7 +299,6 @@ export function createSessionHydrator(ctx: GuiContext): SessionHydrator {
           () => session.server.data.session.status(session.id),
           (status, previous) => {
             if (status !== "idle" || previous !== "running") return;
-            if (!isAcpSession(session) && acpMetadataOf(session) === undefined) return;
             const meta = acpMetadataOf(session);
             if (meta === undefined) return;
             hydrated.set(session.key, {
@@ -450,10 +450,8 @@ function sessionError(ctx: GuiContext, code: string): string {
 }
 
 function matchesProjection(metadata: unknown, agentID: string, acpSessionID: string): boolean {
-  if (!isRecord(metadata)) return false;
-  const acp = metadata["acp"];
-  if (!isRecord(acp)) return false;
-  return acp["agent"] === agentID && acp["session"] === acpSessionID;
+  const acp = readStoredAcpMetadata(metadata);
+  return acp?.agent === agentID && acp.session === acpSessionID;
 }
 
 function isNewer(remote: string, local: string): boolean {
@@ -469,10 +467,6 @@ function sessionKey(server: ServerRef, sessionID: string): string {
 
 function flightKey(server: ServerRef, agentID: string, acpSessionID: string): string {
   return `${server.id}\n${agentID}\n${acpSessionID}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function message(error: unknown): string {

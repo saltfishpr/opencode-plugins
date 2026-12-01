@@ -27,16 +27,7 @@ import type {
   SessionSubagentView,
   SetSessionOptionInput,
 } from "./rpc.js";
-
-/** Where an OpenCode session points into an ACP agent, stored in its metadata. */
-export interface AcpSessionMetadata {
-  readonly agent: string;
-  readonly session: string; // Session ID in ACP
-  readonly cwd: string;
-  readonly updatedAt?: string;
-  /** Mode the session was last seen in; agents may reset it when a session is reloaded. */
-  readonly mode?: string;
-}
+import { readStoredAcpMetadata, type ResolvedAcpSessionMetadata } from "./session-metadata.js";
 
 /** Latest ACP title per OpenCode session, bounded so abandoned sessions do not leak. */
 export class SessionTitles {
@@ -88,27 +79,14 @@ export async function syncAcpTitle(
  * Parses `metadata.acp`. Older sessions have no `cwd`; the OpenCode session's
  * own directory is the only safe substitute.
  */
-export function readAcpMetadata(metadata: unknown, fallbackCwd?: string): AcpSessionMetadata | undefined {
-  if (!isRecord(metadata)) return undefined;
-  const acp = metadata["acp"];
-  if (!isRecord(acp)) return undefined;
+export function readAcpMetadata(metadata: unknown, fallbackCwd?: string): ResolvedAcpSessionMetadata | undefined {
+  const stored = readStoredAcpMetadata(metadata);
+  if (stored === undefined) return undefined;
 
-  const agent = text(acp["agent"]);
-  const session = text(acp["session"]);
-  if (agent === undefined || session === undefined) return undefined;
-
-  const cwd = text(acp["cwd"]) ?? fallbackCwd;
+  const cwd = stored.cwd ?? fallbackCwd;
   if (cwd === undefined) return undefined;
 
-  const updatedAt = text(acp["updatedAt"]);
-  const mode = text(acp["mode"]);
-  return {
-    agent,
-    session,
-    cwd,
-    ...(updatedAt === undefined ? {} : { updatedAt }),
-    ...(mode === undefined ? {} : { mode }),
-  };
+  return { ...stored, cwd };
 }
 
 /**
@@ -116,7 +94,11 @@ export function readAcpMetadata(metadata: unknown, fallbackCwd?: string): AcpSes
  * `session.update` replaces `metadata` wholesale, so the current value has to be
  * merged first.
  */
-export async function writeAcpMetadata(ctx: Plugin.Context, sessionID: string, acp: AcpSessionMetadata): Promise<void> {
+export async function writeAcpMetadata(
+  ctx: Plugin.Context,
+  sessionID: string,
+  acp: ResolvedAcpSessionMetadata,
+): Promise<void> {
   const info = await ctx.session.get({ sessionID });
   const previous = readAcpMetadata(info.metadata);
   // Only the same binding may keep the fields the caller omits.
@@ -829,14 +811,6 @@ function withinPath(target: string, root: string): boolean {
 function timeOf(value: string): number {
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 function message(error: unknown): string {

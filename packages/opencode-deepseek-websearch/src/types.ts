@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export type SearchOptions = {
   baseURL: string;
   // Number of results requested from DeepSeek, clamped to 1–50.
@@ -8,15 +10,15 @@ export type SearchOptions = {
   localization?: string;
 };
 
-export type DeepSeekSearchResult = {
-  title: string;
-  url: string;
-  snippet: string;
-  summary: string;
-  content: string;
-  date: string | null;
-};
+const DeepSeekSearchResultSchema = z.object({
+  title: z.string(),
+  url: z.string(),
+  snippet: z.string(),
+  summary: z.string(),
+  content: z.string(),
+  date: z.string().nullable(),
+});
 
-export type DeepSeekSearchResponse = {
-  results: DeepSeekSearchResult[];
-};
+export const DeepSeekSearchResponseSchema = z.object({
+  results: z.array(DeepSeekSearchResultSchema),
+});

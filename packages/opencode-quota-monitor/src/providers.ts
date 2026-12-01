@@ -1,4 +1,5 @@
-import type { Balance, Provider, QuotaWindow } from "./types";
+import type { Balance, QuotaWindow } from "./rpc";
+import type { Provider } from "./types";
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};

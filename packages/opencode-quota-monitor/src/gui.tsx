@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { createKeyed, Plugin, Slot, Store, Style } from "@opencode/plugin/gui";
 import { Quota } from "./rpc";
-import type { Balance, QuotaSnapshot } from "./types";
+import type { Balance, QuotaSnapshot } from "./rpc";
 
 const Selection = Schema.Struct({
   window: Schema.optionalKey(Schema.String),
@@ -73,12 +73,9 @@ export default Plugin.define({
               if (busy()) return;
               setBusy(true);
               try {
-                const value = (await target.client
+                const value = await target.client
                   .rpc(Quota)
-                  .read(
-                    { providerID: target.providerID },
-                    { location: target.location, signal: controller.signal },
-                  )) as QuotaSnapshot | null;
+                  .read({ providerID: target.providerID }, { location: target.location, signal: controller.signal });
                 if (!controller.signal.aborted) {
                   setSnapshot(value);
                   setFailed(undefined);

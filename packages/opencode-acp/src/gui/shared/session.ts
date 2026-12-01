@@ -1,18 +1,11 @@
 import type { MountedSession } from "@opencode/plugin/gui";
+import { readStoredAcpMetadata, type StoredAcpMetadata } from "../../session-metadata.js";
 
 /** The package a provider uses when it is backed by this plugin. */
 export const ACP_PACKAGE = "aisdk:acp";
 
-/** The subset of `metadata.acp` the GUI reads; the server writes the same keys. */
-export interface AcpSessionMeta {
-  readonly agent: string;
-  readonly session: string;
-  readonly cwd?: string;
-  readonly updatedAt?: string;
-}
-
 /** Reads `metadata.acp` from the loaded session, if the server bound it to an ACP session. */
-export function acpMetadataOf(session: MountedSession): AcpSessionMeta | undefined {
+export function acpMetadataOf(session: MountedSession): StoredAcpMetadata | undefined {
   let metadata: unknown;
   try {
     metadata = session.server.data.session.get(session.id)?.metadata;
@@ -20,21 +13,7 @@ export function acpMetadataOf(session: MountedSession): AcpSessionMeta | undefin
     return undefined;
   }
 
-  const acp = isRecord(metadata) ? metadata["acp"] : undefined;
-  if (!isRecord(acp)) return undefined;
-
-  const agent = text(acp["agent"]);
-  const acpSession = text(acp["session"]);
-  if (agent === undefined || acpSession === undefined) return undefined;
-
-  const cwd = text(acp["cwd"]);
-  const updatedAt = text(acp["updatedAt"]);
-  return {
-    agent,
-    session: acpSession,
-    ...(cwd === undefined ? {} : { cwd }),
-    ...(updatedAt === undefined ? {} : { updatedAt }),
-  };
+  return readStoredAcpMetadata(metadata);
 }
 
 /**
@@ -62,12 +41,4 @@ export function acpProviderID(session: MountedSession): string | undefined {
 
 export function isAcpSession(session: MountedSession): boolean {
   return acpProviderID(session) !== undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
 }

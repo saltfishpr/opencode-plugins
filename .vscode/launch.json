@@ -1,0 +1,73 @@
+{
+  "version": "0.2.0",
+  "inputs": [
+    {
+      "id": "plugin",
+      "type": "pickString",
+      "description": "要加载的 Desktop 插件",
+      "options": [
+        "opencode-acp",
+        "opencode-footer",
+        "opencode-navigation-rail",
+        "opencode-project-sessions",
+        "opencode-quota-monitor",
+        "opencode-tokenspeed"
+      ],
+      "default": "opencode-acp"
+    }
+  ],
+  "configurations": [
+    {
+      "name": "Desktop: 隔离实例（选择插件）",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/desktop-test.mjs",
+      "args": ["--watch", "--plugins", "${input:plugin}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "autoAttachChildProcesses": false,
+      "env": { "NODE_OPTIONS": "" },
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Desktop: 隔离实例（全部插件）",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/desktop-test.mjs",
+      "args": ["--watch", "--plugins", "all"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "autoAttachChildProcesses": false,
+      "env": { "NODE_OPTIONS": "" },
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Desktop: 停止隔离实例",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "node scripts/desktop-test.mjs --stop",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Desktop: 隔离实例状态",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "node scripts/desktop-test.mjs --status",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Desktop: 查看隔离 server 日志",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "node scripts/desktop-test.mjs --logs",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Desktop: 重启隔离 server",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "node scripts/desktop-test.mjs --restart-server",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

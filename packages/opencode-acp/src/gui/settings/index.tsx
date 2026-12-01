@@ -18,6 +18,7 @@ import { retryUnavailable } from "../shared/location.js";
 import { ServerSwitcher } from "../shared/server-switcher.js";
 import { AgentForm } from "./agent-form.js";
 import { AgentRow } from "./agent-row.js";
+import { chooseServer, resolveServerID } from "./server-selection.js";
 
 type Connection = { id: string; client: ServerRef["client"] };
 type LoadError = "unavailable" | "updatePlugin" | "loadFailed";
@@ -33,14 +34,8 @@ function SettingsList(props: { children: JSX.Element }) {
 
 export function Settings() {
   const ctx = usePlugin<typeof definition>();
-  const [selection, selectServer] = createSignal<string>();
   const ids = () => ctx.servers.list();
-  const selectedID = () => {
-    const id = selection();
-    const available = ids();
-    if (id !== undefined && available.includes(id)) return id;
-    return available.find((id) => ctx.servers.get(id)?.builtin) ?? available[0];
-  };
+  const selectedID = createMemo(() => resolveServerID(ctx, ids()));
   const selected = () => ctx.servers.get(selectedID() ?? "");
   const connection = createMemo<Connection | undefined>((previous) => {
     const server = selected();
@@ -86,8 +81,7 @@ export function Settings() {
 
   const [pending, setPending] = createSignal<string>();
   const [actionError, setActionError] = createSignal<{ id: string; text: string }>();
-  const serverLabel = (server: ServerRef) =>
-    server.builtin ? `${server.name} · ${ctx.t("thisComputer")}` : server.name;
+  const serverLabel = (server: ServerRef) => (server.local ? `${server.name} · ${ctx.t("thisComputer")}` : server.name);
   const statusMessage = () => {
     const server = selected();
     if (server === undefined) return ids().length === 0 ? undefined : ctx.t("offline");
@@ -168,7 +162,7 @@ export function Settings() {
             ids={ids()}
             selected={selectedID()}
             onSelect={(id) => {
-              selectServer(id);
+              chooseServer(id);
               setActionError(undefined);
             }}
           />

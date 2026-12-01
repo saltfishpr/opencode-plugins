@@ -50,7 +50,7 @@ export function ServerSwitcher(props: { ids: readonly string[]; selected?: strin
                       <span class="acp-server-dot" data-status={status(option())} aria-hidden="true" />
                       <span class="acp-server-option">
                         <bdi class="acp-server-name">{name()}</bdi>
-                        <Show when={option()?.builtin}>
+                        <Show when={option()?.local}>
                           <span class="acp-server-label">· {ctx.t("thisComputer")}</span>
                         </Show>
                       </span>

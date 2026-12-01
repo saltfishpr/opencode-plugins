@@ -8,10 +8,12 @@ import { createSessionPill } from "./pill/session-pill.js";
 import { OpenSessions } from "./sessions/index.js";
 import sessionsCss from "./sessions/sessions.css?inline";
 import { Settings } from "./settings/index.js";
+import { trackServerSelection } from "./settings/server-selection.js";
 
 export default Plugin.define({
   ...definition,
   setup(ctx) {
+    trackServerSelection(ctx);
     const hydrator = createSessionHydrator(ctx);
     const stopElicitations = startElicitationBridge(ctx);
     ctx.add(Style, `${css}\n${sessionsCss}`);

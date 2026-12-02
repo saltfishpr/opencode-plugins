@@ -35,6 +35,7 @@
   },
   "devDependencies": {
     "@kobalte/core": "0.13.13",
+    "@opencode/client": "catalog:",
     "@types/node": "catalog:",
     "solid-js": "catalog:",
     "typescript": "catalog:",

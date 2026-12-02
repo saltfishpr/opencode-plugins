@@ -5,45 +5,32 @@ import type {
   ElicitationPropertySchema,
   ElicitationSchema,
 } from "@agentclientprotocol/sdk";
-import { deferred, timeout, untilAbort, type Deferred } from "../async.js";
-import { logWarn } from "../log.js";
+import { deferred, untilAbort, type Deferred } from "../async.js";
+import { logInfo, logWarn } from "../log.js";
 import type { ElicitationField, ElicitationRequestView } from "../rpc.js";
 import type { TurnContext } from "./permission.js";
 
 export interface ElicitationEmitter {
   request(view: ElicitationRequestView): void;
-  cancelled(requestID: string): void | Promise<void>;
+  cancelled(event: { requestID: string; sessionID: string; formID: string }): void | Promise<void>;
 }
-
-/** How long a GUI window has to claim a request before it is declined. */
-const CLAIM_TIMEOUT_MS = 2_000;
-
-/** How long a claimed request waits for the user before it is cancelled. */
-const ANSWER_TIMEOUT_MS = 10 * 60_000;
 
 interface Pending {
   readonly view: ElicitationRequestView;
-  readonly claim: Deferred<boolean>;
-  readonly answer: Deferred<Answer>;
-  claimed: boolean;
-  formID: string | undefined;
+  readonly answer: Deferred<CreateElicitationResponse>;
 }
 
-type Answer = {
-  readonly action: "accept" | "cancel" | "decline";
-  readonly content?: Record<string, ElicitationContentValue>;
-};
-
 /**
- * Turns ACP form elicitations into OpenCode session forms.
+ * Turns ACP form elicitations into session-owned pending requests.
  *
- * The plugin API cannot create a form from the server process, so a Desktop
- * GUI window subscribes to `elicitation` events, claims the request and creates
- * the form with `session.form`. Without a window the request is declined after
- * a short claim window; the agent never waits indefinitely.
+ * The server mints the form id and emits only the head request for each
+ * session. A Desktop window creates the native `mcp-elicitation` form. The
+ * request is settled by a host form event, a GUI reconciliation call, turn
+ * abort, session deletion, or plugin shutdown; no window owns it.
  */
 export class ElicitationBroker {
   private readonly pending = new Map<string, Pending>();
+  private readonly queues = new Map<string, string[]>();
   private emitter: ElicitationEmitter | undefined;
 
   attach(emitter: ElicitationEmitter): void {
@@ -53,169 +40,189 @@ export class ElicitationBroker {
   async request(params: CreateElicitationRequest, turn: TurnContext): Promise<CreateElicitationResponse> {
     if (params.mode !== "form") return { action: "decline" };
 
-    // The GUI creates the form through OpenCode's session API, which expects
-    // the OpenCode session ID. `params.sessionId` is the ACP session ID and
-    // would point at a session that OpenCode does not know.
-    const sessionID = turn.sessionID;
+    const schema = (params as { requestedSchema?: ElicitationSchema }).requestedSchema;
+    if (schema === undefined) return { action: "decline" };
 
-    const form = params as { requestedSchema?: ElicitationSchema; toolCallId?: unknown };
-    const fields = toFormFields(form.requestedSchema);
+    const properties = (schema as { properties?: unknown }).properties;
+    if (
+      properties !== null &&
+      typeof properties === "object" &&
+      !Array.isArray(properties) &&
+      Object.keys(properties).length === 0
+    ) {
+      return { action: "accept", content: {} };
+    }
+
+    let fields: ElicitationField[];
+    try {
+      fields = toFormFields(schema);
+    } catch (error) {
+      logWarn("acp", `declined an elicitation: ${messageOf(error)}`);
+      return { action: "decline" };
+    }
     if (fields.length === 0) {
-      const properties = form.requestedSchema?.properties;
-      const empty = properties === undefined || Object.keys(properties).length === 0;
-      return empty ? { action: "accept", content: {} } : { action: "decline" };
+      logWarn("acp", "declined an elicitation with no representable fields");
+      return { action: "decline" };
     }
 
     const requestID = crypto.randomUUID();
+    const formID = `frm_acp_${crypto.randomUUID()}`;
     const message = params.message.trim();
+    const form = params as { toolCallId?: unknown };
     const view: ElicitationRequestView = {
       requestID,
-      sessionID,
+      formID,
+      sessionID: turn.sessionID,
       directory: turn.cwd,
       agentName: turn.agentName,
-      title: `${turn.agentName} 请求输入`,
       ...(message.length === 0 ? {} : { message }),
       fields,
       ...(typeof form.toolCallId === "string" && form.toolCallId.length > 0 ? { toolCallID: form.toolCallId } : {}),
     };
 
-    const state: Pending = {
-      view,
-      claim: deferred<boolean>(),
-      answer: deferred<Answer>(),
-      claimed: false,
-      formID: undefined,
-    };
-
-    this.pending.set(requestID, state);
-    this.emitter?.request(view);
+    const answer = deferred<CreateElicitationResponse>();
+    const pending: Pending = { view, answer };
+    this.pending.set(requestID, pending);
+    this.enqueue(turn.sessionID, requestID);
 
     const abort = untilAbort(turn.signal);
-    const turnAborted = abort.promise.then(() => "abort" as const);
-
     try {
-      const claimTimeout = timeout(CLAIM_TIMEOUT_MS);
-      let claimed: "claimed" | "skipped" | "abort" | "timeout";
-      try {
-        claimed = await Promise.race([
-          state.claim.promise.then((value): "claimed" | "skipped" => (value ? "claimed" : "skipped")),
-          turnAborted,
-          claimTimeout.promise,
-        ]);
-      } finally {
-        claimTimeout.cancel();
-      }
-
-      if (claimed !== "claimed") {
-        this.pending.delete(requestID);
-        if (claimed === "abort") {
-          this.emitter?.cancelled(requestID);
-          return { action: "cancel" };
-        }
-        return { action: "decline" };
-      }
-
-      const answerTimeout = timeout(ANSWER_TIMEOUT_MS);
-      let answer: Answer | "abort" | "timeout";
-      try {
-        answer = await Promise.race([state.answer.promise, turnAborted, answerTimeout.promise]);
-      } finally {
-        answerTimeout.cancel();
-      }
-
-      this.pending.delete(requestID);
-
-      if (answer === "abort" || answer === "timeout") {
-        this.emitter?.cancelled(requestID);
-        return { action: "cancel" };
-      }
-
-      return answer.action === "accept"
-        ? { action: "accept", content: answer.content ?? {} }
-        : { action: answer.action };
+      return await Promise.race([
+        answer.promise,
+        abort.promise.then(() => {
+          this.settle(requestID, "cancel");
+          return { action: "cancel" as const };
+        }),
+      ]);
     } finally {
       abort.dispose();
-      this.pending.delete(requestID);
     }
   }
 
-  /** Marks a request as handled by one GUI window; other windows are ignored. */
-  claim(requestID: string): boolean {
-    const state = this.pending.get(requestID);
-    if (state === undefined || state.claimed) return false;
-
-    state.claimed = true;
-    state.claim.resolve(true);
-    return true;
-  }
-
-  answer(requestID: string, action: Answer["action"], content?: Record<string, unknown>): boolean {
-    const state = this.pending.get(requestID);
-    if (state === undefined || !state.claimed) return false;
-
-    state.answer.resolve({
-      action,
-      ...(action === "accept" ? { content: fromFormAnswer(content ?? {}) } : {}),
-    });
-    return true;
-  }
-
-  /** Records the form a GUI created so a later cleanup can name it. */
-  form(requestID: string, formID: string): boolean {
+  /** Settles one pending request. A later event for the same id is ignored. */
+  settle(requestID: string, action: "accept" | "cancel" | "decline", content?: Record<string, unknown>): boolean {
     const state = this.pending.get(requestID);
     if (state === undefined) return false;
-    state.formID = formID;
+
+    if (action === "accept") state.answer.resolve({ action, content: toContent(content ?? {}) });
+    else state.answer.resolve({ action });
+
+    if (action !== "accept") {
+      this.emitter?.cancelled({
+        requestID,
+        sessionID: state.view.sessionID,
+        formID: state.view.formID,
+      });
+    }
+    this.finish(requestID);
     return true;
   }
 
-  pendingRequests(): ElicitationRequestView[] {
-    return [...this.pending.values()].map((state) => state.view);
+  settleForm(formID: string, action: "accept" | "cancel", content?: Record<string, unknown>): boolean {
+    for (const [requestID, state] of this.pending) {
+      if (state.view.formID === formID) return this.settle(requestID, action, content);
+    }
+    return false;
   }
 
-  async close(): Promise<void> {
-    const requests = [...this.pending.values()];
-    this.pending.clear();
+  settleRequest(
+    requestID: string,
+    formID: string,
+    action: "accept" | "cancel" | "decline",
+    content?: Record<string, unknown>,
+  ): boolean {
+    const state = this.pending.get(requestID);
+    if (state === undefined || state.view.formID !== formID) return false;
+    return this.settle(requestID, action, content);
+  }
 
-    await Promise.all(
-      requests.map(async (state) => {
-        const notified = this.emitter?.cancelled(state.view.requestID);
-        if (!state.claimed) state.claim.resolve(false);
-        state.answer.resolve({ action: "cancel" });
-        await notified;
-      }),
-    );
+  pendingRequests(sessionID?: string): ElicitationRequestView[] {
+    return [...this.pending.values()]
+      .map((state) => state.view)
+      .filter((view) => sessionID === undefined || view.sessionID === sessionID);
+  }
+
+  cancelSession(sessionID: string): void {
+    for (const [requestID, state] of [...this.pending]) {
+      if (state.view.sessionID === sessionID) this.settle(requestID, "cancel");
+    }
+  }
+
+  close(): void {
+    for (const requestID of [...this.pending.keys()]) this.settle(requestID, "cancel");
+    this.queues.clear();
+  }
+
+  private enqueue(sessionID: string, requestID: string): void {
+    let queue = this.queues.get(sessionID);
+    if (queue === undefined) {
+      queue = [];
+      this.queues.set(sessionID, queue);
+    }
+    const wasEmpty = queue.length === 0;
+    queue.push(requestID);
+    if (wasEmpty) this.emitHead(sessionID);
+  }
+
+  private emitHead(sessionID: string): void {
+    const queue = this.queues.get(sessionID);
+    if (queue === undefined || queue.length === 0) return;
+
+    const requestID = queue[0]!;
+    const state = this.pending.get(requestID);
+    if (state === undefined) {
+      queue.shift();
+      this.emitHead(sessionID);
+      return;
+    }
+
+    this.emitter?.request(state.view);
+    logInfo("acp", `elicitation ${requestID} offered to ${sessionID}`);
+  }
+
+  private finish(requestID: string): void {
+    const state = this.pending.get(requestID);
+    if (state === undefined) return;
+
+    this.pending.delete(requestID);
+
+    const sessionID = state.view.sessionID;
+    const queue = this.queues.get(sessionID);
+    if (queue === undefined) return;
+    const wasHead = queue[0] === requestID;
+    const index = queue.indexOf(requestID);
+    if (index >= 0) queue.splice(index, 1);
+    if (queue.length === 0) this.queues.delete(sessionID);
+    if (wasHead) this.emitHead(sessionID);
   }
 }
 
-/** Maps an ACP form schema to the fields OpenCode's form API accepts. */
+/** Maps an ACP form schema to the fields the host form API accepts. */
 export function toFormFields(schema: ElicitationSchema | null | undefined): ElicitationField[] {
-  const properties = schema?.properties;
-  if (properties === undefined) return [];
+  if (schema === null || typeof schema !== "object") throw new Error("requestedSchema must be an object");
+  if ((schema as { type?: unknown }).type !== "object") throw new Error("requestedSchema.type must be object");
 
-  const required = new Set(schema?.required ?? []);
+  const properties = (schema as { properties?: unknown }).properties;
+  if (properties === null || typeof properties !== "object" || Array.isArray(properties)) {
+    throw new Error("requestedSchema.properties must be an object");
+  }
+
+  const required = new Set(schema.required ?? []);
+  for (const key of required) {
+    if (!(key in properties)) throw new Error(`required field ${key} is missing from properties`);
+  }
+
   const fields: ElicitationField[] = [];
-  for (const [key, property] of Object.entries(properties)) {
-    const field = toField(key, property, required.has(key));
+  for (const [key, value] of Object.entries(properties)) {
+    const field = toField(key, value as ElicitationPropertySchema, required.has(key));
     if (field === undefined) {
-      logWarn("acp", `ignored an unsupported elicitation field: ${key} (${propertyName(property)})`);
+      if (required.has(key)) throw new Error(`required field ${key} cannot be represented`);
+      logWarn("acp", `ignored an unsupported optional elicitation field: ${key}`);
       continue;
     }
     fields.push(field);
   }
   return fields;
-}
-
-/** Keeps only the values ACP accepts as elicitation content. */
-export function fromFormAnswer(answer: Record<string, unknown>): Record<string, ElicitationContentValue> {
-  const content: Record<string, ElicitationContentValue> = {};
-  for (const [key, value] of Object.entries(answer)) {
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-      content[key] = value;
-    } else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
-      content[key] = value as string[];
-    }
-  }
-  return content;
 }
 
 function toField(key: string, value: ElicitationPropertySchema, required: boolean): ElicitationField | undefined {
@@ -235,12 +242,19 @@ function toField(key: string, value: ElicitationPropertySchema, required: boolea
     const format = formatOf(schema["format"]);
     const defaultValue = text(schema["default"]);
     const pattern = text(schema["pattern"]);
+    if (pattern !== undefined) {
+      try {
+        new RegExp(pattern);
+      } catch {
+        throw new Error(`field ${key} has an invalid pattern`);
+      }
+    }
     return {
       ...base,
       type: "string",
       ...(format === undefined ? {} : { format }),
-      ...(number(schema["minLength"]) === undefined ? {} : { minLength: number(schema["minLength"])! }),
-      ...(number(schema["maxLength"]) === undefined ? {} : { maxLength: number(schema["maxLength"])! }),
+      ...bounded(schema["minLength"], key, "minLength"),
+      ...bounded(schema["maxLength"], key, "maxLength"),
       ...(pattern === undefined ? {} : { pattern }),
       ...(defaultValue === undefined ? {} : { default: defaultValue }),
       ...(options.length === 0 ? {} : { options }),
@@ -248,11 +262,13 @@ function toField(key: string, value: ElicitationPropertySchema, required: boolea
   }
 
   if (type === "number" || type === "integer") {
+    const minimum = number(schema["minimum"]);
+    const maximum = number(schema["maximum"]);
     return {
       ...base,
       type,
-      ...(number(schema["minimum"]) === undefined ? {} : { minimum: number(schema["minimum"])! }),
-      ...(number(schema["maximum"]) === undefined ? {} : { maximum: number(schema["maximum"])! }),
+      ...(minimum === undefined ? {} : { minimum }),
+      ...(maximum === undefined ? {} : { maximum }),
       ...(number(schema["default"]) === undefined ? {} : { default: number(schema["default"])! }),
     };
   }
@@ -277,8 +293,8 @@ function toField(key: string, value: ElicitationPropertySchema, required: boolea
       ...base,
       type: "multiselect",
       options,
-      ...(number(schema["minItems"]) === undefined ? {} : { minItems: number(schema["minItems"])! }),
-      ...(number(schema["maxItems"]) === undefined ? {} : { maxItems: number(schema["maxItems"])! }),
+      ...bounded(schema["minItems"], key, "minItems"),
+      ...bounded(schema["maxItems"], key, "maxItems"),
       ...(selected === undefined ? {} : { default: selected }),
     };
   }
@@ -286,13 +302,37 @@ function toField(key: string, value: ElicitationPropertySchema, required: boolea
   return undefined;
 }
 
-function stringOptions(schema: Record<string, unknown>): NonNullable<ElicitationField["options"]> {
-  const values = Array.isArray(schema["enum"])
-    ? schema["enum"].filter((item): item is string => typeof item === "string")
-    : [];
-  if (values.length > 0) return values.map((item) => ({ value: item, label: item }));
+function bounded(
+  value: unknown,
+  key: string,
+  name: "minLength" | "maxLength" | "minItems" | "maxItems",
+): { minLength?: number; maxLength?: number; minItems?: number; maxItems?: number } {
+  if (value === undefined) return {};
+  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
+    throw new Error(`field ${key} has an invalid ${name}`);
+  }
+  if (name === "minLength") return { minLength: value };
+  if (name === "maxLength") return { maxLength: value };
+  if (name === "minItems") return { minItems: value };
+  return { maxItems: value };
+}
 
-  return listOptions(schema["oneOf"]);
+function stringOptions(schema: Record<string, unknown>): NonNullable<ElicitationField["options"]> {
+  if (schema["enum"] !== undefined) {
+    const values = Array.isArray(schema["enum"])
+      ? schema["enum"].filter((item): item is string => typeof item === "string")
+      : [];
+    if (values.length === 0) throw new Error("string field has an empty enum");
+    return values.map((item) => ({ value: item, label: item }));
+  }
+
+  if (schema["oneOf"] !== undefined) {
+    const options = listOptions(schema["oneOf"]);
+    if (options.length === 0) throw new Error("string field has an empty oneOf");
+    return options;
+  }
+
+  return [];
 }
 
 /** Multi-select items are either plain enum values or `anyOf` titled options. */
@@ -300,10 +340,12 @@ function arrayOptions(items: unknown): NonNullable<ElicitationField["options"]> 
   if (items === null || typeof items !== "object") return [];
 
   const schema = items as Record<string, unknown>;
-  const values = Array.isArray(schema["enum"])
-    ? schema["enum"].filter((item): item is string => typeof item === "string")
-    : [];
-  if (values.length > 0) return values.map((item) => ({ value: item, label: item }));
+  if (schema["enum"] !== undefined) {
+    const values = Array.isArray(schema["enum"])
+      ? schema["enum"].filter((item): item is string => typeof item === "string")
+      : [];
+    return values.map((item) => ({ value: item, label: item }));
+  }
 
   return listOptions(schema["anyOf"]);
 }
@@ -328,13 +370,22 @@ function listOptions(value: unknown): Array<{ value: string; label: string; desc
   return options;
 }
 
-function propertyName(value: ElicitationPropertySchema): string {
-  const type = text((value as Record<string, unknown>)["type"]);
-  return type ?? "unknown";
+function formatOf(value: unknown): ElicitationField["format"] | undefined {
+  if (value === undefined) return undefined;
+  if (value === "email" || value === "uri" || value === "date" || value === "date-time") return value;
+  throw new Error(`unsupported string format ${String(value)}`);
 }
 
-function formatOf(value: unknown): ElicitationField["format"] | undefined {
-  return value === "email" || value === "uri" || value === "date" || value === "date-time" ? value : undefined;
+function toContent(answer: Record<string, unknown>): Record<string, ElicitationContentValue> {
+  const content: Record<string, ElicitationContentValue> = {};
+  for (const [key, value] of Object.entries(answer)) {
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      content[key] = value;
+    } else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+      content[key] = value as string[];
+    }
+  }
+  return content;
 }
 
 function text(value: unknown): string | undefined {
@@ -343,4 +394,8 @@ function text(value: unknown): string | undefined {
 
 function number(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

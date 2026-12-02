@@ -10,6 +10,7 @@ import {
   type Config,
 } from "./config.js";
 import { SessionService, SessionTitles } from "./sessions.js";
+import { delay } from "./async.js";
 import { ElicitationBroker } from "./interaction/elicitation.js";
 import { PermissionBroker } from "./interaction/permission.js";
 import { logError, logWarn, setLogLevel } from "./log.js";
@@ -52,6 +53,7 @@ export default Plugin.define({
     const elicitations = new ElicitationBroker();
     const sessions = new SessionService(state.agents, state.titles);
     const titleSync = new AbortController();
+    const lifecycle = new AbortController();
 
     const { registrations, occupied } = await registerProviders(ctx, {
       agents: state.agents,
@@ -72,6 +74,7 @@ export default Plugin.define({
         await reloadProviders([ctx]);
       });
     } catch (error) {
+      elicitations.close();
       permissions.close();
       await Promise.allSettled(registrations.map((registration) => registration.dispose()));
       throw error;
@@ -198,20 +201,12 @@ export default Plugin.define({
       runCommand(input) {
         return sessions.runCommand(ctx, state.config, input);
       },
-      claimElicitation({ requestID }) {
-        return Promise.resolve({ claimed: elicitations.claim(requestID) });
+      settleElicitation({ requestID, formID, action, content }) {
+        const settled = elicitations.settleRequest(requestID, formID, action, content);
+        return Promise.resolve<MutationResult>({ status: settled ? "ok" : "notFound" });
       },
-      answerElicitation({ requestID, action, content }) {
-        const answered = elicitations.answer(requestID, action, content);
-        return Promise.resolve<MutationResult>({ status: answered ? "ok" : "notFound" });
-      },
-      elicitationForm({ requestID, formID }) {
-        return Promise.resolve<MutationResult>({
-          status: elicitations.form(requestID, formID) ? "ok" : "notFound",
-        });
-      },
-      pendingElicitations() {
-        return Promise.resolve({ requests: elicitations.pendingRequests() });
+      pendingElicitations({ sessionID }) {
+        return Promise.resolve({ requests: elicitations.pendingRequests(sessionID) });
       },
     });
 
@@ -221,19 +216,21 @@ export default Plugin.define({
           .emit("elicitation", view)
           .catch((error: unknown) => logWarn("acp", `could not publish an elicitation: ${message(error)}`));
       },
-      cancelled(requestID) {
+      cancelled(event) {
         return rpc.events
-          .emit("elicitationCancelled", { requestID })
+          .emit("elicitationCancelled", event)
           .catch((error: unknown) => logWarn("acp", `could not cancel an elicitation: ${message(error)}`));
       },
     });
 
     void sessions.watchTitles(ctx, titleSync.signal);
+    void watchLifecycle(ctx, permissions, elicitations, lifecycle.signal);
 
     return async () => {
       titleSync.abort();
-      // Let GUI windows cancel their forms before the RPC channel goes away.
-      await elicitations.close();
+      lifecycle.abort();
+      // Publish cancellations before the RPC channel goes away.
+      elicitations.close();
       await rpc.dispose();
       await enqueue(async () => {
         state.locations.delete(ctx);
@@ -320,6 +317,39 @@ async function reloadProviders(targets: Iterable<Plugin.Context> = state.locatio
       }),
     ),
   );
+}
+
+async function watchLifecycle(
+  ctx: Plugin.Context,
+  permissions: PermissionBroker,
+  elicitations: ElicitationBroker,
+  signal: AbortSignal,
+): Promise<void> {
+  while (!signal.aborted) {
+    try {
+      const events = ctx.event.subscribe({
+        types: ["form.replied", "form.cancelled", "session.deleted"],
+        signal,
+      });
+      for await (const event of events) {
+        if (event.type === "session.deleted") {
+          permissions.cancelSession(event.data.sessionID);
+          elicitations.cancelSession(event.data.sessionID);
+          continue;
+        }
+        if (event.type === "form.replied") {
+          elicitations.settleForm(event.data.id, "accept", event.data.answer);
+          continue;
+        }
+        if (event.type === "form.cancelled") elicitations.settleForm(event.data.id, "cancel");
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      logWarn("acp", `form event stream stopped: ${message(error)}`);
+    }
+    if (signal.aborted) return;
+    await delay(1_000);
+  }
 }
 
 function message(error: unknown): string {

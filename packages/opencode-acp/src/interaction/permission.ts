@@ -189,9 +189,16 @@ export class PermissionBroker {
     }
   }
 
-  /** Stops listening for permission events. */
+  cancelSession(sessionID: string): void {
+    for (const waiter of [...this.waiters.values()]) {
+      if (waiter.sessionID === sessionID) this.cancelWaiter(waiter);
+    }
+  }
+
+  /** Stops listening for permission events and rejects every pending card. */
   close(): void {
     this.stop.abort();
+    for (const waiter of [...this.waiters.values()]) this.cancelWaiter(waiter);
     void this.hook
       .then((registration) => registration?.dispose())
       .catch((error: unknown) => {

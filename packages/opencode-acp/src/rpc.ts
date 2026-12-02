@@ -297,34 +297,35 @@ export type ElicitationField = z.infer<typeof ElicitationFieldSchema>;
 
 const ElicitationRequestViewSchema = z.strictObject({
   requestID: z.string(),
+  formID: z.string(),
   sessionID: z.string(),
   directory: z.string(),
   agentName: z.string(),
-  title: z.string(),
   message: z.string().optional(),
   fields: z.array(ElicitationFieldSchema),
   toolCallID: z.string().optional(),
 });
 export type ElicitationRequestView = z.infer<typeof ElicitationRequestViewSchema>;
 
-const ElicitationRequestIDSchema = z.strictObject({ requestID: z.string() });
-export type ElicitationRequestID = z.infer<typeof ElicitationRequestIDSchema>;
-
-const ClaimElicitationResultSchema = z.strictObject({ claimed: z.boolean() });
-export type ClaimElicitationResult = z.infer<typeof ClaimElicitationResultSchema>;
-
-const AnswerElicitationInputSchema = z.strictObject({
+const ElicitationCancelledSchema = z.strictObject({
   requestID: z.string(),
+  sessionID: z.string(),
+  formID: z.string(),
+});
+export type ElicitationCancelled = z.infer<typeof ElicitationCancelledSchema>;
+
+const SettleElicitationInputSchema = z.strictObject({
+  requestID: z.string(),
+  formID: z.string(),
   action: z.enum(["accept", "cancel", "decline"]),
   content: z.record(z.string(), z.unknown()).optional(),
 });
-export type AnswerElicitationInput = z.infer<typeof AnswerElicitationInputSchema>;
+export type SettleElicitationInput = z.infer<typeof SettleElicitationInputSchema>;
 
-const ElicitationFormInputSchema = z.strictObject({
-  requestID: z.string(),
-  formID: z.string(),
+const PendingElicitationsInputSchema = z.strictObject({
+  sessionID: z.string().optional(),
 });
-export type ElicitationFormInput = z.infer<typeof ElicitationFormInputSchema>;
+export type PendingElicitationsInput = z.infer<typeof PendingElicitationsInputSchema>;
 
 const PendingElicitationsViewSchema = z.strictObject({
   requests: z.array(ElicitationRequestViewSchema),
@@ -335,7 +336,7 @@ export const AcpRpc = Rpc.define({
   id: "acp",
   events: {
     elicitation: { schema: ElicitationRequestViewSchema },
-    elicitationCancelled: { schema: ElicitationRequestIDSchema },
+    elicitationCancelled: { schema: ElicitationCancelledSchema },
   },
   methods: {
     settings: { input: EmptyInputSchema, output: SettingsViewSchema },
@@ -353,9 +354,7 @@ export const AcpRpc = Rpc.define({
     sessionState: { input: SessionStateInputSchema, output: SessionStateViewSchema },
     setSessionOption: { input: SetSessionOptionInputSchema, output: MutationResultSchema },
     runCommand: { input: RunCommandInputSchema, output: RunCommandResultSchema },
-    claimElicitation: { input: ElicitationRequestIDSchema, output: ClaimElicitationResultSchema },
-    answerElicitation: { input: AnswerElicitationInputSchema, output: MutationResultSchema },
-    elicitationForm: { input: ElicitationFormInputSchema, output: MutationResultSchema },
-    pendingElicitations: { input: EmptyInputSchema, output: PendingElicitationsViewSchema },
+    settleElicitation: { input: SettleElicitationInputSchema, output: MutationResultSchema },
+    pendingElicitations: { input: PendingElicitationsInputSchema, output: PendingElicitationsViewSchema },
   },
 });

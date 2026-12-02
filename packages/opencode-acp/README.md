@@ -43,7 +43,7 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 
 日常使用要点：
 
-- **切换模型与思考等级**：同一对话中可随时切换该 agent 下的模型或 thinking level，上下文不会丢失。
+- **切换模型与思考等级**：同一对话中可随时切换该 agent 下的模型或 thinking level，上下文不会丢失。对话开始后 provider 会固定为第一条消息使用的 provider：ACP 对话不能切换到原生模型或其他 ACP provider，原生对话不能切换到 ACP 模型；需要更换时请新建对话。若该 ACP provider 之后被停用或移除，旧对话会保持只读，不能继续发送消息。
 - **发送附件**：支持图片（上限 5 MB）、音频（上限 20 MB）和文件（1 MB 以内文本文件且 agent 支持时自动附带内容，其余以链接传递）。agent 返回的图片或音频会保存在服务器临时目录并在回复中列出路径。
 - **权限审批与中断**：需要确认的操作会弹出权限卡片（允许一次 / 始终允许 / 拒绝）；回复中点击停止按钮可立即取消任务。
 - **会话选项**：使用 ACP 模型时，输入框上方会显示 ACP 菜单，可切换模式（Mode）、从 agent 重新加载历史、查看子任务状态。
@@ -72,7 +72,7 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 
 | 选项          | 类型     | 默认值 | 说明                                                            |
 | ------------- | -------- | ------ | --------------------------------------------------------------- |
-| `id`          | string   | 必填   | Provider ID，保存后不可修改                                     |
+| `id`          | string   | 必填   | Provider ID（`native` 为保留值），保存后不可修改                |
 | `name`        | string   | 必填   | 在模型选择器与设置页展示的显示名称                              |
 | `command`     | string   | 必填   | ACP agent 可执行文件名或绝对路径（Antigravity 预设为 `agy`）    |
 | `args`        | string[] | `[]`   | 启动参数列表（Antigravity 预设为 `["acp"]`）                    |
@@ -145,6 +145,7 @@ flowchart LR
 | 插件没有加载 / 看不到 Settings › ACP  | 确认已安装到全局配置而非仅项目配置，且已安装在 Desktop 内置本地服务器上；在 **Settings › Extensions › Plugins** 确认未停用 |
 | 版本不兼容 / 提示无法加载会话历史     | 将本地与远端服务器的 OpenCode 升级至已验证的 2.4.x 版本后重试                                                              |
 | 模型选择器里看不到新添加的 agent 模型 | 首次启用后等待数秒完成模型发现；在 **Settings › ACP** 检查状态，确认可执行文件已安装且在 `PATH` 中                         |
+| 切换模型后又被自动切回                | 对话已开始，provider 已固定；请新建对话后再切换                                                                            |
 | 模型列表为空、启动失败或首轮超时      | 在 **Settings › ACP** 查看失败提示，检查目标服务器网络或配置 `HTTPS_PROXY` / `HTTP_PROXY`，再从 **⋯** 点击 **重试**        |
 | 提示尚未登录或找不到可执行文件        | 在目标服务器终端运行对应 CLI（如 `agy`）完成登录，或将「可执行文件」改为绝对路径                                           |
 | 发送图片或音频后提示被忽略            | 确认当前 agent 与模型支持该媒体类型，且图片不超过 5 MB、音频不超过 20 MB                                                   |

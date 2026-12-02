@@ -672,6 +672,7 @@ export async function buildRebuiltSession(input: RebuildHistoryInput): Promise<R
         ...(finalUpdatedAt === undefined ? {} : { updatedAt: finalUpdatedAt }),
         ...(input.mode === undefined ? {} : { mode: input.mode }),
       },
+      acpProvider: input.agentID,
     },
   };
   if (finalTitle.length > 0) info.title = finalTitle;

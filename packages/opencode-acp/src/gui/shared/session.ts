@@ -1,19 +1,23 @@
+import type { SessionGetOutput } from "@opencode/client/promise";
 import type { MountedSession } from "@opencode/plugin/gui";
+import { recordedProvider as recordedProviderFor } from "../../provider-policy.js";
 import { readAcpMetadata, type AcpSessionMetadata } from "../../session-metadata.js";
 
 /** The package a provider uses when it is backed by this plugin. */
 export const ACP_PACKAGE = "aisdk:acp";
 
-/** Reads `metadata.acp` from the loaded session, if the server bound it to an ACP session. */
-export function acpMetadataOf(session: MountedSession): AcpSessionMetadata | undefined {
-  let metadata: unknown;
+function loaded(session: MountedSession): SessionGetOutput | undefined {
   try {
-    metadata = session.server.data.session.get(session.id)?.metadata;
+    return session.server.data.session.get(session.id);
   } catch {
     return undefined;
   }
+}
 
-  return readAcpMetadata(metadata);
+/** Reads `metadata.acp` from the loaded session, if the server bound it to an ACP session. */
+export function acpMetadataOf(session: MountedSession): AcpSessionMetadata | undefined {
+  const info = loaded(session);
+  return info === undefined ? undefined : readAcpMetadata(info.metadata);
 }
 
 /**
@@ -22,21 +26,47 @@ export function acpMetadataOf(session: MountedSession): AcpSessionMetadata | und
  * is this plugin. The composer's unsent model selection is not considered.
  */
 export function acpProviderID(session: MountedSession): string | undefined {
-  let providerID: string | undefined;
-  try {
-    providerID = session.server.data.session.get(session.id)?.model?.providerID;
-  } catch {
-    return undefined;
-  }
+  const info = loaded(session);
+  if (info === undefined) return undefined;
 
-  const metadata = acpMetadataOf(session);
+  const metadata = readAcpMetadata(info.metadata);
   if (metadata !== undefined) return metadata.agent;
-  if (providerID === undefined) return undefined;
 
-  const provider = session.server.data.location.provider
-    .list({ directory: session.directory })
-    ?.find((item) => item.id === providerID && item.package === ACP_PACKAGE);
-  return provider === undefined ? undefined : providerID;
+  const providerID = info.model?.providerID;
+  if (providerID === undefined || !isAcpProviderID(session, providerID)) return undefined;
+  return providerID;
+}
+
+/** Whether this provider ID is an ACP provider registered by this plugin. */
+export function isAcpProviderID(session: MountedSession, providerID: string): boolean {
+  return (
+    session.server.data.location.provider
+      .list({ directory: session.directory })
+      ?.some((item) => item.id === providerID && item.package === ACP_PACKAGE) ?? false
+  );
+}
+
+/**
+ * The provider recorded for a conversation. Sessions created before the field
+ * existed fall back to their ACP binding or committed model.
+ */
+export function recordedProvider(session: MountedSession): string | undefined {
+  const info = loaded(session);
+  if (info === undefined) return undefined;
+  return recordedProviderFor(info.metadata, info.model, (id) => isAcpProviderID(session, id));
+}
+
+/** Whether the conversation has started; a bound ACP session has already sent its first prompt. */
+export function hasConversation(session: MountedSession): boolean {
+  if (acpMetadataOf(session) !== undefined) return true;
+
+  try {
+    return session.server.data.session.message
+      .list(session.id)
+      .some((message) => message.type === "user" || message.type === "assistant");
+  } catch {
+    return false;
+  }
 }
 
 export function isAcpSession(session: MountedSession): boolean {

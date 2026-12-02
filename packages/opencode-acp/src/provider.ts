@@ -12,6 +12,7 @@ import type {
   LanguageModelV3StreamPart,
   LanguageModelV3Usage,
 } from "@ai-sdk/provider";
+import type { SessionGetOutput } from "@opencode/client/promise";
 import { Model, Plugin, Provider } from "@opencode/plugin";
 import type { AcpClient, AcpSession, ConfigOption } from "./acp/index.js";
 import { applySessionMode, selectConfigOption, type AgentManager } from "./agents.js";
@@ -40,6 +41,8 @@ const OTHER: LanguageModelV3FinishReason = { unified: "other", raw: "other" };
 export interface ProviderDeps {
   readonly agents: AgentManager;
   readonly titles: SessionTitles;
+  /** Records and validates the conversation's provider before the turn runs. */
+  readonly preparePrompt: (sessionID: string) => Promise<void>;
   readonly requestPermission: (
     params: RequestPermissionRequest,
     turn: TurnContext,
@@ -94,7 +97,9 @@ export async function registerProviders(ctx: Plugin.Context, deps: ProviderDeps)
   };
 
   const registrations = await Promise.all([
-    ctx.session.hook("prompt", (event) => {
+    ctx.session.hook("prompt", async (event) => {
+      await deps.preparePrompt(event.sessionID);
+
       const text = event.prompt.text.trim();
       promptFiles.remember(event.sessionID, text, event.prompt.files);
       if (text.length === 0 || firstPrompts.has(event.sessionID)) return;
@@ -264,7 +269,7 @@ async function* run(
     return;
   }
 
-  let info: Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+  let info: SessionGetOutput;
   try {
     info = await deps.ctx.session.get({ sessionID });
   } catch (error) {
@@ -310,7 +315,7 @@ async function* run(
 
 async function* turn(
   sessionID: string,
-  info: Awaited<ReturnType<Plugin.Context["session"]["get"]>>,
+  info: SessionGetOutput,
   blocks: readonly import("@agentclientprotocol/sdk").ContentBlock[],
   text: string,
   deps: TurnDeps,

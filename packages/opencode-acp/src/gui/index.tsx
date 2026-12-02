@@ -5,6 +5,7 @@ import { definition } from "./definition.js";
 import { startElicitationBridge } from "./elicitation.js";
 import { createSessionHydrator } from "./hydrator.js";
 import { createSessionPill } from "./pill/session-pill.js";
+import { createProviderGuard } from "./provider-guard.js";
 import { OpenSessions } from "./sessions/index.js";
 import sessionsCss from "./sessions/sessions.css?inline";
 import { Settings } from "./settings/index.js";
@@ -17,6 +18,7 @@ export default Plugin.define({
     const hydrator = createSessionHydrator(ctx);
     const stopElicitations = startElicitationBridge(ctx);
     ctx.add(Style, `${css}\n${sessionsCss}`);
+    createProviderGuard(ctx);
     createSessionCommands(ctx);
     ctx.add(ComposerPill, createSessionPill(ctx, hydrator));
     ctx.add(Command, {

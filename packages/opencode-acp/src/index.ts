@@ -15,6 +15,8 @@ import { ElicitationBroker } from "./interaction/elicitation.js";
 import { PermissionBroker } from "./interaction/permission.js";
 import { logError, logWarn, setLogLevel } from "./log.js";
 import { PACKAGE, registerProviders } from "./provider.js";
+import { createProviderGuard, type ProviderGuard } from "./provider-guard.js";
+import { NATIVE_PROVIDER } from "./provider-policy.js";
 import { AcpRpc, AGENT_ID, type MutationResult } from "./rpc.js";
 
 const SETTINGS_KEY = "acp/settings";
@@ -54,10 +56,19 @@ export default Plugin.define({
     const sessions = new SessionService(state.agents, state.titles);
     const titleSync = new AbortController();
     const lifecycle = new AbortController();
+    const providerGuard = createProviderGuard(ctx, {
+      isAcpProvider: (providerID) => state.config.agents.some((agent) => agent.id === providerID && agent.enabled),
+      defaultModel: (providerID) => {
+        const catalog = state.agents.get(providerID)?.catalog;
+        const id = catalog?.defaultModel ?? catalog?.models[0]?.id;
+        return id === undefined ? undefined : { providerID, id };
+      },
+    });
 
     const { registrations, occupied } = await registerProviders(ctx, {
       agents: state.agents,
       titles: state.titles,
+      preparePrompt: (sessionID) => providerGuard.prompt(sessionID),
       requestPermission: (params, turn) => permissions.request(params, turn),
       requestElicitation: (params, turn) => elicitations.request(params, turn),
     });
@@ -89,7 +100,7 @@ export default Plugin.define({
           const previous = state.config.agents.find((item) => item.id === agent.id);
           if (create && previous !== undefined) return { status: "duplicate", field: "id" };
           if (!create && previous === undefined) return { status: "notFound" };
-          if (!AGENT_ID.test(agent.id)) return { status: "invalid", field: "id" };
+          if (!AGENT_ID.test(agent.id) || agent.id === NATIVE_PROVIDER) return { status: "invalid", field: "id" };
           if (!agent.name.trim() || agent.name.includes("\0")) return { status: "invalid", field: "name" };
           const command = agent.command.trim();
           if (!command || command.includes("\0")) return { status: "invalid", field: "command" };
@@ -224,7 +235,7 @@ export default Plugin.define({
     });
 
     void sessions.watchTitles(ctx, titleSync.signal);
-    void watchLifecycle(ctx, permissions, elicitations, lifecycle.signal);
+    void watchLifecycle(ctx, permissions, elicitations, providerGuard, lifecycle.signal);
 
     return async () => {
       titleSync.abort();
@@ -323,18 +334,36 @@ async function watchLifecycle(
   ctx: Plugin.Context,
   permissions: PermissionBroker,
   elicitations: ElicitationBroker,
+  providerGuard: ProviderGuard,
   signal: AbortSignal,
 ): Promise<void> {
   while (!signal.aborted) {
     try {
       const events = ctx.event.subscribe({
-        types: ["form.replied", "form.cancelled", "session.deleted"],
+        types: ["form.replied", "form.cancelled", "session.created", "session.deleted", "session.model.selected"],
         signal,
       });
       for await (const event of events) {
+        if (event.type === "session.created") {
+          providerGuard.created({
+            sessionID: event.data.sessionID,
+            model: event.data.model,
+            metadata: event.data.metadata,
+          });
+          continue;
+        }
+        if (event.type === "session.model.selected") {
+          providerGuard.selected({
+            sessionID: event.data.sessionID,
+            model: event.data.model,
+            previous: event.data.previous,
+          });
+          continue;
+        }
         if (event.type === "session.deleted") {
           permissions.cancelSession(event.data.sessionID);
           elicitations.cancelSession(event.data.sessionID);
+          providerGuard.clear(event.data.sessionID);
           continue;
         }
         if (event.type === "form.replied") {

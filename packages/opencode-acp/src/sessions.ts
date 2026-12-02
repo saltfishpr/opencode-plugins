@@ -1,4 +1,5 @@
 import type { SessionInfo, SessionUpdate } from "@agentclientprotocol/sdk";
+import type { SessionGetOutput, SessionUpdateInput } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import { statSync } from "node:fs";
 import type { AcpClient, AcpSession, ConfigOption, SubagentSnapshot } from "./acp/index.js";
@@ -6,7 +7,7 @@ import { AcpSessionBusyError } from "./acp/index.js";
 import { applySessionMode, catalogCommands, selectConfigOption, type AgentManager, type Catalog } from "./agents.js";
 import type { Config } from "./config.js";
 import { logDebug, logInfo, logWarn } from "./log.js";
-import { buildRebuiltSession, type HistoryModel } from "./projector/history.js";
+import { buildRebuiltSession, type HistoryModel, type RebuiltSessionPayload } from "./projector/history.js";
 import type {
   AgentSessionsView,
   DeleteSessionInput,
@@ -27,7 +28,7 @@ import type {
   SessionSubagentView,
   SetSessionOptionInput,
 } from "./rpc.js";
-import { readAcpMetadata, type AcpSessionMetadata } from "./session-metadata.js";
+import { readAcpMetadata, readAcpProvider, type AcpSessionMetadata } from "./session-metadata.js";
 
 /** Latest ACP title per OpenCode session, bounded so abandoned sessions do not leak. */
 export class SessionTitles {
@@ -76,20 +77,46 @@ export async function syncAcpTitle(
 }
 
 /**
+ * Serializes metadata writes per session. OpenCode's `session.update` replaces
+ * `metadata` wholesale, so concurrent writers would otherwise drop each other's
+ * fields.
+ */
+const metadataWrites = new Map<string, Promise<void>>();
+
+function updateSessionMetadata(
+  ctx: Plugin.Context,
+  sessionID: string,
+  update: (info: SessionGetOutput) => SessionUpdateInput["metadata"],
+): Promise<void> {
+  const previous = metadataWrites.get(sessionID) ?? Promise.resolve();
+  const next = previous.then(async () => {
+    const info = await ctx.session.get({ sessionID });
+    const metadata = update(info);
+    if (metadata === undefined) return;
+    await ctx.session.update({ sessionID, metadata });
+  });
+  const settled = next.catch(() => {});
+  metadataWrites.set(sessionID, settled);
+  void settled.finally(() => {
+    if (metadataWrites.get(sessionID) === settled) metadataWrites.delete(sessionID);
+  });
+  return next;
+}
+
+/**
  * Writes `metadata.acp`, keeping the fields the caller omits. OpenCode's
  * `session.update` replaces `metadata` wholesale, so the current value has to be
  * merged first.
  */
 export async function writeAcpMetadata(ctx: Plugin.Context, sessionID: string, acp: AcpSessionMetadata): Promise<void> {
-  const info = await ctx.session.get({ sessionID });
-  const previous = readAcpMetadata(info.metadata);
-  // Only the same binding may keep the fields the caller omits.
-  const kept = previous?.agent === acp.agent && previous.session === acp.session ? previous : undefined;
-  const updatedAt = acp.updatedAt ?? kept?.updatedAt;
-  const mode = acp.mode ?? kept?.mode;
-  await ctx.session.update({
-    sessionID,
-    metadata: {
+  await updateSessionMetadata(ctx, sessionID, (info) => {
+    const previous = readAcpMetadata(info.metadata);
+    // Only the same binding may keep the fields the caller omits.
+    const kept = previous?.agent === acp.agent && previous.session === acp.session ? previous : undefined;
+    const updatedAt = acp.updatedAt ?? kept?.updatedAt;
+    const mode = acp.mode ?? kept?.mode;
+
+    return {
       ...(info.metadata ?? {}),
       acp: {
         agent: acp.agent,
@@ -98,7 +125,17 @@ export async function writeAcpMetadata(ctx: Plugin.Context, sessionID: string, a
         ...(updatedAt === undefined ? {} : { updatedAt }),
         ...(mode === undefined ? {} : { mode }),
       },
-    },
+      // Sessions bound before this field existed adopt their agent on the next write.
+      ...(readAcpProvider(info.metadata) === undefined ? { acpProvider: acp.agent } : {}),
+    };
+  });
+}
+
+/** Records which provider the conversation belongs to; skipped when it is unchanged. */
+export async function writeAcpProvider(ctx: Plugin.Context, sessionID: string, provider: string): Promise<void> {
+  await updateSessionMetadata(ctx, sessionID, (info) => {
+    if (readAcpProvider(info.metadata) === provider) return undefined;
+    return { ...(info.metadata ?? {}), acpProvider: provider };
   });
 }
 
@@ -161,7 +198,7 @@ export class SessionService {
         // agent 自己上报的标题已经记录，不能再推回 agent。
         if (this.titles.get(sessionID) === title) continue;
 
-        let info: Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+        let info: SessionGetOutput;
         try {
           info = await ctx.session.get({ sessionID });
         } catch {
@@ -226,7 +263,7 @@ export class SessionService {
   }
 
   async sessionMeta(ctx: Plugin.Context, config: Config, input: SessionMetaInput): Promise<SessionMetaView> {
-    let info: Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+    let info: SessionGetOutput;
     try {
       info = await ctx.session.get({ sessionID: input.sessionID });
     } catch {
@@ -352,7 +389,7 @@ export class SessionService {
       if (model === undefined) return failed("unavailable", "noModels");
 
       const opencodeSessionID = newSessionID();
-      let payload: Awaited<ReturnType<typeof buildRebuiltSession>>;
+      let payload: RebuiltSessionPayload;
       try {
         payload = await buildRebuiltSession({
           agentID: agent.id,
@@ -400,7 +437,7 @@ export class SessionService {
       ...extra,
     });
 
-    let info: Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+    let info: SessionGetOutput;
     try {
       info = await ctx.session.get({ sessionID: input.sessionID });
     } catch {

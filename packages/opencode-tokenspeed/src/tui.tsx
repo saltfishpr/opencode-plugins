@@ -2,7 +2,7 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { SpeedTracker, type SpeedSnapshot } from "./speed";
+import { SpeedTracker, displayRate, type SpeedSnapshot } from "./speed";
 
 // Feeds every server event through one tracker and publishes per-session
 // snapshots into a Solid store; slot renders read the store reactively.
@@ -41,9 +41,9 @@ export default Plugin.define({
 });
 
 function label(snap: SpeedSnapshot): string {
-  // A quiet stream keeps the last completed turn's average on screen until
-  // new deltas replace it with the live estimate.
-  const value = Math.round(snap.speed > 0 ? snap.speed : snap.average);
+  // A quiet stream keeps the session's last measured rate on screen until new
+  // deltas replace it with the live estimate.
+  const value = Math.round(displayRate(snap));
   const rate = `↯ ${value > 0 ? value : "-"} tok/s`;
   return snap.ttft ? `TTFT ${(snap.ttft / 1000).toFixed(1)}s ${rate}` : rate;
 }

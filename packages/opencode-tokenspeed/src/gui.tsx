@@ -1,7 +1,7 @@
 import { createKeyed, Plugin, Slot, Style } from "@opencode/plugin/gui";
 import { createEffect, mapArray, onCleanup, Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { SpeedTracker, type SpeedSnapshot } from "./speed";
+import { SpeedTracker, displayRate, type SpeedSnapshot } from "./speed";
 
 // Match the host indicator button styles in OpenCode Desktop; the SDK Button
 // has no style prop.
@@ -66,7 +66,7 @@ export default Plugin.define({
             {(value) => {
               const speed = () => {
                 const snap = value();
-                const rate = Math.round(snap.speed > 0 ? snap.speed : snap.average);
+                const rate = Math.round(displayRate(snap));
                 return rate > 0 ? rate : "-";
               };
               const ttft = () => {

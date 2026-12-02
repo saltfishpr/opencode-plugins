@@ -5,9 +5,14 @@
 // 4 characters per token. The estimate is smoothed with an EMA and expires to
 // 0 once the stream goes quiet.
 //
-// Each completed turn records its exact token count over the turn's wall time,
-// so the UI can keep showing that average while no characters stream instead
-// of falling back to an empty placeholder.
+// Each completed step records its exact token count over the step's wall time,
+// and each completed turn records the same over the whole turn. The UI shows
+// the step rate before the turn average while no characters stream, so a
+// session that has not finished a turn yet still shows a real number instead of
+// an empty placeholder.
+//
+// Every value is tracked per session id, so concurrent sessions, such as a main
+// conversation and its subagents, never share or inherit each other's rate.
 //
 // Everything here is framework-free so both UI processes can use it unchanged.
 
@@ -22,12 +27,24 @@ const MIN_SPAN_MS = 300;
 export interface SpeedSnapshot {
   /** Estimated output tokens per second; 0 when not streaming. */
   readonly speed: number;
+  /** Exact tokens per second of the last completed step; 0 before the first one. */
+  readonly step: number;
   /** Exact tokens per second of the last completed turn; 0 before the first one. */
   readonly average: number;
   /** Time from step start to the first streamed token, in ms. */
   readonly ttft: number | null;
   /** The agent is working on this session, including steps without output. */
   readonly busy: boolean;
+}
+
+/**
+ * The rate to show for a snapshot: the live estimate while deltas stream, else
+ * the session's last completed step, else its last completed turn.
+ */
+export function displayRate(snapshot: SpeedSnapshot): number {
+  if (snapshot.speed > 0) return snapshot.speed;
+  if (snapshot.step > 0) return snapshot.step;
+  return snapshot.average;
 }
 
 interface TokenCounts {
@@ -70,6 +87,7 @@ function updateRate(step: StepState, now: number): void {
 export class SpeedTracker {
   private steps = new Map<string, StepState>();
   private turns = new Map<string, TurnState>();
+  private stepRates = new Map<string, number>();
   private averages = new Map<string, number>();
   private busy = new Set<string>();
 
@@ -130,7 +148,14 @@ export class SpeedTracker {
       case "session.step.failed": {
         // Keep the last step's ttft visible, but the stream is over.
         const step = this.steps.get(sessionID) ?? freshStep();
-        if (data.tokens) this.accrue(sessionID, data.tokens);
+        if (data.tokens) {
+          this.accrue(sessionID, data.tokens);
+          // A step with output but no streamed delta is common, e.g. a step
+          // that only writes tool arguments. Record its exact rate here so the
+          // session keeps showing its own number during tool execution, before
+          // any turn average exists.
+          this.recordStepRate(sessionID, step, now, data.tokens);
+        }
         this.steps.set(sessionID, { ...freshStep(), startedAt: null, ttft: step.ttft });
         return sessionID;
       }
@@ -175,11 +200,19 @@ export class SpeedTracker {
     if (turn) turn.tokens += tokens.output + tokens.reasoning;
   }
 
+  private recordStepRate(sessionID: string, step: StepState, now: number, tokens: TokenCounts): void {
+    if (step.startedAt == null) return;
+    const elapsed = now - step.startedAt;
+    const produced = tokens.output + tokens.reasoning;
+    if (produced > 0 && elapsed > 0) this.stepRates.set(sessionID, (produced / elapsed) * 1000);
+  }
+
   snapshot(sessionID: string): SpeedSnapshot {
     const step = this.steps.get(sessionID);
     const busy = this.busy.has(sessionID);
+    const stepRate = this.stepRates.get(sessionID) ?? 0;
     const average = this.averages.get(sessionID) ?? 0;
-    if (!step) return { speed: 0, average, ttft: null, busy };
-    return { speed: step.speed, average, ttft: step.ttft, busy };
+    if (!step) return { speed: 0, step: stepRate, average, ttft: null, busy };
+    return { speed: step.speed, step: stepRate, average, ttft: step.ttft, busy };
   }
 }

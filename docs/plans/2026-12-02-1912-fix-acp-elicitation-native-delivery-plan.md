@@ -223,7 +223,7 @@ stateDiagram-v2
 - **Orphan forms.** Pending forms have infinite TTL and session deletion does not clean them. The sweep covers connected windows; a residual form can survive until the location closes.
 - **Duplicate creation races.** Multiple windows receive the same event. Deterministic ids and 409 adoption keep exactly one form.
 - **No window attached.** The request waits until a window opens or the turn is stopped. This is the accepted attended-only trade-off; no fallback timeout is added.
-- **No automated tests.** The repository has no test runner and `AGENTS.md` says not to add unit tests unless asked. Verification uses a local ACP stub and the Desktop harness.
+- **No automated tests.** The repository has no test runner and `AGENTS.md` says not to add unit tests unless asked. Verification uses a real ACP agent and the Desktop harness.
 - **Local-process trust.** Any process with access to the server, including the ACP agent subprocess or an OpenCode agent with a shell, can call the host form reply API. The plugin adds no separate authorization gate; a true human-only gate requires an upstream change.
 - **Malicious form secrets.** An ACP agent that ignores the specification can ask for credentials in a form. The plugin cannot detect it, and the submitted value is delivered as ACP content; URL mode is not advertised, but form mode is not a confidentiality boundary.
 - **Version mismatch.** A Desktop GUI and a remote server plugin can be upgraded separately. The plan assumes matching versions; cross-version compatibility is deferred.
@@ -243,7 +243,7 @@ stateDiagram-v2
   - Abort a turn with a pending elicitation; the request is settled and removed from the registry.
   - Close the plugin with a pending permission card; the waiter rejects and no second reply is attempted.
   - Settle a request twice; the second settlement is ignored.
-- **Test files:** None — the repository has no test runner and `AGENTS.md` forbids adding unit tests unless asked. These scenarios run through U4's stub and the Desktop harness.
+- **Test files:** None — the repository has no test runner and `AGENTS.md` forbids adding unit tests unless asked. These scenarios run through U4's manual Desktop checks.
 - **Verification:** `pnpm --filter @saltfishpr/opencode-acp typecheck` passes; the manual scenarios show no leaked waiters and no double settlement.
 
 ### U2. Server elicitation broker and host-event settlement
@@ -264,7 +264,7 @@ stateDiagram-v2
   - A form event whose id belongs to a different session is ignored.
   - A form event arrives after turn abort; the request is already settled and the event is ignored.
 - **Test files:** None — see U1.
-- **Verification:** Typecheck passes; the stub exercises each scenario and the agent receives exactly one terminal response per request.
+- **Verification:** Typecheck passes; the manual checks exercise each scenario and the agent receives exactly one terminal response per request.
 
 ### U3. Desktop form renderer and reconciler
 
@@ -287,24 +287,24 @@ stateDiagram-v2
 - **Test files:** None — see U1.
 - **Verification:** Typecheck and build pass; the Desktop harness shows the form in the dock, adopt-on-conflict, and recovery after reload.
 
-### U4. Verification harness and documentation
+### U4. Documentation and manual verification
 
-- **Goal:** Make the new flow reproducible without a real Antigravity account, and document the behavior and its known limits.
+- **Goal:** Document the native dock behavior and its known limits, and make the manual verification path easy to follow with a real ACP agent.
 - **Requirements:** All; primarily R1, R4, R5, R6, R9, R12, R13.
 - **Dependencies:** U2, U3.
-- **Files:** `packages/opencode-acp/scripts/acp-elicitation-stub.mjs` (new), `packages/opencode-acp/DEVELOPMENT.md`, `packages/opencode-acp/README.md`.
-- **Approach:** Add a stdio ACP stub that implements `initialize`, `session/new`, and `session/prompt`, then emits scenario-controlled `elicitation/create` requests: single field, multi-field, two concurrent requests, unsupported required field, invalid schema, URL mode, delayed answer, and cancellation. Use the existing `scripts/desktop-test.mjs --plugins opencode-acp --watch` harness with an isolated profile. Document the smoke checklist, the attended-only behavior, the single-form-per-session rule, and the session-deletion limitation in README/DEVELOPMENT.
-- **Patterns to follow:** `scripts/desktop-test.mjs` launch and log options; `packages/opencode-acp/DEVELOPMENT.md`'s local debugging sections.
+- **Files:** `packages/opencode-acp/README.md`.
+- **Approach:** Document the attended-only behavior, the single-form-per-session rule, the cancellation semantics, and the session-deletion limitation. Use the existing `scripts/desktop-test.mjs --plugins opencode-acp --watch` harness with a real ACP agent that emits elicitation.
+- **Patterns to follow:** `scripts/desktop-test.mjs` launch and log options; the README's existing usage sections.
 - **Test scenarios:**
-  - The stub's happy-path request appears in the dock and its answer reaches the stub.
+  - A real ACP agent's form request appears in the dock and its answer reaches the agent.
   - A second request is hidden until the first resolves.
   - Closing and reopening the window keeps the request answerable.
   - Stopping the turn cancels the request and removes the form.
   - A schema the plugin cannot represent is declined and logged.
   - A malformed answer is rejected by the host, the dock names the rejected field and reason, and the form stays pending.
   - A plugin reload leaves no answerable ACP form after the sweep; a submit attempted before the sweep is not delivered to an agent.
-- **Test files:** None — the stub is a development harness, not an automated test suite.
-- **Verification:** The stub runs against the isolated Desktop, every scenario is observable in the dock or the stub log, and the README/DEVELOPMENT instructions match the observed behavior.
+- **Test files:** None — the repository has no test runner and `AGENTS.md` forbids adding unit tests unless asked.
+- **Verification:** The README matches the observed behavior, and every scenario is observable with a real agent in the isolated Desktop.
 
 ## Verification Contract
 
@@ -320,7 +320,7 @@ Manual verification uses the existing isolated Desktop harness:
 node scripts/desktop-test.mjs --plugins opencode-acp --watch
 ```
 
-Run the stub from `packages/opencode-acp/scripts/acp-elicitation-stub.mjs`, open the ACP session, and confirm the scenarios in U4. Repeat with two Desktop windows, then with the plugin reloaded. The repository has no automated test runner and `AGENTS.md` says not to add unit tests unless asked; adding a runner is a separate change.
+Use a real ACP agent that emits elicitation, open the ACP session, and confirm the scenarios in U4. Repeat with two Desktop windows, then with the plugin reloaded. The repository has no automated test runner and `AGENTS.md` says not to add unit tests unless asked; adding a runner is a separate change.
 
 ## Definition of Done
 
@@ -331,7 +331,7 @@ Run the stub from `packages/opencode-acp/scripts/acp-elicitation-stub.mjs`, open
 - Turn abort, plugin close, and the startup/attach sweep cancel or clear pending requests and ACP-marked orphan forms.
 - Permission cards keep their native behavior; pending waiters are rejected on plugin close and session delete.
 - The native dock shows the ACP agent name, the ACP message, and the supported fields.
-- Typecheck, build, and format checks pass; the U4 stub scenarios are observed in the isolated Desktop.
+- Typecheck, build, and format checks pass; the U4 manual scenarios are observed in the isolated Desktop.
 - README and DEVELOPMENT describe the native dock path, the attended-only behavior, the single-form-per-session rule, and the session-deletion limitation.
 - No abandoned experiment code remains in the diff.
 
@@ -343,4 +343,4 @@ Entries here are review items left for the author; they do not block implementat
 
 - **Declined requests leave no visible trace** — R9, schema validation before form creation (P2, design-lens, confidence 75)
 
-  A request the plugin cannot represent is declined while the person never sees it; the reason exists only in the server log, so the agent's refusal report reaches the user without context. Change: emit a decline event with the agent name, session, and reason, and show it as a Desktop toast; add a stub scenario for an unsupported required field.
+  A request the plugin cannot represent is declined while the person never sees it; the reason exists only in the server log, so the agent's refusal report reaches the user without context. Change: emit a decline event with the agent name, session, and reason, and show it as a Desktop toast; add a manual check for an unsupported required field.

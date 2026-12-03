@@ -36,7 +36,7 @@ export function rpcFailure(error: unknown): RpcFailure {
 /**
  * The host boots a directory's location on demand and loads its plugins
  * asynchronously, so the first RPC into an unopened directory answers
- * `rpc.unavailable`. `listAgents` only reads plugin state, which makes it safe
+ * `rpc.unavailable`. `settings` only reads plugin state, which makes it safe
  * to probe until the plugin has registered its methods.
  */
 export async function waitForLocation(server: ServerRef, directory: string, signal?: AbortSignal): Promise<void> {
@@ -46,7 +46,7 @@ export async function waitForLocation(server: ServerRef, directory: string, sign
 
     const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
     try {
-      await server.client.rpc(AcpRpc).listAgents(
+      await server.client.rpc(AcpRpc).settings(
         {},
         {
           location: { directory },

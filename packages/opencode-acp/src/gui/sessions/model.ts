@@ -1,7 +1,25 @@
 import type { ServerRef } from "@opencode/plugin/gui";
-import type { AgentSessionView, SessionAgentView } from "../../rpc.js";
 
 export type SessionScope = "current" | "all";
+
+export type SessionAgentStatus = "ready" | "stopped" | "unsupported" | "unavailable" | "disabled";
+
+export interface SessionAgentView {
+  readonly id: string;
+  readonly name: string;
+  readonly status: SessionAgentStatus;
+  readonly reason: string;
+  readonly canDelete: boolean;
+}
+
+export interface AgentSessionView {
+  readonly agentID: string;
+  readonly id: string;
+  readonly title: string;
+  readonly cwd: string;
+  readonly updatedAt: string;
+  readonly available: boolean;
+}
 
 export interface SessionRowData extends AgentSessionView {
   readonly server: ServerRef;

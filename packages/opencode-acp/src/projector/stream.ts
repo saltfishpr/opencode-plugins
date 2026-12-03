@@ -80,8 +80,6 @@ export interface StreamTurnOptions {
   readonly cwd: string;
   readonly signal?: AbortSignal;
   readonly onTitle?: (title: string) => void;
-  /** Called when a turn reports a context window the model catalog did not know. */
-  readonly onContextWindow?: (size: number) => void;
   /** Called once `session.prompt()` starts with a promise that settles when the RPC ends. */
   readonly onPrompt?: (settled: Promise<void>) => void;
 }
@@ -225,7 +223,6 @@ export async function* streamSessionTurn(options: StreamTurnOptions): AsyncGener
 
       if (update.sessionUpdate === "usage_update") {
         noteUsageUpdate(usage, update);
-        if (usage.contextWindow !== undefined) options.onContextWindow?.(usage.contextWindow);
         continue;
       }
 

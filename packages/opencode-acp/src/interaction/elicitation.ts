@@ -33,7 +33,7 @@ export class ElicitationBroker {
   private readonly queues = new Map<string, string[]>();
   private emitter: ElicitationEmitter | undefined;
 
-  attach(emitter: ElicitationEmitter): void {
+  setEmitter(emitter: ElicitationEmitter): void {
     this.emitter = emitter;
   }
 

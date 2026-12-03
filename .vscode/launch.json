@@ -26,7 +26,9 @@
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "autoAttachChildProcesses": false,
-      "env": { "NODE_OPTIONS": "" },
+      "env": {
+        "NODE_OPTIONS": ""
+      },
       "skipFiles": ["<node_internals>/**"]
     },
     {
@@ -38,7 +40,9 @@
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "autoAttachChildProcesses": false,
-      "env": { "NODE_OPTIONS": "" },
+      "env": {
+        "NODE_OPTIONS": ""
+      },
       "skipFiles": ["<node_internals>/**"]
     },
     {

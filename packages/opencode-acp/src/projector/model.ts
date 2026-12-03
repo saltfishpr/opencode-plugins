@@ -703,14 +703,12 @@ interface AcpUsage {
 
 /** Per-turn state collected from `usage_update` notifications. */
 export interface TurnUsage {
-  contextWindow?: number;
   usedTokens?: number;
   /** Cumulative session cost reported by the agent; never converted into model pricing. */
   reportedCost?: { amount: number; currency: string };
 }
 
 export function noteUsageUpdate(state: TurnUsage, update: UsageUpdate): void {
-  if (Number.isFinite(update.size) && update.size > 0) state.contextWindow = update.size;
   if (Number.isFinite(update.used) && update.used >= 0) state.usedTokens = update.used;
   if (update.cost !== undefined && update.cost !== null) {
     state.reportedCost = { amount: update.cost.amount, currency: update.cost.currency };

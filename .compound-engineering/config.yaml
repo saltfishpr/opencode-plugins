@@ -1,0 +1,10 @@
+# ce-config-template-version: 3
+plan_model: openai/gpt-6.2-astra-fast
+plan_effort: high
+review_subagents:
+  opencode:
+    model: openai/gpt-6.1-sol-fast
+    effort: high
+cross_model_peer: antigravity
+cross_model_model: gemini-4-neon
+cross_model_effort: high

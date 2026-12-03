@@ -65,7 +65,6 @@ interface Target {
  */
 export class PermissionBroker {
   private readonly waiters = new Map<string, Waiter>();
-  private readonly stop = new AbortController();
   private readonly hook: Promise<{ dispose(): Promise<void> } | undefined>;
 
   constructor(private readonly ctx: Plugin.Context) {
@@ -80,8 +79,6 @@ export class PermissionBroker {
         logWarn("acp", `could not register the permission message hook: ${messageOf(error)}`);
         return undefined;
       });
-
-    void this.watch();
   }
 
   /** Answers one ACP permission request and returns the outcome the agent should apply. */
@@ -195,9 +192,8 @@ export class PermissionBroker {
     }
   }
 
-  /** Stops listening for permission events and rejects every pending card. */
+  /** Rejects every pending card; the location stops the event stream separately. */
   close(): void {
-    this.stop.abort();
     for (const waiter of [...this.waiters.values()]) this.cancelWaiter(waiter);
     void this.hook
       .then((registration) => registration?.dispose())
@@ -226,45 +222,30 @@ export class PermissionBroker {
     });
   }
 
-  private async watch(): Promise<void> {
-    try {
-      const events = this.ctx.event.subscribe({
-        types: ["permission.asked", "permission.replied"],
-        signal: this.stop.signal,
-      });
+  /** Correlates an `asked` event with the waiter created for its nonce. */
+  asked(requestID: string, nonce: unknown): void {
+    if (typeof nonce !== "string") return;
 
-      for await (const event of events) {
-        if (event.type === "permission.asked") {
-          const nonce = event.data.metadata?.["acpRequest"];
-          if (typeof nonce !== "string") continue;
+    const waiter = this.waiters.get(nonce);
+    if (waiter === undefined) return;
 
-          const waiter = this.waiters.get(nonce);
-          if (waiter === undefined) continue;
+    waiter.requestID = requestID;
+    if (waiter.cancelled) {
+      void this.reject(waiter);
+      this.waiters.delete(nonce);
+    } else {
+      waiter.resolveAsked(requestID);
+    }
+  }
 
-          waiter.requestID = event.data.id;
-          if (waiter.cancelled) {
-            void this.reject(waiter);
-            this.waiters.delete(nonce);
-          } else {
-            waiter.resolveAsked(event.data.id);
-          }
-          continue;
-        }
-
-        if (event.type === "permission.replied") {
-          logInfo("acp", `approval reply: ${event.data.reply}`);
-          for (const [nonce, waiter] of this.waiters) {
-            if (waiter.requestID !== event.data.requestID) continue;
-            waiter.resolveReplied(event.data.reply);
-            this.waiters.delete(nonce);
-            break;
-          }
-        }
-      }
-    } catch (error) {
-      if (!this.stop.signal.aborted) {
-        console.warn(`[acp] permission event stream stopped: ${messageOf(error)}`);
-      }
+  /** Resolves the waiter waiting on the given permission request. */
+  replied(requestID: string, reply: Reply): void {
+    logInfo("acp", `approval reply: ${reply}`);
+    for (const [nonce, waiter] of this.waiters) {
+      if (waiter.requestID !== requestID) continue;
+      waiter.resolveReplied(reply);
+      this.waiters.delete(nonce);
+      break;
     }
   }
 

@@ -37,7 +37,7 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 ## 快速上手
 
 1. 打开 OpenCode Desktop，进入 **Settings › ACP**（多服务器时先在右上角选择「此电脑」或目标服务器）。
-2. 点击 **添加 Agent**：选择 **Antigravity** 预设（自动填入 `agy acp`）或填写自定义可执行文件、参数和环境变量（如 `HTTPS_PROXY`）。
+2. 点击 **添加 Agent**：选择 **Antigravity** 预设（自动填入 `agy acp --process-per-session`，让每个 ACP Session 使用独立 Worker）或填写自定义可执行文件、参数和环境变量（如 `HTTPS_PROXY`）。
 3. 点击 **保存并启用**，等待模型发现完成。
 4. 在模型选择器中选择该 agent 下的模型并发送消息。
 
@@ -70,15 +70,15 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 
 单个 Agent 配置项：
 
-| 选项          | 类型     | 默认值 | 说明                                                            |
-| ------------- | -------- | ------ | --------------------------------------------------------------- |
-| `id`          | string   | 必填   | Provider ID（`native` 为保留值），保存后不可修改                |
-| `name`        | string   | 必填   | 在模型选择器与设置页展示的显示名称                              |
-| `command`     | string   | 必填   | ACP agent 可执行文件名或绝对路径（Antigravity 预设为 `agy`）    |
-| `args`        | string[] | `[]`   | 启动参数列表（Antigravity 预设为 `["acp"]`）                    |
-| `env`         | object   | `{}`   | 传递给 agent 进程的环境变量键值对                               |
-| `enabled`     | boolean  | `true` | 是否启用该 agent；停用会保留配置，移除会删除配置但保留已有对话  |
-| `defaultMode` | string   | `""`   | 新建会话的默认模式；留空则沿用 agent 自身默认模式，不影响旧会话 |
+| 选项          | 类型     | 默认值 | 说明                                                                  |
+| ------------- | -------- | ------ | --------------------------------------------------------------------- |
+| `id`          | string   | 必填   | Provider ID（`native` 为保留值），保存后不可修改                      |
+| `name`        | string   | 必填   | 在模型选择器与设置页展示的显示名称                                    |
+| `command`     | string   | 必填   | ACP agent 可执行文件名或绝对路径（Antigravity 预设为 `agy`）          |
+| `args`        | string[] | `[]`   | 启动参数列表（Antigravity 预设为 `["acp", "--process-per-session"]`） |
+| `env`         | object   | `{}`   | 传递给 agent 进程的环境变量键值对                                     |
+| `enabled`     | boolean  | `true` | 是否启用该 agent；停用会保留配置，移除会删除配置但保留已有对话        |
+| `defaultMode` | string   | `""`   | 新建会话的默认模式；留空则沿用 agent 自身默认模式，不影响旧会话       |
 
 完整配置结构示例（由设置页维护，无需手写文件）：
 
@@ -91,7 +91,7 @@ opencode plugin add @saltfishpr/opencode-acp@latest
       "id": "antigravity",
       "name": "Antigravity",
       "command": "agy",
-      "args": ["acp"],
+      "args": ["acp", "--process-per-session"],
       "env": {
         "HTTPS_PROXY": "http://127.0.0.1:7890"
       },

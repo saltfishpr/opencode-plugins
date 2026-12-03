@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LOG_LEVELS, type LogLevel } from "./log.js";
 import { AGENT_ID } from "./rpc.js";
@@ -40,6 +41,13 @@ export function isLogLevel(value: unknown): value is LogLevel {
 /** A failed read must not look like empty settings that the next save could overwrite. */
 export function readConfig(value: unknown): Config {
   return value === undefined ? EMPTY_CONFIG : ConfigSchema.parse(value);
+}
+
+/** A launch identity change invalidates a session binding; env-only changes do not. */
+export function launchFingerprint(agent: Pick<AgentConfig, "command" | "args">): string {
+  return createHash("sha256")
+    .update(JSON.stringify([agent.command, ...agent.args]))
+    .digest("hex");
 }
 
 export function sameLaunch(agent: AgentConfig, next: AgentConfig): boolean {

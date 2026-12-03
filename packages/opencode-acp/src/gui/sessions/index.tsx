@@ -1,47 +1,40 @@
 import { usePlugin } from "@opencode/plugin/gui";
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { AcpRpc } from "../../rpc.js";
 import { definition } from "../definition.js";
-import type { SessionHydrator } from "../hydrator.js";
-import { rpcFailure, waitForLocation } from "../shared/location.js";
-import { createSessionListController } from "./controller.js";
 import { SessionGroupSection } from "./group.js";
 import {
   agentKey,
   groupSessions,
   matchesQuery,
   withinPath,
+  type SessionAgentNote,
   type SessionGroup,
   type SessionRowData,
   type SessionScope,
 } from "./model.js";
 
 const PAGE_SIZE = 8;
-const DELETE_TIMEOUT_MS = 60_000;
 
-const OPEN_ERRORS = new Set([
-  "notFound",
-  "unsupported",
-  "unavailable",
-  "loadFailed",
-  "directoryMissing",
-  "sessionBusy",
-  "updatePlugin",
-  "locationNotReady",
-  "updateOpenCode",
-  "hydrateFailed",
-  "requestFailed",
-]);
+export interface OpenSessionsProps {
+  readonly agents?: readonly SessionAgentNote[];
+  readonly rows?: readonly SessionRowData[];
+  readonly loading?: boolean;
+  readonly error?: string;
+  readonly pendingKey?: string;
+  readonly deletingKey?: string;
+  close(): void;
+  onRefresh?(): void;
+  onOpen?(row: SessionRowData): void;
+  onDelete?(row: SessionRowData): void;
+}
 
-export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }) {
+export function OpenSessions(props: OpenSessionsProps) {
   const ctx = usePlugin<typeof definition>();
   const [query, setQuery] = createSignal("");
   const [scope, setScope] = createSignal<SessionScope>(ctx.sessions.current() === undefined ? "all" : "current");
   const [expanded, setExpanded] = createSignal<Record<string, boolean>>({});
   const [limits, setLimits] = createSignal<Record<string, number>>({});
   const [order, setOrder] = createSignal<Record<string, number>>({});
-  const [pending, setPending] = createSignal<string>();
-  const [deleting, setDeleting] = createSignal<string>();
   const [now, setNow] = createSignal(Date.now());
   let list: { scrollTop: number } | undefined;
 
@@ -52,10 +45,11 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
     return worktree !== undefined && withinPath(session.directory, worktree) ? worktree : session.directory;
   };
   const effectiveScope = (): SessionScope => (scope() === "current" && currentRoot() === undefined ? "all" : scope());
-  const scopeRoot = () => (effectiveScope() === "current" ? currentRoot() : undefined);
 
-  const data = createSessionListController({ scopeRoot });
-  const { agents, rows, reading, loading, error, setError, signal, load, reload } = data;
+  const agents = () => props.agents ?? [];
+  const rows = () => props.rows ?? [];
+  const loading = () => props.loading ?? false;
+  const error = () => props.error;
 
   const names = createMemo(() => new Map(agents().map((agent) => [agentKey(agent.server.id, agent.id), agent.name])));
   const nameOf = (serverID: string, agentID: string) => names().get(agentKey(serverID, agentID)) ?? agentID;
@@ -95,11 +89,7 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
   );
 
   const notes = createMemo(() => agents().filter((agent) => agent.status !== "ready"));
-  const readingAgents = createMemo(() => agents().filter((agent) => reading()[agent.key] === true));
-  const busy = () => loading() || readingAgents().length > 0;
-  const skeleton = () => loading() || (rows().length === 0 && readingAgents().length > 0);
   const anyReady = () => agents().some((agent) => agent.status === "ready");
-  const working = () => pending() !== undefined || deleting() !== undefined;
 
   const reasonText = (reason: string) => {
     const failures = new Set(["login", "exited", "timeout", "spawn", "discovery", "noModels"]);
@@ -131,7 +121,6 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
   };
 
   onMount(() => {
-    void load();
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     onCleanup(() => clearInterval(timer));
   });
@@ -142,7 +131,6 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
     if (next === "current" && currentRoot() === undefined) return;
     setOrder({});
     if (list !== undefined) list.scrollTop = 0;
-    void reload();
   }
 
   function freezeOrder() {
@@ -159,74 +147,6 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
     setLimits((previous) => ({ ...previous, [group.key]: (previous[group.key] ?? PAGE_SIZE) + PAGE_SIZE }));
   }
 
-  async function runOpen(row: SessionRowData) {
-    if (working() || !row.available) return;
-    setPending(row.key);
-    setError(undefined);
-    try {
-      const result = await props.hydrator.openSession({
-        server: row.server,
-        agentID: row.agentID,
-        acpSessionID: row.id,
-        cwd: row.cwd,
-        signal: signal(),
-      });
-      if (result.ok) {
-        props.close();
-        return;
-      }
-      if (result.code === "aborted") {
-        if (signal().aborted) return;
-        setError(ctx.t("sessions.error.hydrateFailed"));
-        return;
-      }
-      setError(ctx.t(`sessions.error.${OPEN_ERRORS.has(result.code) ? result.code : "requestFailed"}`));
-    } finally {
-      setPending(undefined);
-    }
-  }
-
-  async function runDelete(row: SessionRowData) {
-    if (working()) return;
-
-    const agent = nameOf(row.server.id, row.agentID);
-    const confirmed = await ctx.dialogs.confirm({
-      title: ctx.t("sessions.deleteTitle"),
-      description: ctx.t("sessions.deleteDescription", { agent }),
-      confirm: ctx.t("sessions.delete"),
-      danger: true,
-    });
-    if (!confirmed) return;
-
-    setDeleting(row.key);
-    setError(undefined);
-    try {
-      await waitForLocation(row.server, row.cwd, signal());
-      if (signal().aborted) return;
-      const outcome = await row.server.client.rpc(AcpRpc).deleteSession(
-        { agentID: row.agentID, sessionID: row.id },
-        {
-          location: { directory: row.cwd },
-          signal: AbortSignal.any([signal(), AbortSignal.timeout(DELETE_TIMEOUT_MS)]),
-        },
-      );
-
-      if (outcome.status === "ok" || outcome.status === "notFound") {
-        await props.hydrator.removeProjections(row.server, row.agentID, row.id, row.cwd);
-        void reload();
-        return;
-      }
-
-      if (outcome.status === "unsupported") setError(ctx.t("sessions.error.deleteUnsupported"));
-      else setError(ctx.t("sessions.error.deleteFailed"));
-    } catch (cause) {
-      if (signal().aborted) return;
-      setError(ctx.t(`sessions.error.${rpcFailure(cause)}`));
-    } finally {
-      setDeleting(undefined);
-    }
-  }
-
   return (
     <ctx.ui.Dialog
       title={ctx.t("sessions.title")}
@@ -234,15 +154,15 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
       size="large"
       footer={
         <>
-          <ctx.ui.Button variant="ghost" disabled={working()} onClick={props.close}>
+          <ctx.ui.Button variant="ghost" onClick={props.close}>
             {ctx.t("sessions.cancel")}
           </ctx.ui.Button>
           <ctx.ui.Button
             variant="neutral"
             icon="refresh"
-            busy={busy()}
-            disabled={working() || loading()}
-            onClick={() => void reload()}
+            busy={loading()}
+            disabled={loading() || props.onRefresh === undefined}
+            onClick={() => props.onRefresh?.()}
           >
             {ctx.t("sessions.refresh")}
           </ctx.ui.Button>
@@ -263,7 +183,7 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
             type="button"
             class="acp-scope"
             aria-pressed={effectiveScope() === "current"}
-            disabled={loading() || working() || currentRoot() === undefined}
+            disabled={loading() || currentRoot() === undefined}
             onClick={() => changeScope("current")}
           >
             {ctx.t("sessions.scope.current")}
@@ -272,7 +192,7 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
             type="button"
             class="acp-scope"
             aria-pressed={effectiveScope() === "all"}
-            disabled={loading() || working()}
+            disabled={loading()}
             onClick={() => changeScope("all")}
           >
             {ctx.t("sessions.scope.all")}
@@ -302,7 +222,7 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
         </Show>
         <div class="acp-sessions-scroll" data-scrollable ref={(element: { scrollTop: number }) => (list = element)}>
           <Show
-            when={!skeleton()}
+            when={!loading()}
             fallback={
               <div class="acp-sessions-skeleton" role="status" aria-label={ctx.t("sessions.loading")}>
                 <For each={[0, 1, 2, 3]}>
@@ -329,26 +249,18 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
                     agentNameOf={(agentID) => nameOf(item.group.server.id, agentID)}
                     canDeleteOf={(agentID) => canDeleteOf(item.group.server.id, agentID)}
                     age={relativeTime}
-                    pendingKey={pending()}
-                    deletingKey={deleting()}
-                    disabled={working()}
+                    pendingKey={props.pendingKey}
+                    deletingKey={props.deletingKey}
+                    disabled={props.pendingKey !== undefined || props.deletingKey !== undefined}
                     onToggle={() => toggle(item.group)}
                     onMore={() => showMore(item.group)}
-                    onOpen={(row) => void runOpen(row)}
-                    onDelete={(row) => void runDelete(row)}
+                    onOpen={(row) => props.onOpen?.(row)}
+                    onDelete={(row) => props.onDelete?.(row)}
                   />
                 );
               }}
             </For>
-            <Show when={readingAgents().length > 0}>
-              <div class="acp-sessions-reading" role="status">
-                <ctx.ui.Loader size="small" />
-                {readingAgents().length === 1
-                  ? ctx.t("sessions.reading", { agent: readingAgents()[0]!.name })
-                  : ctx.plural("sessions.readingCount", readingAgents().length)}
-              </div>
-            </Show>
-            <Show when={filtered().length === 0 && !busy() && needle().length > 0}>
+            <Show when={filtered().length === 0 && !loading() && needle().length > 0}>
               <div class="acp-sessions-state" role="status">
                 <ctx.ui.Icon name="magnifying-glass" size="large" />
                 <span>{ctx.t("sessions.noResults")}</span>
@@ -357,7 +269,7 @@ export function OpenSessions(props: { hydrator: SessionHydrator; close(): void }
                 </ctx.ui.Button>
               </div>
             </Show>
-            <Show when={filtered().length === 0 && !busy() && needle().length === 0}>
+            <Show when={filtered().length === 0 && !loading() && needle().length === 0}>
               <div class="acp-sessions-state" role="status">
                 <ctx.ui.Icon name="folder" size="large" />
                 <Show when={anyReady()} fallback={<span>{ctx.t("sessions.emptyAgents")}</span>}>

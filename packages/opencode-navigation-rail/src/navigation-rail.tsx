@@ -22,7 +22,7 @@ export function NavigationRail(props: { session: MountedSession; t: (key: RailLa
   const [previewDismissed, setPreviewDismissed] = createSignal(false);
   const [pointerInside, setPointerInside] = createSignal(false);
   const [focusInside, setFocusInside] = createSignal(false);
-  const [bounds, setBounds] = createSignal({ top: 0, height: 0 });
+  const [bounds, setBounds] = createSignal({ top: 0, height: 0, previewHeight: 0 });
   const [above, setAbove] = createSignal(false);
   const [below, setBelow] = createSignal(false);
   const [previewTop, setPreviewTop] = createSignal<number>();
@@ -78,15 +78,18 @@ export function NavigationRail(props: { session: MountedSession; t: (key: RailLa
     if (!host || !host.root.isConnected) return;
     const root = host.root.getBoundingClientRect();
     const viewport = host.viewport.getBoundingClientRect();
+    const viewportTop = Math.max(root.top, viewport.top, 0);
+    const viewportBottom = Math.min(root.bottom, viewport.bottom, window.innerHeight);
+    const center = (viewportTop + viewportBottom) / 2;
     const titleHeight = host.root.querySelector<HTMLElement>("[data-session-title]")?.offsetHeight ?? 0;
-    const top = Math.max(root.top, viewport.top + titleHeight, 0) + 24;
-    const bottom = Math.min(root.bottom, viewport.bottom, window.innerHeight) - 24;
-    const height = Math.max(0, bottom - top);
+    const top = Math.max(viewportTop, viewport.top + titleHeight) + 24;
+    const bottom = viewportBottom - 24;
+    const height = Math.max(0, 2 * Math.min(center - top, bottom - center));
     const resized = height !== bounds().height;
     const fits = host.root.clientWidth >= minimumWidth && height > 0;
     batch(() => {
       setWide(fits);
-      setBounds({ top: (top + bottom) / 2 - root.top, height });
+      setBounds({ top: center - root.top, height, previewHeight: Math.max(0, bottom - top) });
       if (fits) {
         const reading = readingTurns(host, byID(), turns().at(-1)?.id);
         setActiveID(reading.activeID ?? activeID());
@@ -323,7 +326,7 @@ export function NavigationRail(props: { session: MountedSession; t: (key: RailLa
                             class="onr-preview"
                             style={{
                               top: `${previewTop() ?? 0}px`,
-                              "max-height": `${bounds().height}px`,
+                              "max-height": `${bounds().previewHeight}px`,
                               visibility: previewTop() === undefined ? "hidden" : undefined,
                             }}
                             aria-hidden="true"

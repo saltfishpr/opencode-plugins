@@ -28,6 +28,7 @@ import type {
   SessionSubagentView,
   SetSessionOptionInput,
 } from "./rpc.js";
+import { NATIVE_PROVIDER } from "./provider-policy.js";
 import { readAcpMetadata, readAcpProvider, type AcpSessionMetadata } from "./session-metadata.js";
 
 /** Latest ACP title per OpenCode session, bounded so abandoned sessions do not leak. */
@@ -270,6 +271,11 @@ export class SessionService {
       return { status: "unavailable" };
     }
 
+    // Exclude child and native-pinned sessions so stale `metadata.acp` never triggers a rebuild.
+    if (info.parentID !== undefined || readAcpProvider(info.metadata) === NATIVE_PROVIDER) {
+      return { status: "notAcp" };
+    }
+
     const acp = readAcpMetadata(info.metadata);
     const agentID = acp?.agent ?? info.model?.providerID;
     if (agentID === undefined) return { status: "notAcp" };
@@ -442,6 +448,10 @@ export class SessionService {
       info = await ctx.session.get({ sessionID: input.sessionID });
     } catch {
       return empty("unavailable");
+    }
+
+    if (info.parentID !== undefined || readAcpProvider(info.metadata) === NATIVE_PROVIDER) {
+      return empty("notAcp");
     }
 
     const acp = readAcpMetadata(info.metadata);

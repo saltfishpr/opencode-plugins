@@ -18,13 +18,16 @@ import { PACKAGE, registerProviders } from "./provider.js";
 import { createProviderGuard, type ProviderGuard } from "./provider-guard.js";
 import { NATIVE_PROVIDER } from "./provider-policy.js";
 import { AcpRpc, AGENT_ID, type MutationResult } from "./rpc.js";
+import { AcpTaskManager } from "./tasks.js";
+import { registerTools } from "./tools.js";
 
 const SETTINGS_KEY = "acp/settings";
-const stateKey = Symbol.for("opencode-acp/server-state/v3");
+const stateKey = Symbol.for("opencode-acp/server-state/v4");
 
 interface ServerState {
   readonly locations: Map<Plugin.Context, ReadonlySet<string>>;
   readonly agents: AgentManager;
+  readonly tasks: AcpTaskManager;
   /** Shared across locations so an imported title follows the session. */
   readonly titles: SessionTitles;
   readonly onExit: () => void;
@@ -38,11 +41,16 @@ const state: ServerState = (scope[stateKey] ??= createState());
 
 function createState(): ServerState {
   const agents = new AgentManager({ onProviderChange: () => void reloadProviders() });
+  const tasks = new AcpTaskManager(agents);
   return {
     locations: new Map(),
     agents,
+    tasks,
     titles: new SessionTitles(),
-    onExit: () => agents.stopAll(),
+    onExit: () => {
+      tasks.close();
+      agents.stopAll();
+    },
     config: EMPTY_CONFIG,
     queue: Promise.resolve(),
   };
@@ -65,13 +73,24 @@ export default Plugin.define({
       },
     });
 
-    const { registrations, occupied } = await registerProviders(ctx, {
+    const { registrations: providerRegistrations, occupied } = await registerProviders(ctx, {
       agents: state.agents,
       titles: state.titles,
       preparePrompt: (sessionID) => providerGuard.prompt(sessionID),
       requestPermission: (params, turn) => permissions.request(params, turn),
       requestElicitation: (params, turn) => elicitations.request(params, turn),
     });
+
+    const toolRegistrations = await registerTools(ctx, {
+      agents: state.agents,
+      tasks: state.tasks,
+      getConfig: () => state.config,
+      interactions: {
+        requestPermission: (params, turn) => permissions.request(params, turn),
+        requestElicitation: (params, turn) => elicitations.request(params, turn),
+      },
+    });
+    const registrations = [...providerRegistrations, ...toolRegistrations];
 
     try {
       await enqueue(async () => {
@@ -219,6 +238,23 @@ export default Plugin.define({
       pendingElicitations({ sessionID }) {
         return Promise.resolve({ requests: elicitations.pendingRequests(sessionID) });
       },
+      listTasks({ sessionID }) {
+        return Promise.resolve({ tasks: state.tasks.list(sessionID) });
+      },
+      getTask({ sessionID, taskID }) {
+        const task = state.tasks.get(sessionID, taskID);
+        return Promise.resolve(task === undefined ? {} : { task });
+      },
+      cancelTask({ sessionID, taskID }) {
+        const cancelled = state.tasks.cancel(sessionID, taskID);
+        return Promise.resolve<MutationResult>({ status: cancelled ? "ok" : "notFound" });
+      },
+    });
+
+    const unsubscribeTasks = state.tasks.subscribe((event) => {
+      void rpc.events
+        .emit("taskUpdated", event)
+        .catch((error: unknown) => logWarn("acp", `could not publish task update: ${message(error)}`));
     });
 
     elicitations.attach({
@@ -235,11 +271,12 @@ export default Plugin.define({
     });
 
     void sessions.watchTitles(ctx, titleSync.signal);
-    void watchLifecycle(ctx, permissions, elicitations, providerGuard, lifecycle.signal);
+    void watchLifecycle(ctx, permissions, elicitations, providerGuard, state.tasks, lifecycle.signal);
 
     return async () => {
       titleSync.abort();
       lifecycle.abort();
+      unsubscribeTasks();
       // Publish cancellations before the RPC channel goes away.
       elicitations.close();
       await rpc.dispose();
@@ -247,6 +284,7 @@ export default Plugin.define({
         state.locations.delete(ctx);
         if (state.locations.size === 0) {
           process.off("exit", state.onExit);
+          state.tasks.close();
           state.agents.stopAll();
           state.titles.clear();
         }
@@ -335,6 +373,7 @@ async function watchLifecycle(
   permissions: PermissionBroker,
   elicitations: ElicitationBroker,
   providerGuard: ProviderGuard,
+  tasks: AcpTaskManager,
   signal: AbortSignal,
 ): Promise<void> {
   while (!signal.aborted) {
@@ -361,6 +400,7 @@ async function watchLifecycle(
           continue;
         }
         if (event.type === "session.deleted") {
+          tasks.cancelSession(event.data.sessionID);
           permissions.cancelSession(event.data.sessionID);
           elicitations.cancelSession(event.data.sessionID);
           providerGuard.clear(event.data.sessionID);

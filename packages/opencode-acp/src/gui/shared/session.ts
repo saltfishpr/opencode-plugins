@@ -1,7 +1,7 @@
 import type { SessionGetOutput } from "@opencode/client/promise";
 import type { MountedSession } from "@opencode/plugin/gui";
-import { recordedProvider as recordedProviderFor } from "../../provider-policy.js";
-import { readAcpMetadata, type AcpSessionMetadata } from "../../session-metadata.js";
+import { NATIVE_PROVIDER, recordedProvider as recordedProviderFor } from "../../provider-policy.js";
+import { readAcpMetadata, readAcpProvider, type AcpSessionMetadata } from "../../session-metadata.js";
 
 /** The package a provider uses when it is backed by this plugin. */
 export const ACP_PACKAGE = "aisdk:acp";
@@ -14,10 +14,16 @@ function loaded(session: MountedSession): SessionGetOutput | undefined {
   }
 }
 
+/** Only top-level sessions not pinned to native can be whole-session ACP projections. */
+function isDelegatedRoot(info: SessionGetOutput): boolean {
+  return info.parentID === undefined && readAcpProvider(info.metadata) !== NATIVE_PROVIDER;
+}
+
 /** Reads `metadata.acp` from the loaded session, if the server bound it to an ACP session. */
 export function acpMetadataOf(session: MountedSession): AcpSessionMetadata | undefined {
   const info = loaded(session);
-  return info === undefined ? undefined : readAcpMetadata(info.metadata);
+  if (info === undefined || !isDelegatedRoot(info)) return undefined;
+  return readAcpMetadata(info.metadata);
 }
 
 /**
@@ -27,7 +33,7 @@ export function acpMetadataOf(session: MountedSession): AcpSessionMetadata | und
  */
 export function acpProviderID(session: MountedSession): string | undefined {
   const info = loaded(session);
-  if (info === undefined) return undefined;
+  if (info === undefined || !isDelegatedRoot(info)) return undefined;
 
   const metadata = readAcpMetadata(info.metadata);
   if (metadata !== undefined) return metadata.agent;

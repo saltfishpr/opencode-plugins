@@ -18,11 +18,11 @@ import type { AcpClient, AcpSession, ConfigOption } from "./acp/index.js";
 import { applySessionMode, selectConfigOption, type AgentManager } from "./agents.js";
 import type { TurnContext } from "./interaction/permission.js";
 import { logDebug, logInfo, logWarn } from "./log.js";
-import { readAcpMetadata } from "./session-metadata.js";
-import { restoreSessionMode, syncAcpTitle, writeAcpMetadata, type SessionTitles } from "./sessions.js";
 import { buildResourceBlocks, lastUserPrompt, PromptFiles, type ResourceBlocks } from "./projector/media.js";
 import { EMPTY_USAGE, explainAcpError } from "./projector/model.js";
 import { streamSessionTurn, toStream } from "./projector/stream.js";
+import { readAcpMetadata } from "./session-metadata.js";
+import { restoreSessionMode, syncAcpTitle, writeAcpMetadata, type SessionTitles } from "./sessions.js";
 
 /** Provider package id that marks models served by an ACP agent. */
 export const PACKAGE = "aisdk:acp";
@@ -279,6 +279,17 @@ async function* run(
     return;
   }
   if (controller.signal.aborted) return;
+
+  // ACP `session/new` has no parent concept; binding a child session would create
+  // an orphan root session and taint `metadata.acp`.
+  if (info.parentID !== undefined) {
+    logWarn("acp", `blocked ACP provider call from subagent session ${sessionID} (parent: ${info.parentID})`);
+    yield* say(
+      "OpenCode 原生 subagent 不允许使用 ACP provider，请在主会话中使用 `acp_delegate` 工具委托后台 ACP 任务。",
+    );
+    yield finish(OTHER, EMPTY_USAGE);
+    return;
+  }
 
   // Rebuilds lock the ACP session, so turns must use the same key to exclude
   // each other.

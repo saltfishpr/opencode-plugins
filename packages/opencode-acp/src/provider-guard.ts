@@ -32,6 +32,14 @@ class ReadOnlyConversationError extends Error {
   }
 }
 
+/** A native OpenCode subagent session cannot run on an ACP provider. */
+class SubagentAcpProviderError extends Error {
+  constructor() {
+    super("OpenCode 原生 subagent 不允许使用 ACP provider，请在主会话中使用 `acp_delegate` 工具委托后台 ACP 任务。");
+    this.name = "SubagentAcpProviderError";
+  }
+}
+
 /**
  * Keeps a started conversation on its first provider. The provider is stored in
  * `metadata.acpProvider`: `"native"` for non-ACP providers, or the ACP provider
@@ -59,8 +67,8 @@ export function createProviderGuard(ctx: Plugin.Context, options: ProviderGuardO
   const enqueue = (sessionID: string, task: () => Promise<void>, propagate = false): Promise<void> => {
     const previous = queues.get(sessionID) ?? Promise.resolve();
     const next = previous.then(task, task).catch((error: unknown) => {
-      if (propagate && error instanceof ReadOnlyConversationError) {
-        logInfo("acp", `session ${sessionID} is read-only: ${error.message}`);
+      if (propagate && (error instanceof ReadOnlyConversationError || error instanceof SubagentAcpProviderError)) {
+        logInfo("acp", `session ${sessionID} blocked: ${error.message}`);
         throw error;
       }
       logWarn("acp", `could not enforce the provider of ${sessionID}: ${message(error)}`);
@@ -128,6 +136,8 @@ export function createProviderGuard(ctx: Plugin.Context, options: ProviderGuardO
 
       void enqueue(sessionID, async () => {
         const info = await ctx.session.get({ sessionID });
+        // Child sessions do not participate in whole-session provider pinning.
+        if (info.parentID !== undefined) return;
         if (readAcpProvider(info.metadata) !== undefined) return;
         await writeAcpProvider(
           ctx,
@@ -144,6 +154,11 @@ export function createProviderGuard(ctx: Plugin.Context, options: ProviderGuardO
           const info = await ctx.session.get({ sessionID });
           const model = info.model;
           if (model === undefined) return;
+
+          if (info.parentID !== undefined) {
+            if (options.isAcpProvider(model.providerID)) throw new SubagentAcpProviderError();
+            return;
+          }
 
           const recorded = await recordedProvider(sessionID, info);
           if (isReadOnlyProvider(recorded, options.isAcpProvider)) throw new ReadOnlyConversationError();
@@ -172,6 +187,7 @@ export function createProviderGuard(ctx: Plugin.Context, options: ProviderGuardO
       const { model, previous, sessionID } = input;
       void enqueue(sessionID, async () => {
         const info = await ctx.session.get({ sessionID });
+        if (info.parentID !== undefined) return;
         const recorded = await recordedProvider(sessionID, info);
 
         if (isReadOnlyProvider(recorded, options.isAcpProvider)) return;

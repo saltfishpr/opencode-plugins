@@ -1,7 +1,8 @@
 import { createKeyed, type MountedSession, type ServerRef } from "@opencode/plugin/gui";
 import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { NATIVE_PROVIDER } from "../provider-policy.js";
 import { AcpRpc, type RebuildSessionResult, type SessionMetaView } from "../rpc.js";
-import { readAcpMetadata } from "../session-metadata.js";
+import { readAcpMetadata, readAcpProvider } from "../session-metadata.js";
 import type { GuiContext } from "./definition.js";
 import { retryUnavailable, rpcFailure, waitForLocation } from "./shared/location.js";
 import { acpMetadataOf, isAcpSession } from "./shared/session.js";
@@ -337,6 +338,9 @@ export function createSessionHydrator(ctx: GuiContext): SessionHydrator {
       const listed = await server.client.session.list({ directory: cwd, limit: SESSION_LIST_LIMIT });
       for (const info of listed.data) {
         if (info.id === exceptID) continue;
+        // Never delete child or native-pinned sessions even if stale `metadata.acp` exists.
+        if (info.parentID !== undefined) continue;
+        if (readAcpProvider(info.metadata) === NATIVE_PROVIDER) continue;
         if (matchesProjection(info.metadata, agentID, acpSessionID)) ids.add(info.id);
       }
     } catch (error) {

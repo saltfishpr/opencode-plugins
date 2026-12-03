@@ -5,6 +5,9 @@
 ## 特性
 
 - **开箱预设与自定义**：内置 Antigravity（`agy`）预设，支持接入任意自定义 ACP agent。
+- **双模式委托**：
+  - **后台子任务委托**：在原生 OpenCode 会话中通过 `acp_agents` + `acp_delegate` 将子任务后台委托给外部 ACP agent（ACP Task），不打断当前 turn，完成后自动队列回传结果，并在输入框上方提供 ACP Tasks Pill 与侧边栏实时详情视图。
+  - **整会话委托**：在模型选择器中选择 ACP 模型，将整条顶层会话交由外部 ACP agent 执行。
 - **完整交互承载**：支持流式回复、图片/音频/文件附件、权限审批、原生请求区的表单补充输入、计划清单与中断取消。
 - **会话与命令集成**：支持 `/acp:<name>` 斜杠命令、输入框上方会话模式/选项菜单，以及打开和继续已有 ACP 会话。
 - **多服务器支持**：支持在本机和远端 OpenCode 服务器上分别管理 agent 配置与运行状态。
@@ -44,6 +47,8 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 日常使用要点：
 
 - **切换模型与思考等级**：同一对话中可随时切换该 agent 下的模型或 thinking level，上下文不会丢失。对话开始后 provider 会固定为第一条消息使用的 provider：ACP 对话不能切换到原生模型或其他 ACP provider，原生对话不能切换到 ACP 模型；需要更换时请新建对话。若该 ACP provider 之后被停用或移除，旧对话会保持只读，不能继续发送消息。
+- **原生 Subagent 边界**：OpenCode 原生 `subagent` 不允许使用 ACP provider；如需在原生会话里调用外部 ACP agent，请让主会话模型调用 `acp_agents` / `acp_delegate`。
+- **后台 ACP Task**：通过 `acp_delegate` 启动的任务在独立 ACP 会话中后台运行，触发的权限审批或表单请求会标注任务名称并路由到主会话原生审批区；点击输入框上方的 ACP Tasks Pill 可查看任务列表、停止运行中的任务，或点击单项在侧边栏实时查看详情。
 - **发送附件**：支持图片（上限 5 MB）、音频（上限 20 MB）和文件（1 MB 以内文本文件且 agent 支持时自动附带内容，其余以链接传递）。agent 返回的图片或音频会保存在服务器临时目录并在回复中列出路径。
 - **权限审批与中断**：需要确认的操作会弹出权限卡片（允许一次 / 始终允许 / 拒绝）；回复中点击停止按钮可立即取消任务。
 - **会话选项**：使用 ACP 模型时，输入框上方会显示 ACP 菜单，可切换模式（Mode）、从 agent 重新加载历史、查看子任务状态。
@@ -57,6 +62,24 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 - 停止回合、删除会话或插件关闭时，请求会取消；已创建的 ACP 表单会在下次窗口 attach 时清理。
 - 原生请求区只提供提交和关闭。关闭会以 ACP `cancel` 结束，`decline` 只用于插件无法表达的 schema。
 - URL 模式和没有 OpenCode session 的请求会被拒绝。
+
+## 使用模式对比：Native Provider vs ACP Provider
+
+`opencode-acp` 支持两种使用方式，差异主要在于**谁来主导整条对话**：
+
+- **Native Provider 会话 + 后台委托**：主会话使用 OpenCode 原生模型，保留 OpenCode 全部原生能力；需要借助外部 ACP agent（如 Antigravity）处理子任务时，让模型调用 `acp_delegate` 在后台执行并回传结果。
+- **ACP Provider 整会话委托**：新建顶层对话时直接选择 ACP 模型，整条对话的推理、工具执行与上下文全部交由外部 ACP agent 接管，OpenCode 负责展示与交互。
+
+| 能力                                  | Native Provider 会话                                                                              | ACP Provider 会话                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| **OpenCode Skill / MCP / 自定义指令** | 主会话生效；ACP Task 沿用对应 CLI 自身配置                                                        | 不生效，沿用对应 CLI 自身配置                                |
+| **原生 Subagent**                     | 仅限原生模型                                                                                      | 不可用；由 ACP agent 自行调度内部子代理，在 ACP 菜单只读查看 |
+| **后台 ACP 任务**                     | 通过 `acp_delegate` 新建、追问与引导，完成后队列回传；在 ACP 任务 Pill 查看、停止或打开侧边栏详情 | 不适用                                                       |
+| **代码撤销**                          | 主会话改动支持 Revert；ACP Task 改动需用 `git` 回退                                               | 需用 `git` 回退                                              |
+| **中途切换模型 / 思考等级 / Mode**    | 仅限原生模型之间切换                                                                              | 仅限同一 ACP agent 的模型、思考等级和 Mode 之间切换          |
+| **对话历史与跨端继续**                | 由 OpenCode 管理，支持 Fork 与上下文压缩                                                          | 由 ACP agent 保存，支持导入远端会话或重载最新历史            |
+| **斜杠命令**                          | OpenCode 原生命令                                                                                 | 额外支持该 agent 上报的 `/acp:<name>`                        |
+| **权限审批与表单输入**                | 主会话与 ACP Task 均走原生审批区；ACP Task 标题带任务名，等待操作时 Pill 标黄                     | 走原生审批区                                                 |
 
 ## 配置
 
@@ -106,6 +129,21 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 
 ## Tools / Commands / Hooks
 
+### 工具：`acp_agents`
+
+- **用途**：查询当前服务器已配置且可用的 ACP agent 列表（状态、可用模型与思考等级、可用模式）以及当前会话下已创建的 ACP Task 摘要。
+- **参数**：无。
+
+### 工具：`acp_delegate`
+
+- **用途**：在原生 OpenCode 会话中将子任务后台委托给外部 ACP agent（ACP Task）。调用立即返回 `taskID`，任务完成后以 `<background-result kind="acp_task">` 队列回传至主会话，不打断当前 turn。
+- **参数**：
+  - `prompt`（必填）：任务指令，或续聊/引导指令。
+  - `agent`（新建时必填）：目标 ACP agent ID（来自 `acp_agents`）。
+  - `description`（可选）：3–5 词简短标签，展示在 Pill 与侧边栏标题中。
+  - `taskID`（可选）：传入已有 `taskID` 可对已结束任务追问续聊，或对运行中任务中止当前轮并按新指令引导继续。
+  - `model` / `thought` / `mode`（可选）：覆盖该任务使用的模型、思考等级或模式。
+
 ### 命令面板命令：`open-session`（打开 / 继续 ACP 会话）
 
 - **用途**：打开 ACP 会话列表弹窗，浏览、搜索、导入或删除外部 ACP agent 保存的会话。
@@ -121,8 +159,11 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 ### GUI 扩展点与 RPC
 
 - **Settings Page (`acp`)**：在 **Settings › ACP** 提供多服务器 agent 管理与日志级别配置。
-- **Composer Pill**：在 ACP 会话输入框上方提供模式切换、历史重建与子任务状态查看。
-- **Server RPC (`AcpRpc`)**：提供设置读写、agent 启停/重试、会话列表/加载/删除、斜杠命令执行及表单交互桥接。
+- **Composer Pill（Session / Tasks）**：
+  - ACP 会话输入框上方提供模式切换、历史重建与 agent 内部子任务状态查看。
+  - 原生会话存在后台 ACP Task 时，输入框上方提供任务数量与状态提示，支持停止任务或点击查看详情。
+- **Side Panel (`task`)**：点击 ACP Tasks Pill 中的任务项，在主会话旁打开侧边栏实时查看指令、思考过程、流式回复、工具调用与停止操作。
+- **Server RPC (`AcpRpc`)**：提供设置读写、agent 启停/重试、会话列表/加载/删除、后台 ACP Task 查询/取消与事件推送、斜杠命令执行及表单交互桥接。
 
 ## 工作原理
 

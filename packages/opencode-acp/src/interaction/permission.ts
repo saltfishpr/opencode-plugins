@@ -26,6 +26,10 @@ export interface TurnContext {
   readonly cwd: string;
   /** Aborts when the turn is cancelled or ends. */
   readonly signal: AbortSignal;
+  /** Label shown on approval cards and forms when this turn belongs to a background ACP Task. */
+  readonly taskLabel?: string;
+  /** Notifies the owner when a user-facing permission card or form becomes pending or settles. */
+  readonly onInteractionChange?: (delta: 1 | -1) => void;
 }
 
 interface Waiter {
@@ -112,7 +116,9 @@ export class PermissionBroker {
 
     this.waiters.set(nonce, waiter);
 
-    const explanation = approvalMessage(params);
+    const rawExplanation = approvalMessage(params);
+    const taskPrefix = turn.taskLabel ? `[ACP Task: ${turn.taskLabel}]` : "";
+    const explanation = [taskPrefix, rawExplanation].filter((part) => part.length > 0).join("\n");
     const input = {
       sessionID: turn.sessionID,
       action: target.action,
@@ -135,6 +141,7 @@ export class PermissionBroker {
       );
 
     const abort = untilAbort(turn.signal);
+    let notifiedPending = false;
 
     try {
       const first = await Promise.race([
@@ -157,6 +164,9 @@ export class PermissionBroker {
         );
         return first.result.allowed ? option(params, "allow") : option(params, "reject");
       }
+
+      notifiedPending = true;
+      turn.onInteractionChange?.(1);
 
       // The card is on screen. The reply event is published just before the
       // assert settles, but it can reach this plugin a moment later.
@@ -184,6 +194,7 @@ export class PermissionBroker {
       if (reply === "always") return option(params, "always");
       return option(params, "allow");
     } finally {
+      if (notifiedPending) turn.onInteractionChange?.(-1);
       abort.dispose();
       if (!waiter.cancelled || waiter.requestID !== undefined) this.waiters.delete(nonce);
     }

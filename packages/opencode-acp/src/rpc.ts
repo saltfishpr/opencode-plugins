@@ -332,11 +332,88 @@ const PendingElicitationsViewSchema = z.strictObject({
 });
 export type PendingElicitationsView = z.infer<typeof PendingElicitationsViewSchema>;
 
+const TaskStatusSchema = z.enum(["running", "requires_action", "completed", "failed", "cancelled"]);
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+
+const TaskEntryKindSchema = z.enum(["prompt", "text", "reasoning", "tool", "plan", "notice", "error"]);
+export type TaskEntryKind = z.infer<typeof TaskEntryKindSchema>;
+
+const TaskEntryViewSchema = z.strictObject({
+  id: z.string(),
+  kind: TaskEntryKindSchema,
+  text: z.string(),
+  createdAt: z.number(),
+  toolCallId: z.string().optional(),
+  toolName: z.string().optional(),
+  toolTitle: z.string().optional(),
+  toolStatus: z.enum(["running", "completed", "error"]).optional(),
+  toolOutput: z.string().optional(),
+});
+export type TaskEntryView = z.infer<typeof TaskEntryViewSchema>;
+
+const TaskSummaryViewSchema = z.strictObject({
+  id: z.string(),
+  parentSessionID: z.string(),
+  agentID: z.string(),
+  agentName: z.string(),
+  description: z.string(),
+  model: z.string().optional(),
+  thought: z.string().optional(),
+  mode: z.string().optional(),
+  status: TaskStatusSchema,
+  round: z.number().int(),
+  startedAt: z.number(),
+  updatedAt: z.number(),
+  completedAt: z.number().optional(),
+  error: z.string().optional(),
+});
+export type TaskSummaryView = z.infer<typeof TaskSummaryViewSchema>;
+
+const TaskDetailViewSchema = TaskSummaryViewSchema.extend({
+  acpSessionID: z.string().optional(),
+  entries: z.array(TaskEntryViewSchema),
+});
+export type TaskDetailView = z.infer<typeof TaskDetailViewSchema>;
+
+const TaskUpdatedEventSchema = z.strictObject({
+  sessionID: z.string(),
+  task: TaskSummaryViewSchema,
+});
+export type TaskUpdatedEvent = z.infer<typeof TaskUpdatedEventSchema>;
+
+const ListTasksInputSchema = z.strictObject({
+  sessionID: z.string(),
+});
+export type ListTasksInput = z.infer<typeof ListTasksInputSchema>;
+
+const ListTasksViewSchema = z.strictObject({
+  tasks: z.array(TaskSummaryViewSchema),
+});
+export type ListTasksView = z.infer<typeof ListTasksViewSchema>;
+
+const GetTaskInputSchema = z.strictObject({
+  sessionID: z.string(),
+  taskID: z.string(),
+});
+export type GetTaskInput = z.infer<typeof GetTaskInputSchema>;
+
+const GetTaskViewSchema = z.strictObject({
+  task: TaskDetailViewSchema.optional(),
+});
+export type GetTaskView = z.infer<typeof GetTaskViewSchema>;
+
+const CancelTaskInputSchema = z.strictObject({
+  sessionID: z.string(),
+  taskID: z.string(),
+});
+export type CancelTaskInput = z.infer<typeof CancelTaskInputSchema>;
+
 export const AcpRpc = Rpc.define({
   id: "acp",
   events: {
     elicitation: { schema: ElicitationRequestViewSchema },
     elicitationCancelled: { schema: ElicitationCancelledSchema },
+    taskUpdated: { schema: TaskUpdatedEventSchema },
   },
   methods: {
     settings: { input: EmptyInputSchema, output: SettingsViewSchema },
@@ -356,5 +433,8 @@ export const AcpRpc = Rpc.define({
     runCommand: { input: RunCommandInputSchema, output: RunCommandResultSchema },
     settleElicitation: { input: SettleElicitationInputSchema, output: MutationResultSchema },
     pendingElicitations: { input: PendingElicitationsInputSchema, output: PendingElicitationsViewSchema },
+    listTasks: { input: ListTasksInputSchema, output: ListTasksViewSchema },
+    getTask: { input: GetTaskInputSchema, output: GetTaskViewSchema },
+    cancelTask: { input: CancelTaskInputSchema, output: MutationResultSchema },
   },
 });

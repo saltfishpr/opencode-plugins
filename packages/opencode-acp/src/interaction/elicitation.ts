@@ -74,7 +74,7 @@ export class ElicitationBroker {
       formID,
       sessionID: turn.sessionID,
       directory: turn.cwd,
-      agentName: turn.agentName,
+      agentName: turn.taskLabel ? `${turn.agentName} · ${turn.taskLabel}` : turn.agentName,
       ...(message.length === 0 ? {} : { message }),
       fields,
       ...(typeof form.toolCallId === "string" && form.toolCallId.length > 0 ? { toolCallID: form.toolCallId } : {}),
@@ -84,6 +84,7 @@ export class ElicitationBroker {
     const pending: Pending = { view, answer };
     this.pending.set(requestID, pending);
     this.enqueue(turn.sessionID, requestID);
+    turn.onInteractionChange?.(1);
 
     const abort = untilAbort(turn.signal);
     try {
@@ -95,6 +96,7 @@ export class ElicitationBroker {
         }),
       ]);
     } finally {
+      turn.onInteractionChange?.(-1);
       abort.dispose();
     }
   }

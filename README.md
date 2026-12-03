@@ -40,11 +40,19 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 
 ### 一键安装全部插件（从 Git 源码）
 
-[`install-plugins.sh`](./scripts/install-plugins.sh) 会把仓库克隆到 OpenCode 配置目录，安装依赖并构建，然后把 `packages/` 下的每个插件软链到全局插件目录。重复执行会拉取指定分支的最新代码并重新构建。
+[`install-plugins.sh`](./scripts/install-plugins.sh)（macOS / Linux）和 [`install-plugins.ps1`](./scripts/install-plugins.ps1)（Windows）会把仓库克隆到 OpenCode 配置目录，安装依赖并构建，然后把 `packages/` 下的每个插件链接到全局插件目录。重复执行会拉取指定分支的最新代码并重新构建。
 
 ```bash
 ./scripts/install-plugins.sh
 ```
+
+Windows 使用 PowerShell 7：
+
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\scripts\install-plugins.ps1
+```
+
+Windows 上通过目录联接（junction）链接插件，不需要开发者模式或管理员权限。PowerShell 版本使用 `-Repo`、`-Ref`、`-Dir`、`-PluginDir` 对应下表中的参数。
 
 常用参数：
 
@@ -55,7 +63,7 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 | `-d, --dir <path>`        | 源码目录              | `~/.config/opencode/plugin-sources/opencode-plugins` |
 | `-p, --plugin-dir <path>` | OpenCode 全局插件目录 | `~/.config/opencode/plugins`                         |
 
-对应的环境变量为 `OPENCODE_PLUGINS_REPO`、`OPENCODE_PLUGINS_REF`、`OPENCODE_PLUGINS_SOURCE`、`OPENCODE_PLUGIN_DIR`，以及 `OPENCODE_CONFIG_DIR`。脚本管理的源码目录会被强制更新到远程内容，不要在其中保存本地修改；已存在的同名插件目录会先备份到 `<插件目录上级>/plugin-backups/` 再替换为软链。
+对应的环境变量为 `OPENCODE_PLUGINS_REPO`、`OPENCODE_PLUGINS_REF`、`OPENCODE_PLUGINS_SOURCE`、`OPENCODE_PLUGIN_DIR`，以及 `OPENCODE_CONFIG_DIR`。脚本管理的源码目录会被强制更新到远程内容，不要在其中保存本地修改；已存在的同名插件目录会先备份到 `<插件目录上级>/plugin-backups/` 再替换为链接。
 
 安装完成后，如果 OpenCode 正在运行，请重启服务，或在 **Settings › Extensions › Plugins** 中重新加载。
 

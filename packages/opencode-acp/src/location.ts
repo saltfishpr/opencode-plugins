@@ -67,7 +67,7 @@ export class AcpLocation {
       saveAgent: ({ revision, create, agent }) => this.host.saveAgent(this.ctx, revision, create, agent),
       removeAgent: ({ revision, id }) => this.host.removeAgent(this.ctx, revision, id),
       setEnabled: ({ revision, id, enabled }) => this.host.setEnabled(this.ctx, revision, id, enabled),
-      retryAgent: ({ id }) => this.host.retryAgent(this.ctx, id),
+      refreshAgent: ({ id }) => this.host.refreshAgent(this.ctx, id),
       setDefaultMode: ({ revision, id, defaultMode }) => this.host.setDefaultMode(this.ctx, revision, id, defaultMode),
       setLogLevel: ({ revision, logLevel }) => this.host.setLogLevel(this.ctx, revision, logLevel),
       listTasks: async ({ sessionID }) => ({ tasks: await tasks.list(sessionID) }),

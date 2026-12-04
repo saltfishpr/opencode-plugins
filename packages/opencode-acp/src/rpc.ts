@@ -129,7 +129,7 @@ export const AcpRpc = Rpc.define({
       input: z.strictObject({ revision: RevisionSchema, id: z.string(), enabled: z.boolean() }),
       output: MutationResultSchema,
     },
-    retryAgent: {
+    refreshAgent: {
       input: z.strictObject({ id: z.string() }),
       output: MutationResultSchema,
     },

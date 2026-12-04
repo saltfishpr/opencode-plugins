@@ -259,7 +259,7 @@ export function Settings() {
                       }}
                       onRefresh={() => {
                         const id = selectedID();
-                        if (id !== undefined) void act(id, (rpc) => rpc.retryAgent({ id: agent.id }));
+                        if (id !== undefined) void act(id, (rpc) => rpc.refreshAgent({ id: agent.id }));
                       }}
                       onRemove={() => {
                         const server = selected();
@@ -287,7 +287,7 @@ export function Settings() {
               <ctx.ui.Select
                 label={ctx.t("logLevel")}
                 value={current().logLevel}
-                options={LOG_LEVELS.map((level) => ({ label: level, value: level }))}
+                options={LOG_LEVELS.map((level) => ({ label: ctx.t(`logLevel.${level}`), value: level }))}
                 disabled={pending() !== undefined}
                 onChange={(logLevel) => {
                   const id = selectedID();

@@ -147,7 +147,7 @@ opencode plugin add @saltfishpr/opencode-acp@latest
   - `context`：对 ACP provider 清空宿主注入的 `system` prompt，由外部 agent 自行维护上下文。
   - `title` / `compaction` / `generate`：拦截宿主辅助请求（从首条用户消息本地派生标题；上下文压缩交由外部 agent 管理；拒绝辅助 `generate` 请求）。
 - **Permission Hook & Session Events**：通过 `permission.hook("evaluate")` 将外部 agent 的审批说明显示在原生审批卡片上；订阅 `session.model.selected` 自动回退不合法的跨 provider 切换，订阅 `session.revert.committed` 标记回退后的 ACP 会话失效。
-- **Server RPC（`acp`）与 Desktop GUI**：注册 `acp` RPC（提供设置读写、agent 启停/重试、任务列表/停止以及 Elicitation 表单查询与提交等方法，并发出 `taskChanged`、`elicitation`、`elicitationCancelled` 事件）；在 Desktop 端挂载 **Settings › ACP** 设置页、输入框上方 **ACP 任务** 胶囊，以及原生 `mcp-elicitation` 表单桥接。
+- **Server RPC（`acp`）与 Desktop GUI**：注册 `acp` RPC（提供设置读写、agent 启停与能力目录刷新（`refreshAgent`）、任务列表/停止以及 Elicitation 表单查询与提交等方法，并发出 `taskChanged`、`elicitation`、`elicitationCancelled` 事件）；在 Desktop 端挂载 **Settings › ACP** 设置页、输入框上方 **ACP 任务** 胶囊，以及原生 `mcp-elicitation` 表单桥接。
 
 ## 工作原理
 
@@ -174,7 +174,7 @@ flowchart LR
 | 插件没有加载或提示「未加载 ACP 插件」   | 确认已安装到全局配置 `~/.config/opencode/opencode.json(c)` 的 `plugins` 数组，并在远端服务器场景下同时在远端安装    |
 | 版本不兼容                              | 确认 OpenCode Desktop 与 Server 均为兼容的 2.4.x 版本，并将 `@saltfishpr/opencode-acp` 更新到最新版                 |
 | 状态显示「找不到可执行文件」            | 确认 `command` 在目标 OpenCode Server 的 `PATH` 中，或在设置页填写可执行文件的绝对路径，或通过 `env.PATH` 补充路径  |
-| 状态显示「启动失败」或提示登录 / 超时   | 先在目标服务器上手动登录并运行该 CLI 确认可正常启动，然后在 **Settings › ACP** 点击 **重试**                        |
+| 状态显示「启动失败」或提示登录 / 超时   | 先在目标服务器上手动登录并运行该 CLI 确认可正常启动，然后在 **Settings › ACP** 点击 **刷新**                        |
 | 无法切换模型或提示不支持 Fork / Revert  | 单个会话不能在原生 provider 与 ACP provider 之间切换，ACP 会话暂不支持 Fork 与回退历史；请新建对话                  |
 | 后台任务一直显示「等待审批 / 等待输入」 | 在当前会话中处理弹出的原生权限审批卡片或补充输入表单；若不再需要，可在输入框上方的 **ACP 任务** 胶囊中点击 **停止** |
 

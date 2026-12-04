@@ -208,7 +208,7 @@ export class AcpServer {
     });
   }
 
-  retryAgent(ctx: Plugin.Context, id: string): Promise<MutationResult> {
+  refreshAgent(ctx: Plugin.Context, id: string): Promise<MutationResult> {
     return this.enqueue(async () => {
       try {
         const config = await this.load(ctx);

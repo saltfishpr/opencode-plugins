@@ -48,7 +48,7 @@ export function Settings() {
     async (target): Promise<LoadResult> => {
       try {
         const settings = await retryUnavailable(() =>
-          target.client.rpc(AcpRpc).settings({}, { signal: AbortSignal.timeout(10_000) }),
+          target.client.rpc(AcpRpc).getSettings({ refresh: true }, { signal: AbortSignal.timeout(10_000) }),
         );
         return { connection: target, settings };
       } catch (error) {
@@ -70,12 +70,9 @@ export function Settings() {
 
   createEffect(() => {
     if (connection() === undefined) return;
-    const current = settings();
-    const interval =
-      current === undefined || current.agents.some((agent) => agent.status === "discovering") ? 1000 : 5000;
     const timer = setInterval(() => {
       if (!resource.loading) void refetch();
-    }, interval);
+    }, 5000);
     onCleanup(() => clearInterval(timer));
   });
 
@@ -253,21 +250,20 @@ export function Settings() {
                             rpc.setEnabled({ revision: current().revision, id: agent.id, enabled: !agent.enabled }),
                           );
                       }}
-                      onRetry={() => {
+                      onModeChange={(defaultMode) => {
                         const id = selectedID();
                         if (id !== undefined)
-                          void act(id, (rpc) => rpc.retryAgent({ revision: current().revision, id: agent.id }));
+                          void act(id, (rpc) =>
+                            rpc.setDefaultMode({ revision: current().revision, id: agent.id, defaultMode }),
+                          );
+                      }}
+                      onRefresh={() => {
+                        const id = selectedID();
+                        if (id !== undefined) void act(id, (rpc) => rpc.retryAgent({ id: agent.id }));
                       }}
                       onRemove={() => {
                         const server = selected();
                         if (server !== undefined) void removeAgent(server, agent, current().revision);
-                      }}
-                      onSelectMode={(mode) => {
-                        const id = selectedID();
-                        if (id !== undefined)
-                          void act(id, (rpc) =>
-                            rpc.setDefaultMode({ revision: current().revision, id: agent.id, defaultMode: mode }),
-                          );
                       }}
                     />
                   </SettingsList>

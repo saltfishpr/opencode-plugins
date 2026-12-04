@@ -109,7 +109,10 @@ function attach(ctx: GuiContext, server: ServerRef): { reconcile: () => Promise<
     await forms().create({
       id: request.formID as never,
       sessionID: request.sessionID,
-      title: ctx.t("elicitation.title", { agent: request.agentName }),
+      title:
+        request.taskName === undefined
+          ? ctx.t("elicitation.title", { agent: request.agentName })
+          : ctx.t("elicitation.titleTask", { agent: request.agentName, task: request.taskName }),
       metadata: {
         kind: "mcp-elicitation",
         ...(request.message === undefined ? {} : { message: request.message }),
@@ -117,6 +120,8 @@ function attach(ctx: GuiContext, server: ServerRef): { reconcile: () => Promise<
           requestID: request.requestID,
           sessionID: request.sessionID,
           agentName: request.agentName,
+          ...(request.taskID === undefined ? {} : { taskID: request.taskID }),
+          ...(request.taskName === undefined ? {} : { taskName: request.taskName }),
         },
       },
       fields: request.fields as never,

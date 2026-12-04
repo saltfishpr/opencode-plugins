@@ -1,6 +1,7 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
 import { LOG_LEVELS } from "./log.js";
+import { TaskChangedSchema, TaskSummarySchema } from "./runtime/task.js";
 
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -8,13 +9,19 @@ export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
 const RevisionSchema = z.number().int().min(0);
 
 const MutationResultSchema = z.strictObject({
-  status: z.enum(["ok", "conflict", "busy", "invalid", "duplicate", "notFound", "unsupported", "saveFailed"]),
+  status: z.string(),
   field: z.string().optional(),
 });
 export type MutationResult = z.infer<typeof MutationResultSchema>;
+export type { TaskSummary } from "./runtime/task.js";
 
-const EmptyInputSchema = z.strictObject({});
-type EmptyInput = z.infer<typeof EmptyInputSchema>;
+const GetSettingsInputSchema = z.strictObject({ refresh: z.boolean().optional() });
+const AgentFields = {
+  id: z.string(),
+  name: z.string(),
+  command: z.string(),
+  args: z.array(z.string()),
+};
 
 const AgentStatusSchema = z.enum(["disabled", "missing", "discovering", "ready", "failed"]);
 export type AgentStatus = z.infer<typeof AgentStatusSchema>;
@@ -23,17 +30,21 @@ const AgentModeViewSchema = z.strictObject({
   value: z.string(),
   name: z.string(),
 });
-type AgentModeView = z.infer<typeof AgentModeViewSchema>;
+export type AgentModeView = z.infer<typeof AgentModeViewSchema>;
+
+const AgentInputSchema = z.strictObject({
+  ...AgentFields,
+  env: z.record(z.string(), z.string().nullable()),
+  /** Omitted keeps the value already stored on the server. */
+  defaultMode: z.string().optional(),
+});
+export type AgentInput = z.infer<typeof AgentInputSchema>;
 
 const AgentViewSchema = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  command: z.string(),
-  args: z.array(z.string()),
+  ...AgentFields,
   envKeys: z.array(z.string()),
   enabled: z.boolean(),
   status: AgentStatusSchema,
-  modelCount: z.number().int(),
   failure: z.string(),
   modes: z.array(AgentModeViewSchema),
   defaultMode: z.string(),
@@ -42,66 +53,20 @@ export type AgentView = z.infer<typeof AgentViewSchema>;
 
 const SettingsViewSchema = z.strictObject({
   revision: RevisionSchema,
-  logLevel: z.enum(LOG_LEVELS),
   agents: z.array(AgentViewSchema),
+  logLevel: z.enum(LOG_LEVELS),
 });
 export type SettingsView = z.infer<typeof SettingsViewSchema>;
-
-const AgentInputSchema = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  command: z.string(),
-  args: z.array(z.string()),
-  /** Null keeps the value already stored on the server. */
-  env: z.record(z.string(), z.string().nullable()),
-  /** Omitted keeps the value already stored on the server. */
-  defaultMode: z.string().optional(),
-});
-export type AgentInput = z.infer<typeof AgentInputSchema>;
 
 export const PRESETS = [
   { id: "acp-agy", name: "Antigravity", command: "agy", args: ["acp", "--process-per-session"], env: {} },
 ] as const satisfies readonly AgentInput[];
-
-const SaveAgentInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  create: z.boolean(),
-  agent: AgentInputSchema,
-});
-export type SaveAgentInput = z.infer<typeof SaveAgentInputSchema>;
-
-const SetEnabledInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  id: z.string(),
-  enabled: z.boolean(),
-});
-type SetEnabledInput = z.infer<typeof SetEnabledInputSchema>;
-
-const AgentTargetInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  id: z.string(),
-});
-type AgentTargetInput = z.infer<typeof AgentTargetInputSchema>;
-
-const SetLogLevelInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  logLevel: z.enum(LOG_LEVELS),
-});
-type SetLogLevelInput = z.infer<typeof SetLogLevelInputSchema>;
-
-const SetDefaultModeInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  id: z.string(),
-  defaultMode: z.string(),
-});
-type SetDefaultModeInput = z.infer<typeof SetDefaultModeInputSchema>;
 
 const ElicitationFieldOptionSchema = z.strictObject({
   value: z.string(),
   label: z.string(),
   description: z.string().optional(),
 });
-type ElicitationFieldOption = z.infer<typeof ElicitationFieldOptionSchema>;
 
 const ElicitationFieldSchema = z.strictObject({
   key: z.string(),
@@ -128,6 +93,8 @@ const ElicitationRequestViewSchema = z.strictObject({
   sessionID: z.string(),
   directory: z.string(),
   agentName: z.string(),
+  taskID: z.string().optional(),
+  taskName: z.string().optional(),
   message: z.string().optional(),
   fields: z.array(ElicitationFieldSchema),
   toolCallID: z.string().optional(),
@@ -139,92 +106,60 @@ const ElicitationCancelledSchema = z.strictObject({
   sessionID: z.string(),
   formID: z.string(),
 });
-type ElicitationCancelled = z.infer<typeof ElicitationCancelledSchema>;
-
-const SettleElicitationInputSchema = z.strictObject({
-  requestID: z.string(),
-  formID: z.string(),
-  action: z.enum(["accept", "cancel", "decline"]),
-  content: z.record(z.string(), z.unknown()).optional(),
-});
-type SettleElicitationInput = z.infer<typeof SettleElicitationInputSchema>;
-
-const PendingElicitationsInputSchema = z.strictObject({
-  sessionID: z.string().optional(),
-});
-type PendingElicitationsInput = z.infer<typeof PendingElicitationsInputSchema>;
-
-const PendingElicitationsViewSchema = z.strictObject({
-  requests: z.array(ElicitationRequestViewSchema),
-});
-type PendingElicitationsView = z.infer<typeof PendingElicitationsViewSchema>;
-
-const SessionStateStatusSchema = z.enum(["unbound", "connecting", "ready", "readonly", "incomplete", "unavailable"]);
-
-const SessionOptionValueViewSchema = z.strictObject({
-  value: z.string(),
-  name: z.string(),
-  description: z.string().optional(),
-});
-type SessionOptionValueView = z.infer<typeof SessionOptionValueViewSchema>;
-
-const SessionOptionViewSchema = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  description: z.string().optional(),
-  category: z.string().optional(),
-  type: z.enum(["select", "boolean"]),
-  current: z.union([z.string(), z.boolean()]),
-  values: z.array(SessionOptionValueViewSchema).optional(),
-});
-export type SessionOptionView = z.infer<typeof SessionOptionViewSchema>;
-
-const SessionStateViewSchema = z.strictObject({
-  sessionID: z.string(),
-  status: SessionStateStatusSchema,
-  agentID: z.string().optional(),
-  agentName: z.string().optional(),
-  acpSessionID: z.string().optional(),
-  cwd: z.string().optional(),
-  reason: z.string().optional(),
-  options: z.array(SessionOptionViewSchema),
-});
-export type SessionStateView = z.infer<typeof SessionStateViewSchema>;
-
-const SessionTargetInputSchema = z.strictObject({ sessionID: z.string() });
-type SessionTargetInput = z.infer<typeof SessionTargetInputSchema>;
-
-const SetSessionOptionInputSchema = z.strictObject({
-  sessionID: z.string(),
-  configID: z.string(),
-  value: z.union([z.string(), z.boolean()]),
-});
-type SetSessionOptionInput = z.infer<typeof SetSessionOptionInputSchema>;
-
-const SessionStateChangedSchema = z.strictObject({
-  sessionID: z.string(),
-  state: SessionStateViewSchema,
-});
 
 export const AcpRpc = Rpc.define({
   id: "acp",
   events: {
+    taskChanged: { schema: TaskChangedSchema },
     elicitation: { schema: ElicitationRequestViewSchema },
     elicitationCancelled: { schema: ElicitationCancelledSchema },
-    sessionStateChanged: { schema: SessionStateChangedSchema },
   },
   methods: {
-    settings: { input: EmptyInputSchema, output: SettingsViewSchema },
-    saveAgent: { input: SaveAgentInputSchema, output: MutationResultSchema },
-    setEnabled: { input: SetEnabledInputSchema, output: MutationResultSchema },
-    removeAgent: { input: AgentTargetInputSchema, output: MutationResultSchema },
-    retryAgent: { input: AgentTargetInputSchema, output: MutationResultSchema },
-    setDefaultMode: { input: SetDefaultModeInputSchema, output: MutationResultSchema },
-    setLogLevel: { input: SetLogLevelInputSchema, output: MutationResultSchema },
-    settleElicitation: { input: SettleElicitationInputSchema, output: MutationResultSchema },
-    pendingElicitations: { input: PendingElicitationsInputSchema, output: PendingElicitationsViewSchema },
-    ensureSession: { input: SessionTargetInputSchema, output: SessionStateViewSchema },
-    sessionState: { input: SessionTargetInputSchema, output: SessionStateViewSchema },
-    setSessionOption: { input: SetSessionOptionInputSchema, output: SessionStateViewSchema },
+    getSettings: { input: GetSettingsInputSchema, output: SettingsViewSchema },
+    saveAgent: {
+      input: z.strictObject({ revision: RevisionSchema, create: z.boolean(), agent: AgentInputSchema }),
+      output: MutationResultSchema,
+    },
+    removeAgent: {
+      input: z.strictObject({ revision: RevisionSchema, id: z.string() }),
+      output: MutationResultSchema,
+    },
+    setEnabled: {
+      input: z.strictObject({ revision: RevisionSchema, id: z.string(), enabled: z.boolean() }),
+      output: MutationResultSchema,
+    },
+    retryAgent: {
+      input: z.strictObject({ id: z.string() }),
+      output: MutationResultSchema,
+    },
+    setDefaultMode: {
+      input: z.strictObject({ revision: RevisionSchema, id: z.string(), defaultMode: z.string() }),
+      output: MutationResultSchema,
+    },
+    setLogLevel: {
+      input: z.strictObject({ revision: RevisionSchema, logLevel: z.enum(LOG_LEVELS) }),
+      output: MutationResultSchema,
+    },
+    listTasks: {
+      input: z.strictObject({ sessionID: z.string() }),
+      output: z.strictObject({ tasks: z.array(TaskSummarySchema) }),
+    },
+    stopTask: {
+      input: z.strictObject({ taskID: z.string() }),
+      output: MutationResultSchema,
+    },
+    pendingElicitations: {
+      input: z.strictObject({ sessionID: z.string().optional() }),
+      output: z.strictObject({ requests: z.array(ElicitationRequestViewSchema) }),
+    },
+    settleElicitation: {
+      input: z.strictObject({
+        requestID: z.string(),
+        formID: z.string(),
+        action: z.enum(["accept", "cancel", "decline"]),
+        content: z.record(z.string(), z.unknown()).optional(),
+      }),
+      output: MutationResultSchema,
+    },
   },
 });

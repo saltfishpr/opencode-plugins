@@ -357,3 +357,46 @@
   margin: 0;
   color: var(--v2-text-text-muted);
 }
+
+.acp-task-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 240px;
+  padding: 2px 0;
+}
+
+.acp-task-pill-heading {
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.acp-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.acp-task-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.acp-task-title {
+  overflow: hidden;
+  color: var(--v2-text-text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-task-meta {
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+}

@@ -18,6 +18,8 @@ type Reply = "once" | "always" | "reject";
 /** How long to wait for the reply event after the assert settles. */
 const REPLY_EVENT_TIMEOUT_MS = 3_000;
 
+export type ReverseRequestKind = "approval" | "input";
+
 /** The OpenCode turn an ACP reverse request belongs to. */
 export interface TurnContext {
   readonly sessionID: string;
@@ -26,6 +28,13 @@ export interface TurnContext {
   readonly cwd: string;
   /** Aborts when the turn is cancelled or ends. */
   readonly signal: AbortSignal;
+  /** Set for requests raised by a background task. */
+  readonly taskID?: string;
+  readonly taskName?: string;
+  /** Reports that the user has to act before the agent can continue. */
+  readonly onWaiting?: (kind: ReverseRequestKind) => void;
+  /** Reports that the pending request settled, one way or another. */
+  readonly onSettled?: (kind: ReverseRequestKind) => void;
 }
 
 interface Waiter {
@@ -109,7 +118,7 @@ export class PermissionBroker {
 
     this.waiters.set(nonce, waiter);
 
-    const explanation = approvalMessage(params);
+    const explanation = approvalMessage(params, turn);
     const input = {
       sessionID: turn.sessionID,
       action: target.action,
@@ -119,6 +128,8 @@ export class PermissionBroker {
       ...(target.save.length > 0 ? { save: target.save } : {}),
       metadata: {
         acpRequest: nonce,
+        ...(turn.taskID === undefined ? {} : { acpTaskID: turn.taskID }),
+        ...(turn.taskName === undefined ? {} : { acpTaskName: turn.taskName }),
         // An empty string would render as a blank block on the approval card.
         ...(explanation.length > 0 ? { acpMessage: explanation } : {}),
       },
@@ -157,6 +168,7 @@ export class PermissionBroker {
 
       // The card is on screen. The reply event is published just before the
       // assert settles, but it can reach this plugin a moment later.
+      turn.onWaiting?.("approval");
       const reply = await Promise.race([
         waiter.replied,
         abort.promise.then(() => "cancelled" as const),
@@ -182,6 +194,7 @@ export class PermissionBroker {
       return option(params, "allow");
     } finally {
       abort.dispose();
+      turn.onSettled?.("approval");
       if (!waiter.cancelled || waiter.requestID !== undefined) this.waiters.delete(nonce);
     }
   }
@@ -307,11 +320,13 @@ export class PermissionBroker {
  * resources, and its three buttons express OpenCode's decisions rather than the
  * agent's ACP options.
  */
-function approvalMessage(params: RequestPermissionRequest): string {
-  return (params.toolCall.content ?? [])
+function approvalMessage(params: RequestPermissionRequest, turn: TurnContext): string {
+  const detail = (params.toolCall.content ?? [])
     .flatMap((item) => (item.type === "content" && item.content.type === "text" ? [item.content.text.trim()] : []))
     .filter((text) => text.length > 0)
     .join("\n");
+  if (turn.taskName === undefined || turn.taskName.length === 0) return detail;
+  return [`[ACP task · ${turn.taskName}]`, detail].filter((text) => text.length > 0).join("\n");
 }
 
 /** Maps one ACP tool call to the action and resources shown in the native card. */

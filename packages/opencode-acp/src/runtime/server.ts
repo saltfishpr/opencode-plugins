@@ -1,51 +1,30 @@
+import { randomUUID } from "node:crypto";
 import type { Plugin } from "@opencode/plugin";
-import { AgentConnection, findExecutable } from "./connection.js";
-import { EMPTY_CONFIG, isLogLevel, readConfig, sameLaunch, type AgentConfig, type Config } from "../config.js";
+import { ConfigSchema, EMPTY_CONFIG, type AgentConfig, type Config } from "../config.js";
+import { logError, setLogLevel, type LogLevel } from "../log.js";
+import { AGENT_ID, type AgentInput, type MutationResult, type SettingsView } from "../rpc.js";
+import { findExecutable } from "./catalog.js";
 import { AcpLocation } from "./location.js";
-import { logError, logWarn, setLogLevel } from "../log.js";
-import {
-  AGENT_ID,
-  type AgentInput,
-  type AgentStatus,
-  type MutationResult,
-  type SaveAgentInput,
-  type SettingsView,
-} from "../rpc.js";
+import { AgentRegistry } from "./registry.js";
+import { ReverseRequestRouter } from "./router.js";
 
 const SETTINGS_KEY = "acp/settings";
-const RESERVED_AGENT_ID = "native";
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-const OK: MutationResult = { status: "ok" };
-
-type Draft = { readonly agent: AgentConfig } | { readonly rejection: MutationResult };
-
-type Availability =
-  | {
-      readonly phase: "running";
-      readonly exited: boolean;
-    }
-  | {
-      readonly phase: "disabled" | "missing" | "discovering" | "failed" | "stopped";
-      readonly reason: string;
-      readonly exited: boolean;
-    };
-
-/**
- * The state one server process shares across locations: the stored settings,
- * the Agent connections and every attached location. It is the only owner of
- * process-wide resources, so tearing down the last location stops them once.
- *
- * Settings reads never wait for writes because `persist` replaces the stored
- * config only after storage accepted it.
- */
+/** Locations on one server share a committed settings snapshot and a write queue. */
 export class AcpServer {
-  private stored: Config = EMPTY_CONFIG;
-  private queue: Promise<void> = Promise.resolve();
-  private readonly connections = new Map<string, AgentConnection>();
-  private readonly locations = new Set<AcpLocation>();
-  private readonly onExit = () => this.closeConnections();
+  readonly runID = randomUUID();
+  readonly router = new ReverseRequestRouter();
+  readonly registry = new AgentRegistry(this.router);
 
-  // --- Location lifecycle ---
+  private config?: Config;
+  private queue: Promise<void> = Promise.resolve();
+  private readonly locations = new Set<AcpLocation>();
+  private readonly onExit = () => this.registry.dispose();
+
+  get agents(): readonly AgentConfig[] {
+    return this.config?.agents ?? [];
+  }
 
   async attach(ctx: Plugin.Context): Promise<AcpLocation> {
     return AcpLocation.open(this, ctx);
@@ -55,8 +34,13 @@ export class AcpServer {
   async acquire(location: AcpLocation): Promise<void> {
     await this.enqueue(async () => {
       if (this.locations.size === 0) {
-        await this.load(location.context);
         process.on("exit", this.onExit);
+        try {
+          await this.load(location.context);
+        } catch {
+          // Register the RPC so the settings page can report and retry a failed read.
+          logError("acp", "Could not read ACP settings.");
+        }
       }
       this.locations.add(location);
     });
@@ -67,133 +51,13 @@ export class AcpServer {
     await this.enqueue(async () => {
       this.locations.delete(location);
       if (this.locations.size !== 0) return;
+
       process.off("exit", this.onExit);
-      this.closeConnections();
+      this.router.clear();
+      this.registry.dispose();
+      this.config = undefined;
     });
   }
-
-  // --- Reads ---
-
-  /** The committed config. Replaced as a whole on every accepted write. */
-  get config(): Config {
-    return this.stored;
-  }
-
-  isAcpProvider(providerID: string): boolean {
-    return this.stored.agents.some((agent) => agent.id === providerID && agent.enabled);
-  }
-
-  connection(agentID: string): AgentConnection | undefined {
-    return this.connections.get(agentID);
-  }
-
-  settingsView(): SettingsView {
-    return {
-      revision: this.stored.revision,
-      logLevel: this.stored.logLevel,
-      agents: this.stored.agents.map((agent) => {
-        const connection = this.connections.get(agent.id);
-        const current = this.availability(agent, connection);
-        const catalog = connection?.catalog();
-        return {
-          id: agent.id,
-          name: agent.name,
-          command: agent.command,
-          args: [...agent.args],
-          enabled: agent.enabled,
-          status: this.settingsStatus(current),
-          envKeys: Object.keys(agent.env),
-          modelCount: catalog?.models.length ?? 0,
-          failure: connection?.catalogFailure() ?? (current.exited ? "exited" : ""),
-          modes: [...(catalog?.modes ?? [])],
-          // The agent's own startup mode stands in until the user picks one.
-          defaultMode: agent.defaultMode || catalog?.defaultMode || "",
-        };
-      }),
-    };
-  }
-
-  // --- Settings writes ---
-
-  saveAgent(ctx: Plugin.Context, input: SaveAgentInput): Promise<MutationResult> {
-    return this.mutate(input.revision, async () => {
-      const previous = this.find(input.agent.id);
-      if (input.create && previous !== undefined) return { status: "duplicate", field: "id" };
-      if (!input.create && previous === undefined) return { status: "notFound" };
-
-      const draft = this.toAgentConfig(input.agent, previous);
-      if ("rejection" in draft) return draft.rejection;
-
-      if (input.create && (await this.providerIDTaken(draft.agent.id))) {
-        return { status: "duplicate", field: "id" };
-      }
-      return this.writeAgent(ctx, draft.agent.id, previous, draft.agent);
-    });
-  }
-
-  setEnabled(ctx: Plugin.Context, input: { revision: number; id: string; enabled: boolean }): Promise<MutationResult> {
-    return this.mutate(input.revision, async () => {
-      const agent = this.find(input.id);
-      if (agent === undefined) return { status: "notFound" };
-      if (agent.enabled === input.enabled) return OK;
-      return this.writeAgent(ctx, agent.id, agent, { ...agent, enabled: input.enabled });
-    });
-  }
-
-  removeAgent(ctx: Plugin.Context, input: { revision: number; id: string }): Promise<MutationResult> {
-    return this.mutate(input.revision, async () => {
-      const agent = this.find(input.id);
-      if (agent === undefined) return { status: "notFound" };
-      return this.writeAgent(ctx, input.id, agent, undefined);
-    });
-  }
-
-  setDefaultMode(
-    ctx: Plugin.Context,
-    input: { revision: number; id: string; defaultMode: string },
-  ): Promise<MutationResult> {
-    return this.mutate(input.revision, async () => {
-      const agent = this.find(input.id);
-      if (agent === undefined) return { status: "notFound" };
-
-      const next = input.defaultMode.trim();
-      if (next.includes("\0")) return { status: "invalid" };
-      if (next === agent.defaultMode) return OK;
-      return this.writeAgent(ctx, agent.id, agent, { ...agent, defaultMode: next });
-    });
-  }
-
-  updateLogLevel(ctx: Plugin.Context, input: { revision: number; logLevel: string }): Promise<MutationResult> {
-    return this.mutate(input.revision, async () => {
-      if (!isLogLevel(input.logLevel)) return { status: "invalid" };
-      if (input.logLevel === this.stored.logLevel) return OK;
-
-      await this.persist(ctx, { ...this.stored, logLevel: input.logLevel });
-      setLogLevel(input.logLevel);
-      return OK;
-    });
-  }
-
-  retryAgent(input: { revision: number; id: string }): Promise<MutationResult> {
-    return this.mutate(input.revision, async () => {
-      const agent = this.find(input.id);
-      if (agent === undefined) return { status: "notFound" };
-      if (!agent.enabled) return { status: "conflict" };
-
-      const active = this.connections.get(input.id);
-      if (active !== undefined && !active.pause()) return { status: "busy" };
-
-      this.removeConnection(input.id);
-      this.addConnection(agent);
-      for (const location of this.locations) {
-        await location.applyAgent(input.id, agent);
-      }
-      this.notifyProviderChange();
-      return OK;
-    });
-  }
-
-  // --- Write pipeline ---
 
   /** Serializes work that must not interleave with a settings write. */
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -205,212 +69,161 @@ export class AcpServer {
     return pending;
   }
 
-  /**
-   * Applies one accepted write under the queue. Expected failures are returned,
-   * so anything caught here is a bug or a storage failure and is logged as one.
-   */
-  private mutate(revision: number, operation: () => Promise<MutationResult>): Promise<MutationResult> {
+  private async load(ctx: Plugin.Context): Promise<Config> {
+    if (this.config === undefined) {
+      const value = await ctx.storage.get(SETTINGS_KEY);
+      this.config = value === undefined ? EMPTY_CONFIG : ConfigSchema.parse(value);
+      setLogLevel(this.config.logLevel);
+      this.registry.reconcile(this.config.agents);
+    }
+    return this.config;
+  }
+
+  async settings(ctx: Plugin.Context, refresh = false): Promise<SettingsView> {
+    const config = this.config ?? (await this.enqueue(() => this.load(ctx)));
+    const directory = ctx.location.directory;
+
+    return {
+      revision: config.revision,
+      agents: config.agents.map((agent) => {
+        const connection = this.registry.connection(agent.id);
+        const executable = findExecutable(agent);
+        const status = !agent.enabled
+          ? "disabled"
+          : executable === undefined
+            ? "missing"
+            : (connection?.status(directory) ?? "missing");
+
+        if (refresh && agent.enabled && executable !== undefined && status === "discovering") {
+          this.registry.refresh(agent, directory);
+        }
+
+        const catalog = connection?.catalog(directory);
+        return {
+          id: agent.id,
+          name: agent.name,
+          command: agent.command,
+          args: [...agent.args],
+          enabled: agent.enabled,
+          envKeys: Object.keys(agent.env),
+          status,
+          failure: connection?.failure(directory) ?? "",
+          modes: [...(catalog?.modes ?? [])],
+          defaultMode: agent.defaultMode || catalog?.defaultMode || "",
+        };
+      }),
+      logLevel: config.logLevel,
+    };
+  }
+
+  private mutate(
+    ctx: Plugin.Context,
+    revision: number,
+    update: (config: Config) => Config | MutationResult | Promise<Config | MutationResult>,
+  ): Promise<MutationResult> {
     return this.enqueue(async () => {
-      if (revision !== this.stored.revision) return { status: "conflict" };
       try {
-        return await operation();
-      } catch (error) {
-        logError("acp", `Could not update settings: ${message(error)}`);
+        const current = await this.load(ctx);
+        if (revision !== current.revision) return { status: "conflict" };
+        const draft = await update(current);
+        if ("status" in draft) return draft;
+        if (draft !== current) {
+          const next = { ...draft, revision: revision + 1 };
+          await ctx.storage.set(SETTINGS_KEY, next);
+          this.config = next;
+          setLogLevel(next.logLevel);
+          this.registry.reconcile(next.agents);
+        }
+        return { status: "ok" };
+      } catch {
+        logError("acp", "Could not update ACP settings.");
         return { status: "saveFailed" };
       }
     });
   }
 
-  /**
-   * Validates one submitted agent against the stored config. Null env values keep
-   * the secret already on the server; omitted mode keeps the stored mode.
-   */
-  private toAgentConfig(input: AgentInput, previous: AgentConfig | undefined): Draft {
-    if (!AGENT_ID.test(input.id) || input.id === RESERVED_AGENT_ID) {
-      return { rejection: { status: "invalid", field: "id" } };
-    }
-    if (!input.name.trim() || input.name.includes("\0")) {
-      return { rejection: { status: "invalid", field: "name" } };
-    }
+  saveAgent(ctx: Plugin.Context, revision: number, create: boolean, input: AgentInput): Promise<MutationResult> {
+    return this.mutate(ctx, revision, (config) => {
+      const previous = config.agents.find((agent) => agent.id === input.id);
+      if (create && previous) return { status: "duplicate", field: "id" };
+      if (!create && !previous) return { status: "notFound" };
+      if (!AGENT_ID.test(input.id)) return { status: "invalid", field: "id" };
+      const name = input.name.trim();
+      const command = input.command.trim();
+      if (!name || name.includes("\0")) return { status: "invalid", field: "name" };
+      if (!command || command.includes("\0")) return { status: "invalid", field: "command" };
+      if (input.args.some((arg) => arg.includes("\0"))) return { status: "invalid", field: "args" };
 
-    const command = input.command.trim();
-    if (!command || command.includes("\0")) {
-      return { rejection: { status: "invalid", field: "command" } };
-    }
-    if (input.args.some((arg) => arg.includes("\0"))) {
-      return { rejection: { status: "invalid", field: "args" } };
-    }
-
-    const env: Record<string, string> = Object.create(null);
-    for (const [key, value] of Object.entries(input.env)) {
-      if (!key || value?.includes("\0")) return { rejection: { status: "invalid", field: "env" } };
-      if (value !== null) {
-        env[key] = value;
-        continue;
+      const env: Record<string, string> = Object.create(null);
+      for (const [key, value] of Object.entries(input.env)) {
+        const resolved = value ?? previous?.env[key];
+        if (!ENV_NAME.test(key) || typeof resolved !== "string" || resolved.includes("\0"))
+          return { status: "invalid", field: "env" };
+        env[key] = resolved;
       }
 
-      const saved = previous?.env[key];
-      if (typeof saved !== "string") return { rejection: { status: "invalid", field: "env" } };
-      env[key] = saved;
-    }
-
-    return {
-      agent: {
-        ...input,
-        name: input.name.trim(),
+      const next: AgentConfig = {
+        id: input.id,
+        name,
         command,
+        args: input.args,
         env,
-        defaultMode: input.defaultMode ?? previous?.defaultMode ?? "",
         enabled: previous?.enabled ?? true,
-      },
-    };
-  }
-
-  private find(id: string): AgentConfig | undefined {
-    return this.stored.agents.find((agent) => agent.id === id);
-  }
-
-  /** An ID held by another provider cannot be reused as this ACP provider. */
-  private async providerIDTaken(id: string): Promise<boolean> {
-    for (const location of this.locations) {
-      const { data } = await location.context.provider.list();
-      if (data.some((provider) => provider.id === id)) return true;
-    }
-    return false;
-  }
-
-  /** Persists the new agent list, then moves running connections and locations to match it. */
-  private async writeAgent(
-    ctx: Plugin.Context,
-    id: string,
-    previous: AgentConfig | undefined,
-    next: AgentConfig | undefined,
-  ): Promise<MutationResult> {
-    const active = this.connections.get(id);
-    const launchChanged = previous !== undefined && next !== undefined && !sameLaunch(previous, next);
-    const restart = launchChanged || previous?.enabled !== next?.enabled;
-    if (restart && active !== undefined && !active.pause()) return { status: "busy" };
-
-    try {
-      const agents = this.stored.agents.flatMap((agent) =>
-        agent.id === id ? (next === undefined ? [] : [next]) : [agent],
-      );
-      if (previous === undefined && next !== undefined) agents.push(next);
-      await this.persist(ctx, { ...this.stored, agents });
-    } catch (error) {
-      if (active !== undefined) active.resume();
-      throw error;
-    }
-
-    if (restart) {
-      this.removeConnection(id);
-      if (next?.enabled) this.addConnection(next);
-    } else if (next !== undefined) {
-      active?.updateAgent(next);
-    }
-
-    for (const location of this.locations) {
-      await location.applyAgent(id, next);
-    }
-    this.notifyProviderChange();
-    return OK;
-  }
-
-  private async persist(ctx: Plugin.Context, value: Config): Promise<void> {
-    const next = { ...value, revision: this.stored.revision + 1 };
-    await ctx.storage.set(SETTINGS_KEY, {
-      ...next,
-      agents: next.agents.map((agent) => ({ ...agent, args: [...agent.args], env: { ...agent.env } })),
+        defaultMode: input.defaultMode ?? previous?.defaultMode ?? "",
+      };
+      const agents = create
+        ? [...config.agents, next]
+        : config.agents.map((agent) => (agent === previous ? next : agent));
+      return { ...config, agents };
     });
-    this.stored = next;
   }
 
-  /** Reads stored settings and starts every enabled agent. */
-  private async load(ctx: Plugin.Context): Promise<void> {
-    this.stored = readConfig(await ctx.storage.get(SETTINGS_KEY));
-    setLogLevel(this.stored.logLevel);
-    for (const agent of this.stored.agents) {
-      if (agent.enabled) this.addConnection(agent);
-    }
-  }
-
-  // --- Settings view ---
-
-  /**
-   * One view of whether an agent can take work, so the settings page, the session
-   * list and the import flow do not each re-derive it.
-   */
-  private availability(agent: AgentConfig, connection: AgentConnection | undefined): Availability {
-    if (!agent.enabled) return { phase: "disabled", reason: "disabled", exited: false };
-    if (connection === undefined) return { phase: "missing", reason: "notRunning", exited: false };
-
-    const client = connection.current;
-    const exited = client?.state === "exited";
-    if (client === undefined || client.state !== "ready") {
-      return { phase: "stopped", reason: exited ? "exited" : "notRunning", exited };
-    }
-
-    switch (connection.catalogStatus()) {
-      case "ready":
-        return { phase: "running", exited };
-      case "discovering":
-        return { phase: "discovering", reason: "discovering", exited };
-      case "failed":
-        return { phase: "failed", reason: connection.catalogFailure() ?? "failed", exited };
-    }
-  }
-
-  /** One projection of `Availability` for the settings page. */
-  private settingsStatus(current: Availability): AgentStatus {
-    switch (current.phase) {
-      case "running":
-        return "ready";
-      case "stopped":
-        return current.exited ? "failed" : "missing";
-      case "disabled":
-      case "missing":
-      case "discovering":
-      case "failed":
-        return current.phase;
-    }
-  }
-
-  // --- Connections ---
-
-  private addConnection(agent: AgentConfig): AgentConnection | undefined {
-    if (!agent.enabled) return undefined;
-    const executable = findExecutable(agent);
-    if (executable === undefined) return undefined;
-
-    this.removeConnection(agent.id);
-    const connection = new AgentConnection(agent, executable, {
-      onChange: () => this.notifyProviderChange(),
+  removeAgent(ctx: Plugin.Context, revision: number, id: string): Promise<MutationResult> {
+    return this.mutate(ctx, revision, (config) => {
+      const agents = config.agents.filter((agent) => agent.id !== id);
+      return agents.length === config.agents.length ? { status: "notFound" } : { ...config, agents };
     });
-    this.connections.set(agent.id, connection);
-    void connection.ensureCatalog();
-    return connection;
   }
 
-  private removeConnection(agentID: string): void {
-    const connection = this.connections.get(agentID);
-    this.connections.delete(agentID);
-    connection?.close();
+  setEnabled(ctx: Plugin.Context, revision: number, id: string, enabled: boolean): Promise<MutationResult> {
+    return this.mutate(ctx, revision, (config) => {
+      const previous = config.agents.find((agent) => agent.id === id);
+      if (!previous) return { status: "notFound" };
+      if (previous.enabled === enabled) return config;
+      return { ...config, agents: config.agents.map((agent) => (agent === previous ? { ...agent, enabled } : agent)) };
+    });
   }
 
-  private closeConnections(): void {
-    for (const connection of this.connections.values()) connection.close();
-    this.connections.clear();
+  setDefaultMode(ctx: Plugin.Context, revision: number, id: string, defaultMode: string): Promise<MutationResult> {
+    return this.mutate(ctx, revision, (config) => {
+      const previous = config.agents.find((agent) => agent.id === id);
+      if (!previous) return { status: "notFound" };
+      const next = defaultMode.trim();
+      if (next.includes("\0")) return { status: "invalid" };
+      if (next === previous.defaultMode) return config;
+      return {
+        ...config,
+        agents: config.agents.map((agent) => (agent === previous ? { ...agent, defaultMode: next } : agent)),
+      };
+    });
   }
 
-  private notifyProviderChange(): void {
-    for (const location of this.locations) {
-      void location.context.provider
-        .reload()
-        .catch((error: unknown) => logWarn("acp", `could not reload providers: ${message(error)}`));
-    }
+  retryAgent(ctx: Plugin.Context, id: string): Promise<MutationResult> {
+    return this.enqueue(async () => {
+      try {
+        const config = await this.load(ctx);
+        const agent = config.agents.find((item) => item.id === id);
+        if (agent === undefined) return { status: "notFound" };
+        if (!agent.enabled) return { status: "conflict" };
+        this.registry.refresh(agent, ctx.location.directory, true);
+        return { status: "ok" };
+      } catch {
+        return { status: "saveFailed" };
+      }
+    });
   }
-}
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  setLogLevel(ctx: Plugin.Context, revision: number, logLevel: LogLevel): Promise<MutationResult> {
+    return this.mutate(ctx, revision, (config) => (config.logLevel === logLevel ? config : { ...config, logLevel }));
+  }
 }

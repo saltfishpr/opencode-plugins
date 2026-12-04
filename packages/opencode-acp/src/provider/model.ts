@@ -1,0 +1,394 @@
+import type {
+  LanguageModelV3,
+  LanguageModelV3CallOptions,
+  LanguageModelV3Content,
+  LanguageModelV3FinishReason,
+  LanguageModelV3GenerateResult,
+  LanguageModelV3StreamPart,
+  LanguageModelV3StreamResult,
+  LanguageModelV3Usage,
+  SharedV3Warning,
+} from "@ai-sdk/provider";
+import type { Plugin } from "@opencode/plugin";
+import { AcpCancelledError, type AcpSession } from "../acp/index.js";
+import { deferred, delay } from "../async.js";
+import type { AgentConfig } from "../config.js";
+import type { ElicitationBroker } from "../interaction/elicitation.js";
+import type { PermissionBroker } from "../interaction/permission.js";
+import { logWarn } from "../log.js";
+import { selectConfigOption } from "../agent/catalog.js";
+import type { AgentRegistry } from "../agent/registry.js";
+import { applySessionOptions } from "../agent/session-options.js";
+import type { ReverseRequestRouter } from "../interaction/router.js";
+import {
+  HEADER_REQUEST_KIND,
+  HEADER_SESSION_ID,
+  HEADER_VARIANT,
+  readBinding,
+  readHeader,
+  updateBinding,
+} from "./binding.js";
+import { AcpStreamMapper, extractTailUserPrompt } from "./events.js";
+
+const SETTLE_TIMEOUT_MS = 2_000;
+const DEFAULT_SETTLING_PROMPTS = new Map<string, Promise<void>>();
+
+const ZERO_USAGE: LanguageModelV3Usage = {
+  inputTokens: {
+    total: undefined,
+    noCache: undefined,
+    cacheRead: undefined,
+    cacheWrite: undefined,
+  },
+  outputTokens: {
+    total: undefined,
+    text: undefined,
+    reasoning: undefined,
+  },
+};
+
+export interface AcpLanguageModelDeps {
+  readonly ctx: Plugin.Context;
+  readonly providerID: string;
+  readonly agentID: string;
+  readonly modelID: string;
+  readonly agents: () => readonly AgentConfig[];
+  readonly registry: AgentRegistry;
+  readonly router: ReverseRequestRouter;
+  readonly permission: PermissionBroker;
+  readonly elicitation: ElicitationBroker;
+  readonly settlingPrompts?: Map<string, Promise<void>>;
+}
+
+/** LanguageModelV3 adapter that routes OpenCode turns to an ACP agent session. */
+export class AcpLanguageModel implements LanguageModelV3 {
+  readonly specificationVersion = "v3" as const;
+  readonly supportedUrls = {};
+  readonly provider: string;
+  readonly modelId: string;
+
+  private readonly settlingPrompts: Map<string, Promise<void>>;
+
+  constructor(private readonly deps: AcpLanguageModelDeps) {
+    this.provider = deps.providerID;
+    this.modelId = deps.modelID;
+    this.settlingPrompts = deps.settlingPrompts ?? DEFAULT_SETTLING_PROMPTS;
+  }
+
+  async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
+    const sessionID = readHeader(options.headers, HEADER_SESSION_ID);
+    const kind = readHeader(options.headers, HEADER_REQUEST_KIND);
+    const rawVariant = readHeader(options.headers, HEADER_VARIANT);
+
+    if (!sessionID) {
+      throw new Error("Missing ACP session ID header on model request.");
+    }
+    if (kind !== undefined && kind !== "primary") {
+      throw new Error(`ACP provider does not support "${kind}" requests.`);
+    }
+
+    const session = await this.deps.ctx.session.get({ sessionID });
+    const binding = readBinding(session.metadata);
+
+    if (binding?.kind === "native") {
+      throw new Error("Native sessions cannot switch to an ACP provider. Please start a new session.");
+    }
+    if (session.fork !== undefined || (binding !== undefined && binding.ownerSessionID !== sessionID)) {
+      throw new Error("Forked ACP sessions are not supported yet. Please start a new session.");
+    }
+    if (session.revert !== undefined || binding?.invalidatedReason === "reverted") {
+      throw new Error("ACP sessions do not support reverting history. Please start a new session.");
+    }
+    if (binding?.kind === "acp" && binding.providerID !== undefined && binding.providerID !== this.provider) {
+      throw new Error("This session is bound to another ACP provider and cannot switch providers.");
+    }
+
+    const agent = this.deps.agents().find((item) => item.id === this.deps.agentID);
+    if (agent === undefined) {
+      throw new Error(`Unknown ACP agent "${this.deps.agentID}".`);
+    }
+    if (!agent.enabled) {
+      throw new Error(`The ACP agent "${agent.name}" is disabled.`);
+    }
+
+    const connection = this.deps.registry.connection(agent.id);
+    if (connection === undefined || !connection.available) {
+      throw new Error(`The ACP agent "${agent.name}" is not available.`);
+    }
+    if (!connection.lease()) {
+      throw new Error(`The ACP agent "${agent.name}" is restarting; please try again shortly.`);
+    }
+
+    let leased = true;
+    const releaseLease = (): void => {
+      if (!leased) return;
+      leased = false;
+      connection.release();
+    };
+
+    try {
+      const cwd = session.location.directory;
+      const client = await connection.ensureClient();
+      let acpSession: AcpSession;
+
+      const isNewSession = binding?.acpSessionID === undefined;
+      if (!isNewSession) {
+        const settling = this.settlingPrompts.get(binding.acpSessionID!);
+        if (settling !== undefined) {
+          await Promise.race([settling, delay(SETTLE_TIMEOUT_MS, options.abortSignal)]);
+        }
+
+        const existing = client.getSession(binding.acpSessionID!);
+        if (existing !== undefined && existing.getSnapshot().lifecycle === "active") {
+          acpSession = existing;
+        } else {
+          if (client.agentCapabilities?.sessionCapabilities?.resume == null) {
+            throw new Error("This ACP session can no longer be resumed. Please start a new session.");
+          }
+          try {
+            acpSession = await client.resumeSession({ sessionId: binding.acpSessionID!, cwd });
+          } catch (error) {
+            throw new Error("This ACP session can no longer be resumed. Please start a new session.", {
+              cause: error,
+            });
+          }
+        }
+      } else {
+        acpSession = await client.newSession({ cwd });
+      }
+
+      let modelApplied = false;
+      let resolvedVariant: string | undefined =
+        rawVariant !== undefined && rawVariant.length > 0 ? rawVariant : undefined;
+      if (resolvedVariant === "default") {
+        const catalog = connection.catalog(cwd);
+        if (catalog !== undefined) {
+          const hasDefaultThought =
+            catalog.models
+              .find((item) => item.id === this.modelId)
+              ?.thoughts.some((thought) => thought.value === "default") ?? false;
+          if (!hasDefaultThought) resolvedVariant = undefined;
+        } else {
+          await acpSession.setModel(this.modelId);
+          modelApplied = true;
+          const thought = selectConfigOption(acpSession.getSnapshot().configOptions, "thought_level");
+          if (!thought?.options.some((item) => item.value === "default")) {
+            resolvedVariant = undefined;
+          }
+        }
+      }
+
+      if (isNewSession) {
+        const lastModel = {
+          providerID: this.provider,
+          id: this.modelId,
+          ...(resolvedVariant === undefined ? {} : { variant: resolvedVariant }),
+        };
+        await updateBinding(this.deps.ctx, sessionID, (current) => ({
+          ...(current ?? {}),
+          kind: "acp",
+          ownerSessionID: sessionID,
+          providerID: this.provider,
+          agentID: agent.id,
+          acpSessionID: acpSession.sessionId,
+          directory: cwd,
+          lastModel,
+        }));
+      }
+
+      await applySessionOptions(acpSession, agent, modelApplied ? undefined : this.modelId, resolvedVariant);
+
+      const promptInput = extractTailUserPrompt(options.prompt);
+      if (options.abortSignal?.aborted) {
+        throw new AcpCancelledError();
+      }
+
+      const turnController = new AbortController();
+      const onOuterAbort = (): void => {
+        turnController.abort();
+      };
+      options.abortSignal?.addEventListener("abort", onOuterAbort, { once: true });
+
+      const mapper = new AcpStreamMapper({
+        onTitle: (title) => {
+          void this.deps.ctx.session.update({ sessionID, title }).catch((error: unknown) => {
+            logWarn("acp", `could not sync title for session ${sessionID}: ${messageOf(error)}`);
+          });
+        },
+      });
+
+      const unregister = this.deps.router.register(acpSession.sessionId, {
+        turn: {
+          sessionID,
+          agentName: agent.name,
+          cwd,
+          signal: turnController.signal,
+        },
+        permission: this.deps.permission,
+        elicitation: this.deps.elicitation,
+      });
+
+      let streamClosed = false;
+      const settlingPrompts = this.settlingPrompts;
+
+      const stream = new ReadableStream<LanguageModelV3StreamPart>({
+        start: (controller) => {
+          const enqueue = (part: LanguageModelV3StreamPart): void => {
+            if (streamClosed) return;
+            try {
+              controller.enqueue(part);
+            } catch {
+              streamClosed = true;
+            }
+          };
+
+          const closeStream = (): void => {
+            if (streamClosed) return;
+            streamClosed = true;
+            try {
+              controller.close();
+            } catch {
+              // Stream may already be closed or cancelled.
+            }
+          };
+
+          const errorStream = (error: unknown): void => {
+            if (streamClosed) return;
+            streamClosed = true;
+            try {
+              controller.error(error);
+            } catch {
+              // Stream may already be closed or cancelled.
+            }
+          };
+
+          enqueue({ type: "stream-start", warnings: [] });
+
+          const unlisten = acpSession.subscribe((event) => {
+            if (event.type === "update") {
+              for (const part of mapper.handleUpdate(event.update)) {
+                enqueue(part);
+              }
+              return;
+            }
+            if (event.type === "closed") {
+              turnController.abort();
+            }
+          });
+
+          const settled = deferred<void>();
+          settlingPrompts.set(acpSession.sessionId, settled.promise);
+          const promptPromise = acpSession.prompt(promptInput, { signal: turnController.signal });
+
+          void promptPromise
+            .then(
+              (response) => {
+                for (const part of mapper.finish(response)) {
+                  enqueue(part);
+                }
+                closeStream();
+              },
+              (error: unknown) => {
+                if (turnController.signal.aborted || error instanceof AcpCancelledError) {
+                  closeStream();
+                  return;
+                }
+                errorStream(error);
+              },
+            )
+            .finally(() => {
+              options.abortSignal?.removeEventListener("abort", onOuterAbort);
+              unlisten();
+              unregister();
+              if (settlingPrompts.get(acpSession.sessionId) === settled.promise) {
+                settlingPrompts.delete(acpSession.sessionId);
+              }
+              settled.resolve();
+              releaseLease();
+            });
+        },
+        cancel: () => {
+          streamClosed = true;
+          turnController.abort();
+        },
+      });
+
+      return { stream };
+    } catch (error) {
+      releaseLease();
+      throw error;
+    }
+  }
+
+  async doGenerate(options: LanguageModelV3CallOptions): Promise<LanguageModelV3GenerateResult> {
+    const { stream } = await this.doStream(options);
+    const reader = stream.getReader();
+
+    const content: LanguageModelV3Content[] = [];
+    const textBuffers = new Map<string, string>();
+    const reasoningBuffers = new Map<string, string>();
+    let warnings: SharedV3Warning[] = [];
+    let finishReason: LanguageModelV3FinishReason = { unified: "stop", raw: undefined };
+    let usage: LanguageModelV3Usage = ZERO_USAGE;
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        switch (value.type) {
+          case "stream-start":
+            warnings = value.warnings;
+            break;
+          case "text-start":
+            textBuffers.set(value.id, "");
+            break;
+          case "text-delta":
+            textBuffers.set(value.id, (textBuffers.get(value.id) ?? "") + value.delta);
+            break;
+          case "text-end": {
+            const text = textBuffers.get(value.id) ?? "";
+            textBuffers.delete(value.id);
+            content.push({ type: "text", text });
+            break;
+          }
+          case "reasoning-start":
+            reasoningBuffers.set(value.id, "");
+            break;
+          case "reasoning-delta":
+            reasoningBuffers.set(value.id, (reasoningBuffers.get(value.id) ?? "") + value.delta);
+            break;
+          case "reasoning-end": {
+            const text = reasoningBuffers.get(value.id) ?? "";
+            reasoningBuffers.delete(value.id);
+            content.push({ type: "reasoning", text });
+            break;
+          }
+          case "tool-call":
+          case "tool-result":
+          case "tool-approval-request":
+          case "file":
+          case "source":
+            content.push(value);
+            break;
+          case "finish":
+            finishReason = value.finishReason;
+            usage = value.usage;
+            break;
+          case "error":
+            throw value.error instanceof Error ? value.error : new Error(String(value.error));
+          default:
+            break;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    return { content, finishReason, usage, warnings };
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 import { PLUGIN_ID } from "./config.js";
-import { AcpServer } from "./runtime/server.js";
+import { AcpServer } from "./server.js";
 
 // Bumped when the shared state changes shape: a module copy reloaded mid-process
 // must not read an object the previous shape left on `globalThis`.

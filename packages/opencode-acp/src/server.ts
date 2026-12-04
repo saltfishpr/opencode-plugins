@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { Plugin } from "@opencode/plugin";
-import { ConfigSchema, EMPTY_CONFIG, type AgentConfig, type Config } from "../config.js";
-import { logError, setLogLevel, type LogLevel } from "../log.js";
-import { AGENT_ID, type AgentInput, type MutationResult, type SettingsView } from "../rpc.js";
-import { findExecutable } from "./catalog.js";
+import { ConfigSchema, EMPTY_CONFIG, type AgentConfig, type Config } from "./config.js";
+import { logError, setLogLevel, type LogLevel } from "./log.js";
+import { AGENT_ID, type AgentInput, type MutationResult, type SettingsView } from "./rpc.js";
+import { findExecutable } from "./agent/catalog.js";
 import { AcpLocation } from "./location.js";
-import { AgentRegistry } from "./registry.js";
-import { ReverseRequestRouter } from "./router.js";
+import { AgentRegistry } from "./agent/registry.js";
+import { ReverseRequestRouter } from "./interaction/router.js";
 
 const SETTINGS_KEY = "acp/settings";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

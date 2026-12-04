@@ -6,8 +6,8 @@ import type {
 } from "@agentclientprotocol/sdk";
 import { isAbsolute, relative, sep } from "node:path";
 import type { AcpClient, HostContext } from "../acp/index.js";
-import type { ElicitationBroker } from "../interaction/elicitation.js";
-import type { PermissionBroker, TurnContext } from "../interaction/permission.js";
+import type { ElicitationBroker } from "./elicitation.js";
+import type { PermissionBroker, TurnContext } from "./permission.js";
 
 export interface TaskRequestRegistration {
   readonly turn: TurnContext;

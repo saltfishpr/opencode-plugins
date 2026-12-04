@@ -1,7 +1,7 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
 import { LOG_LEVELS } from "./log.js";
-import { TaskChangedSchema, TaskSummarySchema } from "./runtime/task.js";
+import { TaskChangedSchema, TaskSummarySchema } from "./task/schema.js";
 
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -13,7 +13,7 @@ const MutationResultSchema = z.strictObject({
   field: z.string().optional(),
 });
 export type MutationResult = z.infer<typeof MutationResultSchema>;
-export type { TaskSummary } from "./runtime/task.js";
+export type { TaskSummary } from "./task/schema.js";
 
 const GetSettingsInputSchema = z.strictObject({ refresh: z.boolean().optional() });
 const AgentFields = {
@@ -59,7 +59,7 @@ const SettingsViewSchema = z.strictObject({
 export type SettingsView = z.infer<typeof SettingsViewSchema>;
 
 export const PRESETS = [
-  { id: "acp-agy", name: "Antigravity", command: "agy", args: ["acp", "--process-per-session"], env: {} },
+  { id: "agy", name: "Antigravity", command: "agy", args: ["acp", "--process-per-session"], env: {} },
 ] as const satisfies readonly AgentInput[];
 
 const ElicitationFieldOptionSchema = z.strictObject({

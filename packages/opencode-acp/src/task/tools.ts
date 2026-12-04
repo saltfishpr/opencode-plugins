@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { z } from "zod";
-import type { AgentDescription, DelegateResult, TaskService } from "./runtime/tasks.js";
-import { TaskStatusSchema, TaskSummarySchema } from "./runtime/task.js";
+import { TaskStatusSchema, TaskSummarySchema } from "./schema.js";
+import type { AgentDescription, DelegateResult, TaskService } from "./service.js";
 
 const ThoughtSchema = z.strictObject({ value: z.string(), name: z.string() });
 const ModelSchema = z.strictObject({

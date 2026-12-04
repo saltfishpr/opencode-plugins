@@ -16,7 +16,7 @@ import {
   type Catalog,
   type CatalogFailure,
 } from "./catalog.js";
-import type { ReverseRequestRouter } from "./router.js";
+import type { ReverseRequestRouter } from "../interaction/router.js";
 
 /** The catalog discovery is a single tool call; a stuck agent must not hang it forever. */
 const DISCOVERY_TIMEOUT_MS = 30_000;
@@ -28,19 +28,20 @@ type CatalogEntry =
 
 export interface AgentHost {
   readonly router: ReverseRequestRouter;
+  readonly onCatalogChanged?: () => void;
 }
 
 /**
  * One configured agent's shared ACP process. The process is server-scoped and
- * hosts every task's ACP session. A launch change waits for running tasks to
- * finish; new tasks are refused while the restart is pending.
+ * hosts every task and provider session. A launch change waits for active
+ * leases to finish; new leases are refused while the restart is pending.
  */
 export class AgentConnection {
   private config: AgentConfig | undefined;
   private pending: { readonly agent: AgentConfig | undefined } | undefined;
   private client: AcpClient | undefined;
   private starting: Promise<AcpClient> | undefined;
-  private activeTasks = 0;
+  private activeLeases = 0;
   private generation = 0;
   private closed = false;
   private readonly catalogs = new Map<string, CatalogEntry>();
@@ -53,7 +54,7 @@ export class AgentConnection {
   }
 
   get active(): number {
-    return this.activeTasks;
+    return this.activeLeases;
   }
 
   private get executable(): string | undefined {
@@ -74,7 +75,7 @@ export class AgentConnection {
     if (this.closed) return;
 
     if (next === undefined || !next.enabled) {
-      if (this.activeTasks === 0) this.apply(undefined);
+      if (this.activeLeases === 0) this.apply(undefined);
       else this.pending = { agent: undefined };
       return;
     }
@@ -85,20 +86,20 @@ export class AgentConnection {
       return;
     }
 
-    if (this.activeTasks === 0) this.apply(next);
+    if (this.activeLeases === 0) this.apply(next);
     else this.pending = { agent: next };
   }
 
-  /** Reserves the connection for a new task; false while a restart is pending. */
-  beginTask(): boolean {
+  /** Reserves the connection for an active turn or task; false while a restart is pending. */
+  lease(): boolean {
     if (!this.available) return false;
-    this.activeTasks += 1;
+    this.activeLeases += 1;
     return true;
   }
 
-  endTask(): void {
-    this.activeTasks = Math.max(0, this.activeTasks - 1);
-    if (this.activeTasks > 0 || this.pending === undefined) return;
+  release(): void {
+    this.activeLeases = Math.max(0, this.activeLeases - 1);
+    if (this.activeLeases > 0 || this.pending === undefined) return;
 
     const pending = this.pending;
     this.pending = undefined;
@@ -156,11 +157,16 @@ export class AgentConnection {
     this.catalogs.set(directory, discovering);
     void promise.then(
       (catalog) => {
-        if (this.catalogs.get(directory) === discovering) this.catalogs.set(directory, { status: "ready", catalog });
+        if (this.catalogs.get(directory) === discovering) {
+          this.catalogs.set(directory, { status: "ready", catalog });
+          this.host.onCatalogChanged?.();
+        }
       },
       (error: unknown) => {
-        if (this.catalogs.get(directory) === discovering)
+        if (this.catalogs.get(directory) === discovering) {
           this.catalogs.set(directory, { status: "failed", failure: catalogFailureOf(error) });
+          this.host.onCatalogChanged?.();
+        }
       },
     );
     return promise;
@@ -179,7 +185,9 @@ export class AgentConnection {
 
     if (current !== undefined) {
       this.client = undefined;
+      const hadCatalogs = this.catalogs.size > 0;
       this.catalogs.clear();
+      if (hadCatalogs) this.host.onCatalogChanged?.();
       await current.dispose().catch(() => {});
     }
 
@@ -221,6 +229,7 @@ export class AgentConnection {
     if (client !== undefined) void client.dispose().catch(() => {});
 
     this.config = next;
+    this.host.onCatalogChanged?.();
   }
 
   private async discover(directory: string): Promise<Catalog> {
@@ -264,6 +273,7 @@ export class AgentConnection {
         this.client = undefined;
         this.catalogs.clear();
         logWarn("acp", `agent ${config.id} exited; the next call restarts it`);
+        this.host.onCatalogChanged?.();
       });
       return client;
     } catch (error) {

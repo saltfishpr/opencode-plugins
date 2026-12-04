@@ -1,12 +1,20 @@
 import type { AgentConfig } from "../config.js";
-import { AgentConnection } from "./agent.js";
-import type { ReverseRequestRouter } from "./router.js";
+import { AgentConnection } from "./connection.js";
+import type { ReverseRequestRouter } from "../interaction/router.js";
 
 /** Server-scoped agent processes, keyed by configured agent ID. */
 export class AgentRegistry {
   private readonly connections = new Map<string, AgentConnection>();
+  private readonly listeners = new Set<() => void>();
 
   constructor(private readonly router: ReverseRequestRouter) {}
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
 
   reconcile(agents: readonly AgentConfig[]): void {
     const configured = new Map(agents.map((agent) => [agent.id, agent]));
@@ -30,8 +38,16 @@ export class AgentRegistry {
         existing.setConfig(agent);
         continue;
       }
-      this.connections.set(agent.id, new AgentConnection(agent, { router: this.router }));
+      this.connections.set(
+        agent.id,
+        new AgentConnection(agent, {
+          router: this.router,
+          onCatalogChanged: () => this.notify(),
+        }),
+      );
     }
+
+    this.notify();
   }
 
   connection(agentID: string): AgentConnection | undefined {
@@ -48,5 +64,16 @@ export class AgentRegistry {
   dispose(): void {
     for (const connection of this.connections.values()) connection.close();
     this.connections.clear();
+    this.listeners.clear();
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener();
+      } catch {
+        // Subscriber errors must not prevent other listeners from observing changes.
+      }
+    }
   }
 }

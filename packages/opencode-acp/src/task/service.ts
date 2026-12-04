@@ -8,10 +8,17 @@ import type { ElicitationBroker } from "../interaction/elicitation.js";
 import type { PermissionBroker, ReverseRequestKind, TurnContext } from "../interaction/permission.js";
 import { logWarn } from "../log.js";
 import type { AgentStatus } from "../rpc.js";
-import { type AgentConnection } from "./agent.js";
-import { catalogFailureOf, releaseSession, selectConfigOption, type Catalog, type CatalogFailure } from "./catalog.js";
-import type { AgentRegistry } from "./registry.js";
-import type { ReverseRequestRouter } from "./router.js";
+import { type AgentConnection } from "../agent/connection.js";
+import {
+  catalogFailureOf,
+  releaseSession,
+  selectConfigOption,
+  type Catalog,
+  type CatalogFailure,
+} from "../agent/catalog.js";
+import type { AgentRegistry } from "../agent/registry.js";
+import { applySessionOptions } from "../agent/session-options.js";
+import type { ReverseRequestRouter } from "../interaction/router.js";
 import {
   isActive,
   isTerminal,
@@ -21,7 +28,7 @@ import {
   type TaskRecord,
   type TaskStatus,
   type TaskSummary,
-} from "./task.js";
+} from "./schema.js";
 
 const TASK_KEY_PREFIX = "acp/task/v1/";
 const INDEX_KEY_PREFIX = "acp/task-index/v1/";
@@ -191,7 +198,7 @@ export class TaskService {
           : `The ACP agent "${agent.name}" is not available.`,
       );
     }
-    if (!connection.beginTask()) {
+    if (!connection.lease()) {
       throw new TaskError(`The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`);
     }
 
@@ -206,7 +213,12 @@ export class TaskService {
       client = await connection.ensureClient();
       session = await client.newSession({ cwd: directory });
       checkAborted(signal);
-      const warning = await applyOptions(session, agent, input.model, input.thinking);
+      let warning: string | undefined;
+      try {
+        warning = await applySessionOptions(session, agent, input.model, input.thinking);
+      } catch (error) {
+        throw error instanceof TaskError ? error : new TaskError(messageOf(error));
+      }
 
       const now = Date.now();
       const record: TaskRecord = {
@@ -247,7 +259,7 @@ export class TaskService {
       return { task: toSummary(record), ...(warning === undefined ? {} : { warning }) };
     } catch (error) {
       if (session !== undefined && client !== undefined) await releaseSession(client, session.sessionId);
-      connection.endTask();
+      connection.release();
       throw error;
     }
   }
@@ -321,7 +333,7 @@ export class TaskService {
       }
       if (runtime.counted && runtime.connection !== undefined) {
         runtime.counted = false;
-        runtime.connection.endTask();
+        runtime.connection.release();
       }
     }
     this.tasks.clear();
@@ -354,7 +366,7 @@ export class TaskService {
 
     const wasActive = isActive(runtime.record.status);
     if (!runtime.counted) {
-      if (!connection.beginTask()) {
+      if (!connection.lease()) {
         throw new TaskError(`The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`);
       }
       runtime.counted = true;
@@ -401,7 +413,7 @@ export class TaskService {
       }
       if (runtime.counted && runtime.connection !== undefined) {
         runtime.counted = false;
-        runtime.connection.endTask();
+        runtime.connection.release();
       }
       throw error;
     }
@@ -549,7 +561,7 @@ export class TaskService {
 
     if (runtime.counted && runtime.connection !== undefined) {
       runtime.counted = false;
-      runtime.connection.endTask();
+      runtime.connection.release();
     }
 
     void this.persist(record);
@@ -781,7 +793,7 @@ export class TaskService {
       runtime.unlisten?.();
       if (runtime.counted && runtime.connection !== undefined) {
         runtime.counted = false;
-        runtime.connection.endTask();
+        runtime.connection.release();
       }
       this.tasks.delete(taskID);
     }
@@ -818,40 +830,6 @@ function validateSelection(catalog: Catalog, model?: string, thinking?: string):
   if (!target.thoughts.some((item) => item.value === thinking)) {
     throw new TaskError(`Model "${target.id}" does not offer thinking level "${thinking}".`);
   }
-}
-
-async function applyOptions(
-  session: AcpSession,
-  agent: AgentConfig,
-  model?: string,
-  thinking?: string,
-): Promise<string | undefined> {
-  if (model !== undefined) await session.setModel(model);
-  if (thinking !== undefined) {
-    const option = selectConfigOption(session.getSnapshot().configOptions, "thought_level");
-    if (option === undefined || !option.options.some((item) => item.value === thinking)) {
-      throw new TaskError(`Thinking level "${thinking}" is not available for this model.`);
-    }
-    await session.setConfigOption(option.id, thinking);
-  }
-
-  if (agent.defaultMode.length === 0) return undefined;
-  const applied = await applyMode(session, agent.defaultMode);
-  return applied ? undefined : `Mode "${agent.defaultMode}" is not available; the agent kept its own default.`;
-}
-
-async function applyMode(session: AcpSession, mode: string): Promise<boolean> {
-  const snapshot = session.getSnapshot();
-  if (snapshot.hasConfigOptions) {
-    const option = selectConfigOption(snapshot.configOptions, "mode");
-    if (option === undefined || !option.options.some((item) => item.value === mode)) return false;
-    await session.setConfigOption(option.id, mode);
-    return true;
-  }
-
-  if (snapshot.modes === null || !snapshot.modes.availableModes.some((item) => item.id === mode)) return false;
-  await session.setMode(mode);
-  return true;
 }
 
 function titleOf(instruction: string): string {

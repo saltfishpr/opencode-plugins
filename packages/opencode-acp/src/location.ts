@@ -1,15 +1,20 @@
 import type { Plugin } from "@opencode/plugin";
+import type { Registration } from "@opencode/plugin/promise/registration";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
-import { ElicitationBroker } from "../interaction/elicitation.js";
-import { PermissionBroker } from "../interaction/permission.js";
-import { AcpRpc } from "../rpc.js";
-import { registerTools } from "../tools.js";
+import { ElicitationBroker } from "./interaction/elicitation.js";
+import { PermissionBroker } from "./interaction/permission.js";
+import { ProviderBridge } from "./provider/bridge.js";
+import { registerProviderGuard } from "./provider/guard.js";
+import { AcpRpc } from "./rpc.js";
 import type { AcpServer } from "./server.js";
-import { TaskError, TaskService } from "./tasks.js";
+import { TaskError, TaskService } from "./task/service.js";
+import { registerTools } from "./task/tools.js";
 
 export class AcpLocation {
   private registration?: RpcRegistration<typeof AcpRpc>;
-  private tools?: { dispose(): Promise<void> };
+  private tools?: Registration;
+  private guard?: Registration;
+  private bridge?: ProviderBridge;
   private tasks?: TaskService;
   private permission?: PermissionBroker;
   private elicitation?: ElicitationBroker;
@@ -94,21 +99,42 @@ export class AcpLocation {
     });
 
     this.tools = await registerTools(this.ctx, tasks);
+    this.guard = await registerProviderGuard(this.ctx);
+
+    const bridge = new ProviderBridge({
+      ctx: this.ctx,
+      directory: this.ctx.location.directory,
+      agents: () => this.host.agents,
+      registry: this.host.registry,
+      router: this.host.router,
+      permission,
+      elicitation,
+    });
+    this.bridge = bridge;
+    await bridge.start();
   }
 
   async dispose(): Promise<void> {
     try {
-      await this.tools?.dispose();
+      await this.bridge?.dispose();
     } finally {
       try {
-        await this.tasks?.dispose();
+        await this.guard?.dispose();
       } finally {
-        this.permission?.close();
-        this.elicitation?.close();
         try {
-          await this.registration?.dispose();
+          await this.tools?.dispose();
         } finally {
-          await this.host.release(this);
+          try {
+            await this.tasks?.dispose();
+          } finally {
+            this.permission?.close();
+            this.elicitation?.close();
+            try {
+              await this.registration?.dispose();
+            } finally {
+              await this.host.release(this);
+            }
+          }
         }
       }
     }

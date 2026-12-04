@@ -9,7 +9,7 @@ import type {
 import type { Plugin } from "@opencode/plugin";
 import { deferred, delay, untilAbort } from "../async.js";
 import { logInfo, logWarn } from "../log.js";
-import type { TurnContext } from "./router.js";
+import type { TurnContext } from "./reverse-requests.js";
 
 type Decision = "allow" | "always" | "reject";
 

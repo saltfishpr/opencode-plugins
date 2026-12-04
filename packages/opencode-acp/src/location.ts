@@ -54,7 +54,7 @@ export class AcpLocation {
       runID: this.host.runID,
       agents: () => this.host.agents,
       registry: this.host.registry,
-      router: this.host.router,
+      dispatcher: this.host.dispatcher,
       permission,
       elicitation,
     });
@@ -106,7 +106,7 @@ export class AcpLocation {
       directory: this.ctx.location.directory,
       agents: () => this.host.agents,
       registry: this.host.registry,
-      router: this.host.router,
+      dispatcher: this.host.dispatcher,
       permission,
       elicitation,
     });

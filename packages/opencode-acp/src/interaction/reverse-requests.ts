@@ -36,11 +36,10 @@ export interface ReverseRequestRegistration {
 }
 
 /**
- * Routes an ACP reverse request from any session in a task's session tree back
- * to the task's OpenCode session. Requests from an unrelated session are
- * cancelled rather than shown to the wrong user.
+ * Dispatches ACP reverse requests to the broker registered for the requesting
+ * session or its nearest registered ancestor.
  */
-export class ReverseRequestRouter {
+export class ReverseRequestDispatcher {
   private readonly registrations = new Map<string, ReverseRequestRegistration>();
 
   register(acpSessionID: string, registration: ReverseRequestRegistration): () => void {

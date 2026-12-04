@@ -16,7 +16,7 @@ import {
   type Catalog,
   type CatalogFailure,
 } from "./catalog.js";
-import type { ReverseRequestRouter } from "../interaction/router.js";
+import type { ReverseRequestDispatcher } from "../interaction/reverse-requests.js";
 
 /** The catalog discovery is a single tool call; a stuck agent must not hang it forever. */
 const DISCOVERY_TIMEOUT_MS = 30_000;
@@ -27,7 +27,7 @@ type CatalogEntry =
   | { readonly status: "failed"; readonly failure: CatalogFailure };
 
 export interface AgentHost {
-  readonly router: ReverseRequestRouter;
+  readonly dispatcher: ReverseRequestDispatcher;
   readonly onCatalogChanged?: () => void;
 }
 
@@ -257,11 +257,11 @@ export class AgentConnection {
       },
       host: {
         permission: (params: RequestPermissionRequest, context): Promise<RequestPermissionOutcome> =>
-          this.host.router.permission(client, params, context),
+          this.host.dispatcher.permission(client, params, context),
         elicitation: {
           modes: ["form"],
           create: (params: CreateElicitationRequest, context): Promise<CreateElicitationResponse> =>
-            this.host.router.elicitation(client, params, context),
+            this.host.dispatcher.elicitation(client, params, context),
         },
       },
     });

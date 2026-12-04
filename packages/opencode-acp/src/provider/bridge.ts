@@ -6,7 +6,7 @@ import type { ElicitationBroker } from "../interaction/elicitation.js";
 import type { PermissionBroker } from "../interaction/permission.js";
 import { logWarn } from "../log.js";
 import type { AgentRegistry } from "../agent/registry.js";
-import type { ReverseRequestRouter } from "../interaction/router.js";
+import type { ReverseRequestDispatcher } from "../interaction/reverse-requests.js";
 import { agentIDFromProvider, isAcpProviderID, providerIDFor } from "./binding.js";
 import { AcpLanguageModel } from "./model.js";
 
@@ -19,7 +19,7 @@ export interface ProviderBridgeDeps {
   readonly directory: string;
   readonly agents: () => readonly AgentConfig[];
   readonly registry: AgentRegistry;
-  readonly router: ReverseRequestRouter;
+  readonly dispatcher: ReverseRequestDispatcher;
   readonly permission: PermissionBroker;
   readonly elicitation: ElicitationBroker;
 }
@@ -112,7 +112,7 @@ export class ProviderBridge {
             modelID: event.model.id,
             agents: this.deps.agents,
             registry: this.deps.registry,
-            router: this.deps.router,
+            dispatcher: this.deps.dispatcher,
             permission: this.deps.permission,
             elicitation: this.deps.elicitation,
             settlingPrompts: this.settlingPrompts,

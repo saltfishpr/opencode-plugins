@@ -19,7 +19,7 @@ import { logWarn } from "../log.js";
 import { selectConfigOption } from "../agent/catalog.js";
 import type { AgentRegistry } from "../agent/registry.js";
 import { applySessionOptions } from "../agent/session-options.js";
-import type { ReverseRequestRouter } from "../interaction/router.js";
+import type { ReverseRequestDispatcher } from "../interaction/reverse-requests.js";
 import {
   HEADER_REQUEST_KIND,
   HEADER_SESSION_ID,
@@ -54,7 +54,7 @@ export interface AcpLanguageModelDeps {
   readonly modelID: string;
   readonly agents: () => readonly AgentConfig[];
   readonly registry: AgentRegistry;
-  readonly router: ReverseRequestRouter;
+  readonly dispatcher: ReverseRequestDispatcher;
   readonly permission: PermissionBroker;
   readonly elicitation: ElicitationBroker;
   readonly settlingPrompts?: Map<string, Promise<void>>;
@@ -217,7 +217,7 @@ export class AcpLanguageModel implements LanguageModelV3 {
         },
       });
 
-      const unregister = this.deps.router.register(acpSession.sessionId, {
+      const unregister = this.deps.dispatcher.register(acpSession.sessionId, {
         turn: {
           sessionID,
           agentID: agent.id,

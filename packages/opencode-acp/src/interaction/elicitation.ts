@@ -8,7 +8,7 @@ import type {
 import { deferred, untilAbort, type Deferred } from "../async.js";
 import { logInfo, logWarn } from "../log.js";
 import type { ElicitationField, ElicitationRequestView } from "../rpc.js";
-import type { TurnContext } from "./router.js";
+import type { TurnContext } from "./reverse-requests.js";
 
 export interface ElicitationEmitter {
   request(view: ElicitationRequestView): void;

@@ -1,13 +1,13 @@
 import type { AgentConfig } from "../config.js";
 import { AgentConnection } from "./connection.js";
-import type { ReverseRequestRouter } from "../interaction/router.js";
+import type { ReverseRequestDispatcher } from "../interaction/reverse-requests.js";
 
 /** Server-scoped agent processes, keyed by configured agent ID. */
 export class AgentRegistry {
   private readonly connections = new Map<string, AgentConnection>();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly router: ReverseRequestRouter) {}
+  constructor(private readonly dispatcher: ReverseRequestDispatcher) {}
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -41,7 +41,7 @@ export class AgentRegistry {
       this.connections.set(
         agent.id,
         new AgentConnection(agent, {
-          router: this.router,
+          dispatcher: this.dispatcher,
           onCatalogChanged: () => this.notify(),
         }),
       );

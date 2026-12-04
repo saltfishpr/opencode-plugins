@@ -6,7 +6,7 @@ import { AGENT_ID, type AgentInput, type MutationResult, type SettingsView } fro
 import { findExecutable } from "./agent/catalog.js";
 import { AcpLocation } from "./location.js";
 import { AgentRegistry } from "./agent/registry.js";
-import { ReverseRequestRouter } from "./interaction/router.js";
+import { ReverseRequestDispatcher } from "./interaction/reverse-requests.js";
 
 const SETTINGS_KEY = "acp/settings";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -14,8 +14,8 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Locations on one server share a committed settings snapshot and a write queue. */
 export class AcpServer {
   readonly runID = randomUUID();
-  readonly router = new ReverseRequestRouter();
-  readonly registry = new AgentRegistry(this.router);
+  readonly dispatcher = new ReverseRequestDispatcher();
+  readonly registry = new AgentRegistry(this.dispatcher);
 
   private config?: Config;
   private queue: Promise<void> = Promise.resolve();
@@ -53,7 +53,7 @@ export class AcpServer {
       if (this.locations.size !== 0) return;
 
       process.off("exit", this.onExit);
-      this.router.clear();
+      this.dispatcher.clear();
       this.registry.dispose();
       this.config = undefined;
     });

@@ -18,7 +18,7 @@ import {
 } from "../agent/catalog.js";
 import type { AgentRegistry } from "../agent/registry.js";
 import { applySessionOptions } from "../agent/session-options.js";
-import type { ReverseRequestKind, ReverseRequestRouter } from "../interaction/router.js";
+import type { ReverseRequestDispatcher, ReverseRequestKind } from "../interaction/reverse-requests.js";
 import {
   isActive,
   isTerminal,
@@ -77,7 +77,7 @@ export interface TaskServiceDeps {
   readonly runID: string;
   readonly agents: () => readonly AgentConfig[];
   readonly registry: AgentRegistry;
-  readonly router: ReverseRequestRouter;
+  readonly dispatcher: ReverseRequestDispatcher;
   readonly permission: PermissionBroker;
   readonly elicitation: ElicitationBroker;
 }
@@ -488,7 +488,7 @@ export class TaskService {
       if (event.type === "closed") controller.abort();
     });
 
-    runtime.unregister = this.deps.router.register(session.sessionId, {
+    runtime.unregister = this.deps.dispatcher.register(session.sessionId, {
       turn: {
         sessionID: record.sessionID,
         agentID: record.agentID,

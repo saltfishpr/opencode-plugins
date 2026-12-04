@@ -8,7 +8,7 @@ import type {
 import { deferred, untilAbort, type Deferred } from "../async.js";
 import { logInfo, logWarn } from "../log.js";
 import type { ElicitationField, ElicitationRequestView } from "../rpc.js";
-import type { TurnContext } from "./permission.js";
+import type { TurnContext } from "./router.js";
 
 export interface ElicitationEmitter {
   request(view: ElicitationRequestView): void;
@@ -74,6 +74,7 @@ export class ElicitationBroker {
       formID,
       sessionID: turn.sessionID,
       directory: turn.cwd,
+      agentID: turn.agentID,
       agentName: turn.agentName,
       ...(turn.taskID === undefined ? {} : { taskID: turn.taskID }),
       ...(turn.taskName === undefined ? {} : { taskName: turn.taskName }),

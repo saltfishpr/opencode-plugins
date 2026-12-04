@@ -5,7 +5,7 @@ import { AcpCancelledError, type AcpSession } from "../acp/index.js";
 import { deferred, delay } from "../async.js";
 import type { AgentConfig } from "../config.js";
 import type { ElicitationBroker } from "../interaction/elicitation.js";
-import type { PermissionBroker, ReverseRequestKind, TurnContext } from "../interaction/permission.js";
+import type { PermissionBroker } from "../interaction/permission.js";
 import { logWarn } from "../log.js";
 import type { AgentStatus } from "../rpc.js";
 import { type AgentConnection } from "../agent/connection.js";
@@ -18,7 +18,7 @@ import {
 } from "../agent/catalog.js";
 import type { AgentRegistry } from "../agent/registry.js";
 import { applySessionOptions } from "../agent/session-options.js";
-import type { ReverseRequestRouter } from "../interaction/router.js";
+import type { ReverseRequestKind, ReverseRequestRouter } from "../interaction/router.js";
 import {
   isActive,
   isTerminal,
@@ -489,7 +489,17 @@ export class TaskService {
     });
 
     runtime.unregister = this.deps.router.register(session.sessionId, {
-      turn: this.turnOf(runtime, controller.signal),
+      turn: {
+        sessionID: record.sessionID,
+        agentID: record.agentID,
+        agentName: record.agentName,
+        cwd: record.directory,
+        signal: controller.signal,
+        taskID: record.taskID,
+        taskName: record.title,
+        onWaiting: (kind) => this.setWaiting(runtime, kind),
+        onSettled: (kind) => this.clearWaiting(runtime, kind),
+      },
       permission: this.deps.permission,
       elicitation: this.deps.elicitation,
     });
@@ -567,19 +577,6 @@ export class TaskService {
     void this.persist(record);
     this.emitChanged(record);
     if (status !== "interrupted") void this.deliver(record);
-  }
-
-  private turnOf(runtime: TaskRuntime, signal: AbortSignal): TurnContext {
-    return {
-      sessionID: runtime.record.sessionID,
-      agentName: runtime.record.agentName,
-      cwd: runtime.record.directory,
-      signal,
-      taskID: runtime.record.taskID,
-      taskName: runtime.record.title,
-      onWaiting: (kind) => this.setWaiting(runtime, kind),
-      onSettled: (kind) => this.clearWaiting(runtime, kind),
-    };
   }
 
   private setWaiting(runtime: TaskRuntime, kind: ReverseRequestKind): void {

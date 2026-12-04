@@ -9,6 +9,7 @@ import type {
 import type { Plugin } from "@opencode/plugin";
 import { deferred, delay, untilAbort } from "../async.js";
 import { logInfo, logWarn } from "../log.js";
+import type { TurnContext } from "./router.js";
 
 type Decision = "allow" | "always" | "reject";
 
@@ -17,25 +18,6 @@ type Reply = "once" | "always" | "reject";
 
 /** How long to wait for the reply event after the assert settles. */
 const REPLY_EVENT_TIMEOUT_MS = 3_000;
-
-export type ReverseRequestKind = "approval" | "input";
-
-/** The OpenCode turn an ACP reverse request belongs to. */
-export interface TurnContext {
-  readonly sessionID: string;
-  readonly agentName: string;
-  /** Absolute working directory the ACP session was created with. */
-  readonly cwd: string;
-  /** Aborts when the turn is cancelled or ends. */
-  readonly signal: AbortSignal;
-  /** Set for requests raised by a background task. */
-  readonly taskID?: string;
-  readonly taskName?: string;
-  /** Reports that the user has to act before the agent can continue. */
-  readonly onWaiting?: (kind: ReverseRequestKind) => void;
-  /** Reports that the pending request settled, one way or another. */
-  readonly onSettled?: (kind: ReverseRequestKind) => void;
-}
 
 interface Waiter {
   readonly nonce: string;

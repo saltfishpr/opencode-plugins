@@ -220,6 +220,7 @@ export class AcpLanguageModel implements LanguageModelV3 {
       const unregister = this.deps.router.register(acpSession.sessionId, {
         turn: {
           sessionID,
+          agentID: agent.id,
           agentName: agent.name,
           cwd,
           signal: turnController.signal,

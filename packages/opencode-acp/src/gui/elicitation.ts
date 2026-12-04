@@ -119,7 +119,7 @@ function attach(ctx: GuiContext, server: ServerRef): { reconcile: () => Promise<
         acp: {
           requestID: request.requestID,
           sessionID: request.sessionID,
-          agentName: request.agentName,
+          agentID: request.agentID,
           ...(request.taskID === undefined ? {} : { taskID: request.taskID }),
           ...(request.taskName === undefined ? {} : { taskName: request.taskName }),
         },

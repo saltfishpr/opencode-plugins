@@ -92,6 +92,7 @@ const ElicitationRequestViewSchema = z.strictObject({
   formID: z.string(),
   sessionID: z.string(),
   directory: z.string(),
+  agentID: z.string(),
   agentName: z.string(),
   taskID: z.string().optional(),
   taskName: z.string().optional(),

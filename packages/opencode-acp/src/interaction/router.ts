@@ -7,9 +7,29 @@ import type {
 import { isAbsolute, relative, sep } from "node:path";
 import type { AcpClient, HostContext } from "../acp/index.js";
 import type { ElicitationBroker } from "./elicitation.js";
-import type { PermissionBroker, TurnContext } from "./permission.js";
+import type { PermissionBroker } from "./permission.js";
 
-export interface TaskRequestRegistration {
+export type ReverseRequestKind = "approval" | "input";
+
+/** The OpenCode turn an ACP reverse request belongs to. */
+export interface TurnContext {
+  readonly sessionID: string;
+  readonly agentID: string;
+  readonly agentName: string;
+  /** Absolute working directory the ACP session was created with. */
+  readonly cwd: string;
+  /** Aborts when the turn is cancelled or ends. */
+  readonly signal: AbortSignal;
+  /** Set for requests raised by a background task. */
+  readonly taskID?: string;
+  readonly taskName?: string;
+  /** Reports that the user has to act before the agent can continue. */
+  readonly onWaiting?: (kind: ReverseRequestKind) => void;
+  /** Reports that the pending request settled, one way or another. */
+  readonly onSettled?: (kind: ReverseRequestKind) => void;
+}
+
+export interface ReverseRequestRegistration {
   readonly turn: TurnContext;
   readonly permission: PermissionBroker;
   readonly elicitation: ElicitationBroker;
@@ -21,9 +41,9 @@ export interface TaskRequestRegistration {
  * cancelled rather than shown to the wrong user.
  */
 export class ReverseRequestRouter {
-  private readonly registrations = new Map<string, TaskRequestRegistration>();
+  private readonly registrations = new Map<string, ReverseRequestRegistration>();
 
-  register(acpSessionID: string, registration: TaskRequestRegistration): () => void {
+  register(acpSessionID: string, registration: ReverseRequestRegistration): () => void {
     this.registrations.set(acpSessionID, registration);
     return () => {
       if (this.registrations.get(acpSessionID) === registration) this.registrations.delete(acpSessionID);
@@ -57,7 +77,7 @@ export class ReverseRequestRouter {
     this.registrations.clear();
   }
 
-  private ancestorFor(client: AcpClient, acpSessionID: string): TaskRequestRegistration | undefined {
+  private ancestorFor(client: AcpClient, acpSessionID: string): ReverseRequestRegistration | undefined {
     const visited = new Set<string>();
     let current: string | null = acpSessionID;
 

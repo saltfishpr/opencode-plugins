@@ -5,12 +5,16 @@ import { LocationEvents } from "../location-events.js";
 import { logWarn } from "../log.js";
 import {
   agentIDFromProvider,
+  assertAcpSession,
+  bindingForRequest,
   HEADER_REQUEST_KIND,
   HEADER_SESSION_ID,
   HEADER_VARIANT,
   isAcpProviderID,
-  readBinding,
+  ownsAcpBinding,
+  providerIDFor,
   updateBinding,
+  type BindingRead,
   type ModelRef,
   type SessionBinding,
 } from "./binding.js";
@@ -54,63 +58,31 @@ export async function registerProviderGuard(ctx: Plugin.Context): Promise<Regist
 
         if (input.kind !== "primary") return;
 
-        const session = await ctx.session.get({ sessionID: input.sessionID });
-        const binding = readBinding(session.metadata);
         const modelRef = toModelRef(input.model);
+        await updateBinding(ctx, input.sessionID, (current, session) => {
+          const binding = bindingForRequest(current);
+          if (isAcp || binding?.kind === "acp") {
+            assertAcpSession(session, binding, modelRef.providerID);
+            if (binding !== undefined) return { ...binding, lastModel: modelRef };
 
-        if (binding?.kind === "native") {
-          if (isAcp) {
-            throw new Error("Native sessions cannot switch to an ACP provider. Please start a new session.");
-          }
-          if (binding.ownerSessionID !== input.sessionID || !sameModel(binding.lastModel, modelRef)) {
-            await updateBinding(ctx, input.sessionID, (current) => {
-              if (current === undefined || current.kind !== "native") return current;
-              return {
-                ...current,
-                ownerSessionID: input.sessionID,
-                providerID: modelRef.providerID,
-                lastModel: modelRef,
-              };
-            });
-          }
-          return;
-        }
-
-        const isBoundAcp = binding?.kind === "acp";
-
-        if (isAcp || isBoundAcp) {
-          if (session.fork !== undefined || (binding !== undefined && binding.ownerSessionID !== input.sessionID)) {
-            throw new Error("Forked ACP sessions are not supported yet. Please start a new session.");
-          }
-          if (session.revert !== undefined || binding?.invalidatedReason === "reverted") {
-            throw new Error("ACP sessions do not support reverting history. Please start a new session.");
-          }
-        }
-
-        if (binding === undefined) {
-          const agentID = isAcp ? agentIDFromProvider(input.model.providerID) : undefined;
-          await updateBinding(ctx, input.sessionID, (current) => {
-            if (current !== undefined) return current;
+            const agentID = agentIDFromProvider(modelRef.providerID);
+            if (agentID === undefined) throw new Error("Invalid ACP provider ID.");
             return {
-              kind: isAcp ? "acp" : "native",
-              ownerSessionID: input.sessionID,
-              providerID: input.model.providerID,
-              ...(agentID === undefined ? {} : { agentID }),
+              kind: "acp",
+              ownerSessionID: session.id,
+              providerID: modelRef.providerID,
+              agentID,
               lastModel: modelRef,
             };
-          });
-          return;
-        }
-
-        if (input.model.providerID !== binding.providerID) {
-          throw new Error("This session is bound to an ACP provider and cannot switch to another provider.");
-        }
-        if (!sameModel(binding.lastModel, modelRef)) {
-          await updateBinding(ctx, input.sessionID, (current) => {
-            if (current === undefined || current.ownerSessionID !== input.sessionID) return current;
-            return { ...current, lastModel: modelRef };
-          });
-        }
+          }
+          return {
+            ...binding,
+            kind: "native",
+            ownerSessionID: session.id,
+            providerID: modelRef.providerID,
+            lastModel: modelRef,
+          };
+        });
       }),
     );
 
@@ -169,69 +141,90 @@ async function handleModelSelected(
 ): Promise<void> {
   if (reverting.has(sessionID)) return;
 
-  let binding: SessionBinding | undefined;
-  try {
-    const session = await ctx.session.get({ sessionID });
-    binding = readBinding(session.metadata);
-  } catch (error) {
-    logWarn("acp", `could not inspect session ${sessionID} on model switch: ${messageOf(error)}`);
-    return;
-  }
-
-  if (binding === undefined) return;
-
   const selected = toModelRef(model);
-  if (isSwitchAllowed(binding, selected.providerID)) {
-    if (binding.kind === "native") {
-      if (binding.ownerSessionID !== sessionID || !sameModel(binding.lastModel, selected)) {
-        try {
-          await updateBinding(ctx, sessionID, (current) => {
-            if (current === undefined || current.kind !== "native") return current;
-            return {
-              ...current,
-              ownerSessionID: sessionID,
-              providerID: selected.providerID,
-              lastModel: selected,
-            };
-          });
-        } catch (error) {
-          logWarn("acp", `could not update lastModel for session ${sessionID}: ${messageOf(error)}`);
-        }
+  let directory: string | undefined;
+  let result: BindingRead;
+  try {
+    result = await updateBinding(ctx, sessionID, (current, session) => {
+      if (current.status !== "bound" || !sameModel(session.model, selected)) return undefined;
+      const { binding } = current;
+      if (!isSwitchAllowed(binding, selected.providerID)) {
+        directory = session.location.directory;
+        return undefined;
       }
-    } else if (binding.ownerSessionID === sessionID && !sameModel(binding.lastModel, selected)) {
-      try {
-        await updateBinding(ctx, sessionID, (current) => {
-          if (current === undefined || current.ownerSessionID !== sessionID) return current;
-          return { ...current, lastModel: selected };
-        });
-      } catch (error) {
-        logWarn("acp", `could not update lastModel for session ${sessionID}: ${messageOf(error)}`);
+      if (binding.kind === "native") {
+        return { ...binding, ownerSessionID: session.id, providerID: selected.providerID, lastModel: selected };
       }
-    }
+      if (
+        !ownsAcpBinding(session, binding) ||
+        session.revert !== undefined ||
+        binding.invalidatedReason === "reverted"
+      ) {
+        return undefined;
+      }
+      return { ...binding, lastModel: selected };
+    });
+  } catch (error) {
+    logWarn("acp", `could not check or update the binding for session ${sessionID}: ${messageOf(error)}`);
     return;
   }
 
-  const fallback =
-    previous !== undefined && isSwitchAllowed(binding, previous.providerID) ? toModelRef(previous) : binding.lastModel;
-  if (fallback === undefined) return;
+  if (directory === undefined || result.status !== "bound") return;
+  const { binding } = result;
+  let previousModel = previous === undefined ? undefined : toModelRef(previous);
+  if (
+    result.source === "legacy" &&
+    binding.kind === "acp" &&
+    previousModel !== undefined &&
+    previousModel.providerID === binding.agentID
+  ) {
+    const { variant } = previousModel;
+    previousModel = {
+      providerID: providerIDFor(binding.agentID),
+      id: previousModel.id,
+      ...(variant === undefined || variant === "" || variant === "default" ? {} : { variant }),
+    };
+  }
 
-  reverting.add(sessionID);
   try {
-    await ctx.session.switchModel({ sessionID, model: fallback });
+    const candidates = [previousModel, binding.lastModel].filter(
+      (candidate): candidate is ModelRef => candidate !== undefined && isSwitchAllowed(binding, candidate.providerID),
+    );
+    const models = candidates.length === 0 ? [] : (await ctx.model.list({ location: { directory } })).data;
+    const fallback = candidates.find((candidate) =>
+      models.some(
+        (entry) =>
+          entry.providerID === candidate.providerID &&
+          entry.id === candidate.id &&
+          entry.enabled &&
+          (candidate.variant === undefined || entry.variants.some((variant) => variant.id === candidate.variant)),
+      ),
+    );
+    if (fallback === undefined) {
+      logWarn("acp", `no available model to restore the binding for session ${sessionID}`);
+      return;
+    }
+
+    const session = await ctx.session.get({ sessionID });
+    if (!sameModel(session.model, selected) || reverting.has(sessionID)) return;
+    reverting.add(sessionID);
+    try {
+      await ctx.session.switchModel({ sessionID, model: fallback });
+    } finally {
+      reverting.delete(sessionID);
+    }
   } catch (error) {
     logWarn("acp", `could not revert disallowed model switch for session ${sessionID}: ${messageOf(error)}`);
-  } finally {
-    reverting.delete(sessionID);
   }
 }
 
 async function handleRevertCommitted(ctx: Plugin.Context, sessionID: string): Promise<void> {
   try {
-    await updateBinding(ctx, sessionID, (current) => {
-      if (current === undefined || current.kind !== "acp") return current;
-      if (current.ownerSessionID !== sessionID) return current;
-      if (current.invalidatedReason === "reverted") return current;
-      return { ...current, invalidatedReason: "reverted" };
+    await updateBinding(ctx, sessionID, (current, session) => {
+      if (current.status !== "bound" || current.binding.kind !== "acp" || !ownsAcpBinding(session, current.binding)) {
+        return undefined;
+      }
+      return { ...current.binding, invalidatedReason: "reverted" };
     });
   } catch (error) {
     logWarn("acp", `could not mark reverted ACP session ${sessionID}: ${messageOf(error)}`);
@@ -253,14 +246,9 @@ function toModelRef(model: ModelRef): ModelRef {
   };
 }
 
-function normalizeVariant(variant: string | undefined): string | undefined {
-  if (variant === undefined || variant === "" || variant === "default") return undefined;
-  return variant;
-}
-
 function sameModel(a: ModelRef | undefined, b: ModelRef | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
-  return a.providerID === b.providerID && a.id === b.id && normalizeVariant(a.variant) === normalizeVariant(b.variant);
+  return a.providerID === b.providerID && a.id === b.id && a.variant === b.variant;
 }
 
 function deriveTitle(messages: readonly SessionRequestMessage[]): string {

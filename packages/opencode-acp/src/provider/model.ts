@@ -1,3 +1,4 @@
+import { isAbsolute, resolve } from "node:path";
 import type {
   LanguageModelV3,
   LanguageModelV3CallOptions,
@@ -10,7 +11,7 @@ import type {
   SharedV3Warning,
 } from "@ai-sdk/provider";
 import type { Plugin } from "@opencode/plugin";
-import { AcpCancelledError, type AcpSession } from "../acp/index.js";
+import { AcpCancelledError, AcpSessionBusyError, type AcpSession } from "../acp/index.js";
 import { deferred, delay } from "../async.js";
 import type { AgentConfig } from "../config.js";
 import type { ElicitationBroker } from "../interaction/elicitation.js";
@@ -19,15 +20,20 @@ import type { AcpLocation } from "../location.js";
 import { logWarn } from "../log.js";
 import { selectConfigOption } from "../agent/catalog.js";
 import type { AgentRegistry } from "../agent/registry.js";
+import { restoreAcpSession } from "../agent/restore-session.js";
 import { applySessionOptions } from "../agent/session-options.js";
 import type { ReverseRequestDispatcher } from "../interaction/reverse-requests.js";
 import {
+  assertAcpSession,
+  bindingForRequest,
   HEADER_REQUEST_KIND,
   HEADER_SESSION_ID,
   HEADER_VARIANT,
   readBinding,
   readHeader,
   updateBinding,
+  type BindingRead,
+  type BindingSession,
 } from "./binding.js";
 import { AcpStreamMapper, extractTailUserPrompt } from "./events.js";
 
@@ -115,24 +121,47 @@ export class AcpLanguageModel implements LanguageModelV3 {
     const checkCancelled = (): void => {
       if (signal.aborted) throw new AcpCancelledError();
     };
+    const checkBinding = (current: BindingRead, session: BindingSession) => {
+      checkCancelled();
+      const binding = bindingForRequest(current);
+      assertAcpSession(session, binding, this.provider);
+      return binding;
+    };
+    const lastModel = {
+      providerID: this.provider,
+      id: this.modelId,
+      ...(rawVariant ? { variant: rawVariant } : {}),
+    };
 
     try {
       checkCancelled();
       const session = await this.deps.ctx.session.get({ sessionID }, { signal });
+      const current = readBinding(session.metadata, session.id);
+      let binding = checkBinding(current, session);
+      let directory = session.location.directory;
+      if (current.status === "bound" && current.source === "legacy") {
+        const updated = await updateBinding(this.deps.ctx, sessionID, (latest, hostSession) => {
+          const binding = checkBinding(latest, hostSession);
+          directory = hostSession.location.directory;
+          if (binding !== undefined && latest.status === "bound" && latest.source === "legacy") {
+            return { ...binding, lastModel };
+          }
+          return undefined;
+        });
+        binding = bindingForRequest(updated);
+      }
       checkCancelled();
-      const binding = readBinding(session.metadata);
 
-      if (binding?.kind === "native") {
-        throw new Error("Native sessions cannot switch to an ACP provider. Please start a new session.");
-      }
-      if (session.fork !== undefined || (binding !== undefined && binding.ownerSessionID !== sessionID)) {
-        throw new Error("Forked ACP sessions are not supported yet. Please start a new session.");
-      }
-      if (session.revert !== undefined || binding?.invalidatedReason === "reverted") {
-        throw new Error("ACP sessions do not support reverting history. Please start a new session.");
-      }
-      if (binding?.kind === "acp" && binding.providerID !== undefined && binding.providerID !== this.provider) {
-        throw new Error("This session is bound to another ACP provider and cannot switch providers.");
+      const existingSessionID = binding?.acpSessionID;
+      const cwd = binding?.directory ?? directory;
+      if (
+        existingSessionID !== undefined &&
+        (binding?.directory === undefined ||
+          !isAbsolute(cwd) ||
+          !isAbsolute(directory) ||
+          resolve(cwd) !== resolve(directory))
+      ) {
+        throw new Error("The ACP session directory does not match the current directory. Please start a new session.");
       }
 
       const agent = this.deps.agents().find((item) => item.id === this.deps.agentID);
@@ -152,33 +181,22 @@ export class AcpLanguageModel implements LanguageModelV3 {
       }
       releaseLease = () => connection.release();
 
-      const cwd = session.location.directory;
       const client = await connection.ensureClient();
       checkCancelled();
       let acpSession: AcpSession;
 
-      const isNewSession = binding?.acpSessionID === undefined;
-      if (!isNewSession) {
-        const settling = this.settlingPrompts.get(binding.acpSessionID!);
+      if (existingSessionID !== undefined) {
+        const settling = this.settlingPrompts.get(existingSessionID);
         if (settling !== undefined) {
           await Promise.race([settling, delay(SETTLE_TIMEOUT_MS, signal)]);
           checkCancelled();
         }
 
-        const existing = client.getSession(binding.acpSessionID!);
-        if (existing !== undefined && existing.getSnapshot().lifecycle === "active") {
-          acpSession = existing;
-        } else {
-          if (client.agentCapabilities?.sessionCapabilities?.resume == null) {
-            throw new Error("This ACP session can no longer be resumed. Please start a new session.");
-          }
-          try {
-            acpSession = await client.resumeSession({ sessionId: binding.acpSessionID!, cwd });
-          } catch (error) {
-            throw new Error("This ACP session can no longer be resumed. Please start a new session.", {
-              cause: error,
-            });
-          }
+        try {
+          acpSession = await restoreAcpSession(client, { sessionId: existingSessionID, cwd }, signal);
+        } catch (error) {
+          if (error instanceof AcpCancelledError || error instanceof AcpSessionBusyError) throw error;
+          throw new Error("This ACP session can no longer be resumed. Please start a new session.", { cause: error });
         }
       } else {
         acpSession = await client.newSession({ cwd });
@@ -210,18 +228,16 @@ export class AcpLanguageModel implements LanguageModelV3 {
       await applySessionOptions(acpSession, agent, modelApplied ? undefined : this.modelId, resolvedVariant);
       checkCancelled();
 
-      if (isNewSession) {
-        const lastModel = {
-          providerID: this.provider,
-          id: this.modelId,
-          ...(resolvedVariant === undefined ? {} : { variant: resolvedVariant }),
-        };
-        await updateBinding(this.deps.ctx, sessionID, (current) => {
-          checkCancelled();
+      if (existingSessionID === undefined) {
+        await updateBinding(this.deps.ctx, sessionID, (current, hostSession) => {
+          const binding = checkBinding(current, hostSession);
+          if (binding?.acpSessionID !== undefined && binding.acpSessionID !== acpSession.sessionId) {
+            throw new Error("This conversation already has an ACP session. Please retry the request.");
+          }
           return {
-            ...(current ?? {}),
+            ...binding,
             kind: "acp",
-            ownerSessionID: sessionID,
+            ownerSessionID: hostSession.id,
             providerID: this.provider,
             agentID: agent.id,
             acpSessionID: acpSession.sessionId,

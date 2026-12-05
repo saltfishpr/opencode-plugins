@@ -1,7 +1,7 @@
 import type { PromptResponse, SessionUpdate } from "@agentclientprotocol/sdk";
 import type { Plugin } from "@opencode/plugin";
 import { z } from "zod";
-import { AcpCancelledError, type AcpSession } from "../acp/index.js";
+import { AcpCancelledError, AcpSessionBusyError, type AcpSession } from "../acp/index.js";
 import { deferred, delay } from "../async.js";
 import type { AgentConfig } from "../config.js";
 import type { ElicitationBroker } from "../interaction/elicitation.js";
@@ -18,6 +18,7 @@ import {
   type CatalogFailure,
 } from "../agent/catalog.js";
 import type { AgentRegistry } from "../agent/registry.js";
+import { restoreAcpSession } from "../agent/restore-session.js";
 import { applySessionOptions } from "../agent/session-options.js";
 import type { ReverseRequestDispatcher, ReverseRequestKind } from "../interaction/reverse-requests.js";
 import {
@@ -38,8 +39,8 @@ const RESULT_LIMIT = 16_000;
 const DELIVERY_ATTEMPTS = 3;
 
 export class TaskError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "TaskError";
   }
 }
@@ -393,17 +394,19 @@ export class TaskService {
 
       const wasActive = isActive(runtime.record.status);
       let leased = false;
-      if (!runtime.counted) {
+      const acquireLease = (): void => {
+        if (runtime.counted) return;
         if (!connection.lease()) {
           throw new TaskError(`The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`);
         }
         runtime.counted = true;
         leased = true;
-      }
-      runtime.connection = connection;
+        runtime.connection = connection;
+      };
       let stoppedRound = false;
 
       try {
+        acquireLease();
         const catalog = await connection.ensureCatalog(runtime.record.directory);
         this.checkPreparation(preparation);
         validateSelection(catalog, input.model, input.thinking);
@@ -412,8 +415,15 @@ export class TaskService {
           await this.supersede(runtime);
           stoppedRound = true;
         } else {
-          await this.ensureSession(runtime, connection);
+          const settled = runtime.settled;
+          if (settled !== undefined && !(await waitFor(settled, CANCEL_TIMEOUT_MS))) {
+            throw new TaskError("The ACP task is busy finishing its previous round. Please try again.");
+          }
         }
+        this.checkPreparation(preparation);
+        if (this.tasks.get(taskID) !== runtime) throw new TaskError("The task is no longer available.");
+        acquireLease();
+        await this.ensureSession(runtime, connection, preparation);
         this.checkPreparation(preparation);
 
         const session = runtime.session;
@@ -433,15 +443,6 @@ export class TaskService {
 
         this.checkPreparation(preparation);
         if (this.tasks.get(taskID) !== runtime) throw new TaskError("The task is no longer available.");
-        if (!runtime.counted) {
-          if (!connection.lease()) {
-            throw new TaskError(
-              `The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`,
-            );
-          }
-          runtime.counted = true;
-          leased = true;
-        }
 
         const snapshot = session.getSnapshot();
         const modelOption = selectConfigOption(snapshot.configOptions, "model");
@@ -471,26 +472,26 @@ export class TaskService {
     }
   }
 
-  private async ensureSession(runtime: TaskRuntime, connection: AgentConnection): Promise<void> {
-    const live = runtime.session;
-    if (live !== undefined && live.getSnapshot().lifecycle === "active") return;
-
+  private async ensureSession(
+    runtime: TaskRuntime,
+    connection: AgentConnection,
+    preparation: AbortSignal,
+  ): Promise<void> {
+    this.checkPreparation(preparation);
     const client = await connection.ensureClient();
-    const existing = client.getSession(runtime.record.acpSessionID);
-    if (existing !== undefined && existing.getSnapshot().lifecycle === "active") {
-      runtime.session = existing;
-      return;
+    this.checkPreparation(preparation);
+    const { taskID, acpSessionID, directory } = runtime.record;
+    let session: AcpSession;
+    try {
+      session = await restoreAcpSession(client, { sessionId: acpSessionID, cwd: directory }, preparation);
+    } catch (error) {
+      this.checkPreparation(preparation);
+      if (error instanceof AcpSessionBusyError) throw new TaskError(error.message, { cause: error });
+      throw new TaskError("This ACP session can no longer be resumed. Start a new task instead.", { cause: error });
     }
-
-    const capabilities = client.agentCapabilities?.sessionCapabilities;
-    if (capabilities?.resume == null) {
-      throw new TaskError("This ACP agent cannot resume a finished task. Start a new task instead.");
-    }
-
-    runtime.session = await client.resumeSession({
-      sessionId: runtime.record.acpSessionID,
-      cwd: runtime.record.directory,
-    });
+    this.checkPreparation(preparation);
+    if (this.tasks.get(taskID) !== runtime) throw new TaskError("The task is no longer available.");
+    runtime.session = session;
   }
 
   private async supersede(runtime: TaskRuntime): Promise<void> {

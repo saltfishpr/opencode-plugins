@@ -1,6 +1,6 @@
 {
   "name": "@saltfishpr/opencode-tokenspeed",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Real-time LLM token speed indicator for OpenCode.",
   "license": "MIT",

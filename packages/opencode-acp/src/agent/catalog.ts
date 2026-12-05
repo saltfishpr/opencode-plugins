@@ -33,6 +33,7 @@ export interface CatalogMode {
 
 export interface Catalog {
   readonly models: readonly CatalogModel[];
+  readonly supportsImageInput?: boolean;
   readonly defaultModel?: string;
   readonly modes: readonly CatalogMode[];
   readonly defaultMode?: string;
@@ -135,7 +136,12 @@ export async function discoverCatalog(client: AcpClient, cwd: string): Promise<C
       });
     }
 
-    return { models, defaultModel, ...modeInfo };
+    return {
+      models,
+      defaultModel,
+      supportsImageInput: client.agentCapabilities?.promptCapabilities?.image === true,
+      ...modeInfo,
+    };
   } finally {
     await releaseSession(client, session.sessionId);
   }

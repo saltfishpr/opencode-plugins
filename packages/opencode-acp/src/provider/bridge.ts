@@ -72,7 +72,7 @@ export class ProviderBridge {
               package: pkg,
               capabilities: {
                 tools: true,
-                input: ["text", "image"],
+                input: catalog.supportsImageInput === true ? ["text", "image"] : ["text"],
                 output: ["text"],
               },
               variants: model.thoughts.map((thought) => ({

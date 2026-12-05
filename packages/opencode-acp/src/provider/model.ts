@@ -11,7 +11,7 @@ import type {
   SharedV3Warning,
 } from "@ai-sdk/provider";
 import type { Plugin } from "@opencode/plugin";
-import { AcpCancelledError, AcpSessionBusyError, type AcpSession } from "../acp/index.js";
+import { AcpCancelledError, AcpRequestError, AcpSessionBusyError, type AcpSession } from "../acp/index.js";
 import { deferred, delay } from "../async.js";
 import type { AgentConfig } from "../config.js";
 import type { ElicitationBroker } from "../interaction/elicitation.js";
@@ -38,6 +38,8 @@ import {
 import { AcpStreamMapper, extractTailUserPrompt } from "./events.js";
 
 const SETTLE_TIMEOUT_MS = 2_000;
+const HEARTBEAT_INTERVAL_MS = 400;
+const REQUEST_CANCELLED_RPC_CODE = -32800;
 const DEFAULT_SETTLING_PROMPTS = new Map<string, Promise<void>>();
 
 const ZERO_USAGE: LanguageModelV3Usage = {
@@ -105,6 +107,11 @@ export class AcpLanguageModel implements LanguageModelV3 {
     if (outerSignal.aborted) onOuterAbort();
 
     let releaseLease: (() => void) | undefined;
+    const releaseConnection = (): void => {
+      const release = releaseLease;
+      releaseLease = undefined;
+      release?.();
+    };
     let unlisten: (() => void) | undefined;
     let unregister: (() => void) | undefined;
     let turnCleaned = false;
@@ -113,9 +120,7 @@ export class AcpLanguageModel implements LanguageModelV3 {
       turnCleaned = true;
       outerSignal.removeEventListener("abort", onOuterAbort);
       unlisten?.();
-      unlisten = undefined;
       unregister?.();
-      unregister = undefined;
       tracked.release();
     };
     const checkCancelled = (): void => {
@@ -183,12 +188,50 @@ export class AcpLanguageModel implements LanguageModelV3 {
 
       const client = await connection.ensureClient();
       checkCancelled();
+
+      const { blocks, skippedImages } = extractTailUserPrompt(
+        options.prompt,
+        client.agentCapabilities?.promptCapabilities?.image === true,
+      );
+      const opening: LanguageModelV3StreamPart[] = [{ type: "stream-start", warnings: [] }];
+      if (skippedImages.unsupported > 0 || skippedImages.unreadable > 0) {
+        const localFinish = !blocks.some((block) => block.type !== "text" || block.text.trim().length > 0);
+        const id = "acp_notice_1";
+        opening.push(
+          { type: "text-start", id },
+          { type: "text-delta", id, delta: skippedImageNotice(skippedImages, localFinish) },
+          { type: "text-end", id },
+        );
+        if (localFinish) {
+          cleanupTurn();
+          releaseConnection();
+          return {
+            stream: new ReadableStream({
+              start(controller) {
+                for (const part of opening) controller.enqueue(part);
+                controller.enqueue({
+                  type: "finish",
+                  finishReason: { unified: "other", raw: "other" },
+                  usage: ZERO_USAGE,
+                });
+                controller.close();
+              },
+            }),
+          };
+        }
+      }
+      const promptInput = blocks.length > 0 ? blocks : [{ type: "text", text: "Continue." } as const];
       let acpSession: AcpSession;
 
       if (existingSessionID !== undefined) {
-        const settling = this.settlingPrompts.get(existingSessionID);
+        const settling = this.settlingPrompts.get(promptKey(agent.id, existingSessionID));
         if (settling !== undefined) {
-          await Promise.race([settling, delay(SETTLE_TIMEOUT_MS, signal)]);
+          const wait = new AbortController();
+          try {
+            await Promise.race([settling, delay(SETTLE_TIMEOUT_MS, AbortSignal.any([signal, wait.signal]))]);
+          } finally {
+            wait.abort();
+          }
           checkCancelled();
         }
 
@@ -248,8 +291,6 @@ export class AcpLanguageModel implements LanguageModelV3 {
         checkCancelled();
       }
 
-      const promptInput = extractTailUserPrompt(options.prompt);
-
       const mapper = new AcpStreamMapper({
         onTitle: (title) => {
           void this.deps.ctx.session.update({ sessionID, title }).catch((error: unknown) => {
@@ -259,6 +300,11 @@ export class AcpLanguageModel implements LanguageModelV3 {
       });
 
       checkCancelled();
+      const settlingPrompts = this.settlingPrompts;
+      const key = promptKey(agent.id, acpSession.sessionId);
+      if (settlingPrompts.has(key) || acpSession.getSnapshot().isPrompting) {
+        throw new AcpSessionBusyError(`ACP session "${acpSession.sessionId}" is busy`);
+      }
       unregister = this.deps.dispatcher.register(acpSession.sessionId, {
         turn: {
           sessionID,
@@ -271,102 +317,114 @@ export class AcpLanguageModel implements LanguageModelV3 {
         elicitation: this.deps.elicitation,
       });
 
-      let streamClosed = false;
-      const settlingPrompts = this.settlingPrompts;
-
+      let cancelStream: () => void;
       const stream = new ReadableStream<LanguageModelV3StreamPart>({
         start: (controller) => {
-          const enqueue = (part: LanguageModelV3StreamPart): void => {
-            if (streamClosed) return;
-            try {
-              controller.enqueue(part);
-            } catch {
-              streamClosed = true;
+          let streamClosed = false;
+          let promptPending = false;
+          let heartbeat: ReturnType<typeof setTimeout> | undefined;
+          let leaseTimer: ReturnType<typeof setTimeout> | undefined;
+
+          const terminateStream = (): boolean => {
+            if (streamClosed) return false;
+            streamClosed = true;
+            clearTimeout(heartbeat);
+            signal.removeEventListener("abort", closeStream);
+            cleanupTurn();
+            mapper.clear();
+            if (promptPending) {
+              leaseTimer = setTimeout(releaseConnection, SETTLE_TIMEOUT_MS);
+              leaseTimer.unref();
             }
+            turnController.abort();
+            return true;
           };
 
           const closeStream = (): void => {
-            if (streamClosed) return;
-            streamClosed = true;
-            try {
-              controller.close();
-            } catch {
-              // Stream may already be closed or cancelled.
-            }
+            if (terminateStream()) controller.close();
           };
-
           const errorStream = (error: unknown): void => {
-            if (streamClosed) return;
-            streamClosed = true;
-            try {
-              controller.error(error);
-            } catch {
-              // Stream may already be closed or cancelled.
-            }
+            if (terminateStream()) controller.error(error);
+          };
+          cancelStream = terminateStream;
+
+          const resetHeartbeat = (): void => {
+            clearTimeout(heartbeat);
+            if (streamClosed || signal.aborted || !promptPending) return;
+            heartbeat = setTimeout(() => {
+              heartbeat = undefined;
+              if (streamClosed || signal.aborted || !promptPending) return;
+              try {
+                if ((controller.desiredSize ?? 0) > 0) {
+                  controller.enqueue({ type: "raw", rawValue: { acp: "heartbeat" } });
+                }
+                resetHeartbeat();
+              } catch (error) {
+                errorStream(error);
+              }
+            }, HEARTBEAT_INTERVAL_MS);
+            heartbeat.unref();
+          };
+          const enqueue = (parts: readonly LanguageModelV3StreamPart[]): void => {
+            if (streamClosed || signal.aborted || parts.length === 0) return;
+            for (const part of parts) controller.enqueue(part);
+            resetHeartbeat();
           };
 
-          enqueue({ type: "stream-start", warnings: [] });
-
+          enqueue(opening);
           unlisten = acpSession.subscribe((event) => {
+            if (streamClosed || signal.aborted) return;
             if (event.type === "update") {
-              for (const part of mapper.handleUpdate(event.update)) {
-                enqueue(part);
+              try {
+                enqueue(mapper.handleUpdate(event.update));
+              } catch (error) {
+                errorStream(error);
               }
-              return;
-            }
-            if (event.type === "closed") {
+            } else if (event.type === "closed") {
               turnController.abort();
             }
           });
 
-          const onTurnAbort = (): void => {
-            cleanupTurn();
-            closeStream();
-          };
-          signal.addEventListener("abort", onTurnAbort, { once: true });
           checkCancelled();
+          signal.addEventListener("abort", closeStream, { once: true });
           const settled = deferred<void>();
-          const promptPromise = acpSession.prompt(promptInput, { signal });
-          settlingPrompts.set(acpSession.sessionId, settled.promise);
-
-          void promptPromise
-            .then(
-              (response) => {
-                if (streamClosed) return;
-                for (const part of mapper.finish(response)) {
-                  enqueue(part);
-                }
+          const runPrompt = async (): Promise<void> => {
+            try {
+              const response = await acpSession.prompt(promptInput, { signal });
+              promptPending = false;
+              if (streamClosed) return;
+              enqueue(mapper.finish(response));
+              closeStream();
+            } catch (error) {
+              promptPending = false;
+              if (
+                signal.aborted ||
+                error instanceof AcpCancelledError ||
+                (error instanceof AcpRequestError && error.rpcCode === REQUEST_CANCELLED_RPC_CODE)
+              ) {
                 closeStream();
-              },
-              (error: unknown) => {
-                if (signal.aborted || error instanceof AcpCancelledError) {
-                  closeStream();
-                  return;
-                }
+              } else {
                 errorStream(error);
-              },
-            )
-            .finally(() => {
-              signal.removeEventListener("abort", onTurnAbort);
-              cleanupTurn();
-              if (settlingPrompts.get(acpSession.sessionId) === settled.promise) {
-                settlingPrompts.delete(acpSession.sessionId);
               }
+            } finally {
+              clearTimeout(leaseTimer);
+              if (settlingPrompts.get(key) === settled.promise) settlingPrompts.delete(key);
               settled.resolve();
-              releaseLease?.();
-            })
-            .catch(errorStream);
+              releaseConnection();
+            }
+          };
+          promptPending = true;
+          settlingPrompts.set(key, settled.promise);
+          void runPrompt();
+          resetHeartbeat();
         },
-        cancel: () => {
-          streamClosed = true;
-          turnController.abort();
-        },
+        cancel: () => cancelStream(),
       });
 
       return { stream };
     } catch (error) {
       cleanupTurn();
-      releaseLease?.();
+      releaseConnection();
       if (signal.aborted) throw new AcpCancelledError();
       throw error;
     }
@@ -439,6 +497,32 @@ export class AcpLanguageModel implements LanguageModelV3 {
 
     return { content, finishReason, usage, warnings };
   }
+}
+
+function promptKey(agentID: string, sessionID: string): string {
+  return JSON.stringify([agentID, sessionID]);
+}
+
+function skippedImageNotice(skipped: { unsupported: number; unreadable: number }, localFinish: boolean): string {
+  const sentences: string[] = [];
+  if (skipped.unsupported > 0) {
+    sentences.push(
+      `ACP skipped ${skipped.unsupported} ${skipped.unsupported === 1 ? "image" : "images"} because this agent does not support image input.`,
+    );
+  }
+  if (skipped.unreadable > 0) {
+    sentences.push(
+      `${skipped.unreadable} ${skipped.unreadable === 1 ? "image" : "images"} could not be read as inline image data.`,
+    );
+  }
+  if (localFinish) {
+    sentences.push(
+      skipped.unsupported > 0
+        ? "Resend your request with text or use an agent that supports images."
+        : "Resend your request with text or attach a valid inline image.",
+    );
+  }
+  return sentences.join(" ");
 }
 
 function messageOf(error: unknown): string {

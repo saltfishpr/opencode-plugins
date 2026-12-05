@@ -42,8 +42,7 @@
   color: var(--v2-state-fg-warning);
 }
 
-.acp-server-dot::before,
-.acp-agent-dot {
+.acp-server-dot::before {
   width: 6px;
   height: 6px;
   flex-shrink: 0;
@@ -102,12 +101,6 @@
   row-gap: 6px;
 }
 
-.acp-agent-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .acp-agents [data-slot="settings-row-copy"] {
   gap: 4px;
 }
@@ -122,20 +115,13 @@
   line-height: 16px;
 }
 
-.acp-agent-failure {
-  display: block;
-  overflow-wrap: anywhere;
-}
-
 .acp-agent-actions,
-.acp-agent-status,
 .acp-agents-message {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.acp-agent-status,
 .acp-agents-message,
 .acp-form-hint {
   color: var(--v2-text-text-muted);
@@ -143,26 +129,8 @@
   line-height: 16px;
 }
 
-.acp-agent-status,
 .acp-form-hint {
   font-size: 12px;
-}
-
-.acp-agent-loader,
-.acp-agent-dot {
-  color: var(--v2-icon-icon-muted);
-}
-
-.acp-agent-status[data-status="ready"] .acp-agent-dot {
-  color: var(--icon-success-base);
-}
-
-.acp-agent-status[data-status="failed"] .acp-agent-dot {
-  color: var(--v2-state-fg-danger);
-}
-
-.acp-agent-status[data-status="missing"] .acp-agent-dot {
-  color: var(--v2-state-fg-warning);
 }
 
 .acp-agents-message {

@@ -1,26 +1,45 @@
 import { createEffect, createSignal } from "solid-js";
 import type { GuiContext } from "../definition.js";
 
-// Mirrors the host's per-server Settings choice as far as the plugin API allows: the Settings URL carries the
-// server its own pages share, and a mounted session identifies the server Settings was opened from. The host's
-// Settings surface, Home selection and route writes are not exposed to plugins.
+// The host resolves per-server pages as URL server → the server Settings opened from → local → first. Plugins can
+// read the URL and the mounted session but cannot write the route, so this module follows the same order and keeps
+// the page's own switcher as an override bound to the URL it was made under.
+type Choice = {
+  readonly id: string;
+  readonly url: string | undefined;
+};
+
 let lastSessionServer: string | undefined;
-const [chosen, setChosen] = createSignal<string>();
+const [chosen, setChosen] = createSignal<Choice>();
 
 /** Follows the routed session, because Settings replaces the session screen before the page renders. */
 export function trackServerSelection(ctx: GuiContext): void {
+  let lastUrlServer: string | undefined;
+
   createEffect(() => {
     const path = ctx.router.path();
     const session = ctx.sessions.current();
 
     if (session !== undefined) lastSessionServer = session.server.id;
+
+    if (path !== "") {
+      const urlServer = settingsServer(path);
+      // The host's own switcher writes the URL, so a change there ends the page-local override.
+      if (urlServer !== lastUrlServer) {
+        lastUrlServer = urlServer;
+        setChosen(undefined);
+      }
+    }
     // The host's Settings server lives in the URL, so a page choice ends with the Settings visit.
     if (path !== "" && !path.startsWith("/settings")) setChosen(undefined);
   });
 }
 
-export function chooseServer(id: string): void {
-  setChosen(id);
+export function chooseServer(ctx: GuiContext, id: string): void {
+  setChosen({
+    id,
+    url: settingsServer(ctx.router.path()),
+  });
 }
 
 function settingsServer(path: string): string | undefined {
@@ -30,9 +49,10 @@ function settingsServer(path: string): string | undefined {
 }
 
 export function resolveServerID(ctx: GuiContext, available: readonly string[]): string | undefined {
-  const selected = [chosen(), settingsServer(ctx.router.path()), lastSessionServer].find(
-    (id) => id !== undefined && available.includes(id),
-  );
+  const url = settingsServer(ctx.router.path());
+  const choice = chosen();
+  const pageChoice = choice !== undefined && choice.url === url ? choice.id : undefined;
+  const selected = [pageChoice, url, lastSessionServer].find((id) => id !== undefined && available.includes(id));
   if (selected !== undefined) return selected;
 
   return available.find((id) => ctx.servers.get(id)?.local) ?? available[0];

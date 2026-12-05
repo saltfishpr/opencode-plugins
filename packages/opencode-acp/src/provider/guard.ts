@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import type { SessionRequestMessage } from "@opencode/plugin/promise/session";
+import { LocationEvents } from "../location-events.js";
 import { logWarn } from "../log.js";
 import {
   agentIDFromProvider,
@@ -28,25 +29,16 @@ const FALLBACK_TITLE = "ACP chat";
 export async function registerProviderGuard(ctx: Plugin.Context): Promise<Registration> {
   const registrations: Registration[] = [];
   const reverting = new Set<string>();
-  let eventsAbort: AbortController | undefined;
-  let eventLoop: Promise<void> | undefined;
+  const events = new LocationEvents(ctx, "provider guard");
   let disposed = false;
 
   const dispose = async (): Promise<void> => {
     if (disposed) return;
     disposed = true;
 
-    eventsAbort?.abort();
-    eventsAbort = undefined;
-
-    const loop = eventLoop;
-    eventLoop = undefined;
-
+    const eventsClosed = events.dispose();
     const regs = registrations.splice(0, registrations.length);
-    await Promise.allSettled([
-      ...(loop === undefined ? [] : [loop]),
-      ...regs.map((registration) => registration.dispose()),
-    ]);
+    await Promise.allSettled([eventsClosed, ...regs.map((registration) => registration.dispose())]);
     reverting.clear();
   };
 
@@ -154,36 +146,18 @@ export async function registerProviderGuard(ctx: Plugin.Context): Promise<Regist
       }),
     );
 
-    const abort = new AbortController();
-    eventsAbort = abort;
-    eventLoop = watchEvents(ctx, reverting, abort.signal);
+    events
+      .on("session.model.selected", ({ data }) =>
+        handleModelSelected(ctx, reverting, data.sessionID, data.model, data.previous),
+      )
+      .on("session.revert.committed", ({ data }) => handleRevertCommitted(ctx, data.sessionID))
+      .start();
   } catch (error) {
     await dispose();
     throw error;
   }
 
   return { dispose };
-}
-
-async function watchEvents(ctx: Plugin.Context, reverting: Set<string>, signal: AbortSignal): Promise<void> {
-  try {
-    for await (const event of ctx.event.subscribe({
-      types: ["session.model.selected", "session.revert.committed"],
-      signal,
-    })) {
-      if (signal.aborted) return;
-
-      if (event.type === "session.model.selected") {
-        await handleModelSelected(ctx, reverting, event.data.sessionID, event.data.model, event.data.previous);
-      } else if (event.type === "session.revert.committed") {
-        await handleRevertCommitted(ctx, event.data.sessionID);
-      }
-    }
-  } catch (error) {
-    if (!signal.aborted) {
-      logWarn("acp", `provider guard event subscription stopped: ${messageOf(error)}`);
-    }
-  }
 }
 
 async function handleModelSelected(

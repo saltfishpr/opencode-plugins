@@ -5,14 +5,14 @@ import type {
   ElicitationPropertySchema,
   ElicitationSchema,
 } from "@agentclientprotocol/sdk";
-import { deferred, untilAbort, type Deferred } from "../async.js";
+import { deferred, type Deferred } from "../async.js";
 import { logInfo, logWarn } from "../log.js";
 import type { ElicitationField, ElicitationRequestView } from "../rpc.js";
 import type { TurnContext } from "./reverse-requests.js";
 
 export interface ElicitationEmitter {
   request(view: ElicitationRequestView): void;
-  cancelled(event: { requestID: string; sessionID: string; formID: string }): void | Promise<void>;
+  cancelled(event: { requestID: string; sessionID: string; formID: string }): void;
 }
 
 interface Pending {
@@ -32,26 +32,20 @@ export class ElicitationBroker {
   private readonly pending = new Map<string, Pending>();
   private readonly queues = new Map<string, string[]>();
   private emitter: ElicitationEmitter | undefined;
+  private closed = false;
+
+  constructor(private readonly directory: string) {}
 
   setEmitter(emitter: ElicitationEmitter): void {
     this.emitter = emitter;
   }
 
   async request(params: CreateElicitationRequest, turn: TurnContext): Promise<CreateElicitationResponse> {
+    if (this.closed || turn.signal.aborted) return { action: "cancel" };
     if (params.mode !== "form") return { action: "decline" };
 
     const schema = (params as { requestedSchema?: ElicitationSchema }).requestedSchema;
     if (schema === undefined) return { action: "decline" };
-
-    const properties = (schema as { properties?: unknown }).properties;
-    if (
-      properties !== null &&
-      typeof properties === "object" &&
-      !Array.isArray(properties) &&
-      Object.keys(properties).length === 0
-    ) {
-      return { action: "accept", content: {} };
-    }
 
     let fields: ElicitationField[];
     try {
@@ -61,6 +55,9 @@ export class ElicitationBroker {
       return { action: "decline" };
     }
     if (fields.length === 0) {
+      if (schema.properties !== undefined && Object.keys(schema.properties).length === 0) {
+        return { action: "accept", content: {} };
+      }
       logWarn("acp", "declined an elicitation with no representable fields");
       return { action: "decline" };
     }
@@ -73,7 +70,7 @@ export class ElicitationBroker {
       requestID,
       formID,
       sessionID: turn.sessionID,
-      directory: turn.cwd,
+      directory: this.directory,
       agentID: turn.agentID,
       agentName: turn.agentName,
       ...(turn.taskID === undefined ? {} : { taskID: turn.taskID }),
@@ -86,46 +83,61 @@ export class ElicitationBroker {
     const answer = deferred<CreateElicitationResponse>();
     const pending: Pending = { view, answer };
     this.pending.set(requestID, pending);
-    this.enqueue(turn.sessionID, requestID);
-    turn.onWaiting?.("input");
 
-    const abort = untilAbort(turn.signal);
+    const onAbort = () => this.settle(requestID, "cancel");
+    turn.signal.addEventListener("abort", onAbort, { once: true });
     try {
-      return await Promise.race([
-        answer.promise,
-        abort.promise.then(() => {
-          this.settle(requestID, "cancel");
-          return { action: "cancel" as const };
-        }),
-      ]);
+      this.enqueue(turn.sessionID, requestID);
+      turn.onWaiting?.("input");
+      return await answer.promise;
     } finally {
-      abort.dispose();
+      turn.signal.removeEventListener("abort", onAbort);
       turn.onSettled?.("input");
     }
   }
 
   /** Settles one pending request. A later event for the same id is ignored. */
-  settle(requestID: string, action: "accept" | "cancel" | "decline", content?: Record<string, unknown>): boolean {
+  private settle(
+    requestID: string,
+    action: "accept" | "cancel" | "decline",
+    content?: Record<string, unknown>,
+  ): boolean {
     const state = this.pending.get(requestID);
     if (state === undefined) return false;
+
+    this.pending.delete(requestID);
+    const { sessionID, formID } = state.view;
+    const queue = this.queues.get(sessionID);
+    const index = queue?.indexOf(requestID);
+    if (queue !== undefined && index !== undefined && index >= 0) {
+      queue.splice(index, 1);
+      if (queue.length === 0) this.queues.delete(sessionID);
+    }
 
     if (action === "accept") state.answer.resolve({ action, content: toContent(content ?? {}) });
     else state.answer.resolve({ action });
 
     if (action !== "accept") {
-      this.emitter?.cancelled({
-        requestID,
-        sessionID: state.view.sessionID,
-        formID: state.view.formID,
-      });
+      try {
+        this.emitter?.cancelled({ requestID, sessionID, formID });
+      } catch (error) {
+        logWarn("acp", `could not cancel form ${formID} for session ${sessionID}: ${messageOf(error)}`);
+      }
     }
-    this.finish(requestID);
+    if (index === 0) this.emitHead(sessionID);
     return true;
   }
 
-  settleForm(formID: string, action: "accept" | "cancel", content?: Record<string, unknown>): boolean {
+  settleForm(
+    sessionID: string,
+    formID: string,
+    action: "accept" | "cancel",
+    content?: Record<string, unknown>,
+  ): boolean {
     for (const [requestID, state] of this.pending) {
-      if (state.view.formID === formID) return this.settle(requestID, action, content);
+      if (state.view.sessionID === sessionID && state.view.formID === formID) {
+        return this.settle(requestID, action, content);
+      }
     }
     return false;
   }
@@ -148,14 +160,15 @@ export class ElicitationBroker {
   }
 
   cancelSession(sessionID: string): void {
-    for (const [requestID, state] of [...this.pending]) {
-      if (state.view.sessionID === sessionID) this.settle(requestID, "cancel");
-    }
+    const queue = this.queues.get(sessionID);
+    this.queues.delete(sessionID);
+    for (const requestID of queue ?? []) this.settle(requestID, "cancel");
   }
 
   close(): void {
-    for (const requestID of [...this.pending.keys()]) this.settle(requestID, "cancel");
+    this.closed = true;
     this.queues.clear();
+    for (const requestID of this.pending.keys()) this.settle(requestID, "cancel");
   }
 
   private enqueue(sessionID: string, requestID: string): void {
@@ -173,32 +186,15 @@ export class ElicitationBroker {
     const queue = this.queues.get(sessionID);
     if (queue === undefined || queue.length === 0) return;
 
-    const requestID = queue[0]!;
-    const state = this.pending.get(requestID);
-    if (state === undefined) {
-      queue.shift();
-      this.emitHead(sessionID);
-      return;
-    }
-
-    this.emitter?.request(state.view);
-    logInfo("acp", `elicitation ${requestID} offered to ${sessionID}`);
-  }
-
-  private finish(requestID: string): void {
-    const state = this.pending.get(requestID);
+    const state = this.pending.get(queue[0]!);
     if (state === undefined) return;
 
-    this.pending.delete(requestID);
-
-    const sessionID = state.view.sessionID;
-    const queue = this.queues.get(sessionID);
-    if (queue === undefined) return;
-    const wasHead = queue[0] === requestID;
-    const index = queue.indexOf(requestID);
-    if (index >= 0) queue.splice(index, 1);
-    if (queue.length === 0) this.queues.delete(sessionID);
-    if (wasHead) this.emitHead(sessionID);
+    try {
+      this.emitter?.request(state.view);
+      logInfo("acp", `elicitation ${state.view.requestID} offered to ${sessionID}`);
+    } catch (error) {
+      logWarn("acp", `could not offer form ${state.view.formID} for session ${sessionID}: ${messageOf(error)}`);
+    }
   }
 }
 

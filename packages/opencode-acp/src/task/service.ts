@@ -6,6 +6,7 @@ import { deferred, delay } from "../async.js";
 import type { AgentConfig } from "../config.js";
 import type { ElicitationBroker } from "../interaction/elicitation.js";
 import type { PermissionBroker } from "../interaction/permission.js";
+import type { AcpLocation } from "../location.js";
 import { logWarn } from "../log.js";
 import type { AgentStatus } from "../rpc.js";
 import { type AgentConnection } from "../agent/connection.js";
@@ -80,6 +81,7 @@ export interface TaskServiceDeps {
   readonly dispatcher: ReverseRequestDispatcher;
   readonly permission: PermissionBroker;
   readonly elicitation: ElicitationBroker;
+  readonly trackSession: AcpLocation["trackSession"];
 }
 
 interface TaskRuntime {
@@ -95,20 +97,17 @@ interface TaskRuntime {
   counted: boolean;
   superseded: boolean;
   stopRequested: boolean;
-  readonly waiting: Set<ReverseRequestKind>;
+  readonly waiting: Record<ReverseRequestKind, number>;
 }
 
 /** Owns the tasks created by sessions in one location. */
 export class TaskService {
   private readonly tasks = new Map<string, TaskRuntime>();
-  private readonly deleted = new AbortController();
   private queue: Promise<void> = Promise.resolve();
   private emit: (event: TaskChanged) => void = () => {};
   private disposed = false;
 
-  constructor(private readonly deps: TaskServiceDeps) {
-    this.watchDeletedSessions();
-  }
+  constructor(private readonly deps: TaskServiceDeps) {}
 
   setEmitter(emit: (event: TaskChanged) => void): void {
     this.emit = emit;
@@ -190,29 +189,37 @@ export class TaskService {
     if (connection === undefined) throw new TaskError(`The ACP agent "${agent.name}" is not available.`);
 
     const owner = await this.ownerOf(sessionID);
-    const directory = await this.directoryOf(owner);
-    if (!connection.available) {
-      throw new TaskError(
-        connection.status(directory) === "missing"
-          ? "The ACP agent executable was not found."
-          : `The ACP agent "${agent.name}" is not available.`,
-      );
-    }
-    if (!connection.lease()) {
-      throw new TaskError(`The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`);
-    }
-
+    const tracked = this.deps.trackSession(owner);
+    const preparation = signal === undefined ? tracked.signal : AbortSignal.any([tracked.signal, signal]);
     let session: AcpSession | undefined;
     let client: Awaited<ReturnType<AgentConnection["ensureClient"]>> | undefined;
+    let leased = false;
+    let runtime: TaskRuntime | undefined;
 
     try {
+      this.checkPreparation(preparation);
+      const directory = await this.directoryOf(owner);
+      this.checkPreparation(preparation);
+      if (!connection.available) {
+        throw new TaskError(
+          connection.status(directory) === "missing"
+            ? "The ACP agent executable was not found."
+            : `The ACP agent "${agent.name}" is not available.`,
+        );
+      }
+      if (!connection.lease()) {
+        throw new TaskError(`The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`);
+      }
+      leased = true;
+
       const catalog = await connection.ensureCatalog(directory);
-      checkAborted(signal);
+      this.checkPreparation(preparation);
       validateSelection(catalog, input.model, input.thinking);
 
       client = await connection.ensureClient();
+      this.checkPreparation(preparation);
       session = await client.newSession({ cwd: directory });
-      checkAborted(signal);
+      this.checkPreparation(preparation);
       let warning: string | undefined;
       try {
         warning = await applySessionOptions(session, agent, input.model, input.thinking);
@@ -220,6 +227,7 @@ export class TaskService {
         throw error instanceof TaskError ? error : new TaskError(messageOf(error));
       }
 
+      this.checkPreparation(preparation);
       const now = Date.now();
       const record: TaskRecord = {
         taskID: taskID(),
@@ -239,7 +247,7 @@ export class TaskService {
         revision: 0,
       };
 
-      const runtime: TaskRuntime = {
+      runtime = {
         record,
         connection,
         session,
@@ -247,27 +255,42 @@ export class TaskService {
         counted: true,
         superseded: false,
         stopRequested: false,
-        waiting: new Set(),
+        waiting: { approval: 0, input: 0 },
       };
 
       this.tasks.set(record.taskID, runtime);
-      await this.addIndex(owner, record.taskID);
-      await this.persist(record);
+      await this.enqueue(async () => {
+        const ids = await this.readIndex(owner);
+        if (!ids.includes(record.taskID)) {
+          await this.deps.ctx.storage.set(INDEX_KEY_PREFIX + owner, [...ids, record.taskID]);
+        }
+        await this.deps.ctx.storage.set(TASK_KEY_PREFIX + record.taskID, record);
+      });
+      this.checkPreparation(tracked.signal);
+      if (this.tasks.get(record.taskID) !== runtime) throw new TaskError("The task is no longer available.");
       this.emitChanged(record);
       this.startRound(runtime, input.instruction);
 
       return { task: toSummary(record), ...(warning === undefined ? {} : { warning }) };
     } catch (error) {
+      if (runtime !== undefined && this.tasks.get(runtime.record.taskID) === runtime) {
+        this.tasks.delete(runtime.record.taskID);
+      }
+      if (runtime === undefined ? leased : runtime.counted) {
+        if (runtime !== undefined) runtime.counted = false;
+        connection.release();
+      }
       if (session !== undefined && client !== undefined) await releaseSession(client, session.sessionId);
-      connection.release();
       throw error;
+    } finally {
+      tracked.release();
     }
   }
 
   async stop(taskID: string): Promise<void> {
     if (this.disposed) throw new TaskError("The ACP task service is shutting down.");
     const runtime = await this.loadRuntime(taskID);
-    if (runtime === undefined) throw new TaskError("Task not found.");
+    if (runtime === undefined || this.tasks.get(taskID) !== runtime) throw new TaskError("Task not found.");
     if (isTerminal(runtime.record.status)) return;
 
     runtime.stopRequested = true;
@@ -280,7 +303,7 @@ export class TaskService {
     const settled = runtime.settled;
     if (settled !== undefined) await waitFor(settled, CANCEL_TIMEOUT_MS);
 
-    if (!isTerminal(runtime.record.status)) {
+    if (this.tasks.get(taskID) === runtime && !isTerminal(runtime.record.status)) {
       this.terminal(runtime, "cancelled", "The agent did not confirm cancellation in time.");
       // The agent may still be running this session; never reuse it for a follow-up.
       runtime.session = undefined;
@@ -317,7 +340,6 @@ export class TaskService {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    this.deleted.abort();
 
     for (const runtime of this.tasks.values()) {
       runtime.superseded = true;
@@ -329,7 +351,7 @@ export class TaskService {
         runtime.record.status = "interrupted";
         runtime.record.updatedAt = Date.now();
         runtime.record.revision += 1;
-        await this.persist(runtime.record);
+        void this.persist(runtime.record);
       }
       if (runtime.counted && runtime.connection !== undefined) {
         runtime.counted = false;
@@ -343,79 +365,109 @@ export class TaskService {
   private async followUp(input: DelegateInput, sessionID: string, signal?: AbortSignal): Promise<DelegateResult> {
     const taskID = input.taskID!;
     const owner = await this.ownerOf(sessionID);
-    const runtime = await this.loadRuntime(taskID);
-    if (runtime === undefined) throw new TaskError(`Unknown task "${taskID}".`);
-    if (runtime.record.sessionID !== owner) throw new TaskError("This task belongs to another session.");
-    if (input.agent !== undefined && input.agent !== runtime.record.agentID) {
-      throw new TaskError(`Task "${taskID}" belongs to agent "${runtime.record.agentID}", not "${input.agent}".`);
-    }
-
-    const agent = this.deps.agents().find((item) => item.id === runtime.record.agentID);
-    if (agent === undefined) throw new TaskError("The task's ACP agent was removed.");
-    if (!agent.enabled) throw new TaskError(`The ACP agent "${agent.name}" is disabled.`);
-
-    const connection = this.deps.registry.connection(agent.id);
-    if (connection === undefined) throw new TaskError(`The ACP agent "${agent.name}" is not available.`);
-    if (!connection.available) {
-      throw new TaskError(
-        connection.status(runtime.record.directory) === "missing"
-          ? "The ACP agent executable was not found."
-          : `The ACP agent "${agent.name}" is not available.`,
-      );
-    }
-
-    const wasActive = isActive(runtime.record.status);
-    if (!runtime.counted) {
-      if (!connection.lease()) {
-        throw new TaskError(`The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`);
-      }
-      runtime.counted = true;
-    }
-    runtime.connection = connection;
-    let stoppedRound = false;
+    const tracked = this.deps.trackSession(owner);
+    const preparation = signal === undefined ? tracked.signal : AbortSignal.any([tracked.signal, signal]);
 
     try {
-      const catalog = await connection.ensureCatalog(runtime.record.directory);
-      checkAborted(signal);
-      validateSelection(catalog, input.model, input.thinking);
-
-      if (wasActive) {
-        await this.supersede(runtime);
-        stoppedRound = true;
-      } else {
-        await this.ensureSession(runtime, connection);
+      const runtime = await this.loadRuntime(taskID, { owner, signal: preparation });
+      this.checkPreparation(preparation);
+      if (runtime === undefined) throw new TaskError(`Unknown task "${taskID}".`);
+      if (runtime.record.sessionID !== owner) throw new TaskError("This task belongs to another session.");
+      if (input.agent !== undefined && input.agent !== runtime.record.agentID) {
+        throw new TaskError(`Task "${taskID}" belongs to agent "${runtime.record.agentID}", not "${input.agent}".`);
       }
-      checkAborted(signal);
 
-      const session = runtime.session;
-      if (session === undefined) throw new TaskError("The ACP session is not available.");
+      const agent = this.deps.agents().find((item) => item.id === runtime.record.agentID);
+      if (agent === undefined) throw new TaskError("The task's ACP agent was removed.");
+      if (!agent.enabled) throw new TaskError(`The ACP agent "${agent.name}" is disabled.`);
 
-      if (input.model !== undefined) await session.setModel(input.model);
-      if (input.thinking !== undefined) {
-        const option = selectConfigOption(session.getSnapshot().configOptions, "thought_level");
-        if (option === undefined || !option.options.some((item) => item.value === input.thinking)) {
-          throw new TaskError(`Thinking level "${input.thinking}" is not available for this model.`);
+      const connection = this.deps.registry.connection(agent.id);
+      if (connection === undefined) throw new TaskError(`The ACP agent "${agent.name}" is not available.`);
+      if (!connection.available) {
+        throw new TaskError(
+          connection.status(runtime.record.directory) === "missing"
+            ? "The ACP agent executable was not found."
+            : `The ACP agent "${agent.name}" is not available.`,
+        );
+      }
+
+      const wasActive = isActive(runtime.record.status);
+      let leased = false;
+      if (!runtime.counted) {
+        if (!connection.lease()) {
+          throw new TaskError(`The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`);
         }
-        await session.setConfigOption(option.id, input.thinking);
+        runtime.counted = true;
+        leased = true;
       }
+      runtime.connection = connection;
+      let stoppedRound = false;
 
-      const snapshot = session.getSnapshot();
-      const modelOption = selectConfigOption(snapshot.configOptions, "model");
-      runtime.record.model = modelOption?.currentValue || undefined;
-      const thought = selectConfigOption(snapshot.configOptions, "thought_level");
-      runtime.record.thinking = thought?.currentValue || undefined;
+      try {
+        const catalog = await connection.ensureCatalog(runtime.record.directory);
+        this.checkPreparation(preparation);
+        validateSelection(catalog, input.model, input.thinking);
 
-      this.startRound(runtime, input.instruction);
-      return { task: toSummary(runtime.record) };
-    } catch (error) {
-      if (stoppedRound && !isTerminal(runtime.record.status)) {
-        this.terminal(runtime, "failed", messageOf(error));
+        if (wasActive && isActive(runtime.record.status)) {
+          await this.supersede(runtime);
+          stoppedRound = true;
+        } else {
+          await this.ensureSession(runtime, connection);
+        }
+        this.checkPreparation(preparation);
+
+        const session = runtime.session;
+        if (session === undefined) throw new TaskError("The ACP session is not available.");
+
+        if (input.model !== undefined) {
+          await session.setModel(input.model);
+          this.checkPreparation(preparation);
+        }
+        if (input.thinking !== undefined) {
+          const option = selectConfigOption(session.getSnapshot().configOptions, "thought_level");
+          if (option === undefined || !option.options.some((item) => item.value === input.thinking)) {
+            throw new TaskError(`Thinking level "${input.thinking}" is not available for this model.`);
+          }
+          await session.setConfigOption(option.id, input.thinking);
+        }
+
+        this.checkPreparation(preparation);
+        if (this.tasks.get(taskID) !== runtime) throw new TaskError("The task is no longer available.");
+        if (!runtime.counted) {
+          if (!connection.lease()) {
+            throw new TaskError(
+              `The ACP agent "${agent.name}" is restarting; try again when its running tasks finish.`,
+            );
+          }
+          runtime.counted = true;
+          leased = true;
+        }
+
+        const snapshot = session.getSnapshot();
+        const modelOption = selectConfigOption(snapshot.configOptions, "model");
+        runtime.record.model = modelOption?.currentValue || undefined;
+        const thought = selectConfigOption(snapshot.configOptions, "thought_level");
+        runtime.record.thinking = thought?.currentValue || undefined;
+
+        this.startRound(runtime, input.instruction);
+        return { task: toSummary(runtime.record) };
+      } catch (error) {
+        if (
+          stoppedRound &&
+          this.tasks.get(taskID) === runtime &&
+          !this.disposed &&
+          !isTerminal(runtime.record.status)
+        ) {
+          this.terminal(runtime, "failed", messageOf(error));
+        }
+        if ((leased || stoppedRound) && runtime.counted && runtime.connection !== undefined) {
+          runtime.counted = false;
+          runtime.connection.release();
+        }
+        throw error;
       }
-      if (runtime.counted && runtime.connection !== undefined) {
-        runtime.counted = false;
-        runtime.connection.release();
-      }
-      throw error;
+    } finally {
+      tracked.release();
     }
   }
 
@@ -448,6 +500,9 @@ export class TaskService {
 
     const settled = runtime.settled;
     const stopped = settled === undefined ? true : await waitFor(settled, CANCEL_TIMEOUT_MS);
+    if (this.tasks.get(runtime.record.taskID) !== runtime || this.disposed) {
+      throw new TaskError("The task is no longer available.");
+    }
     runtime.superseded = false;
 
     if (!stopped) {
@@ -466,7 +521,8 @@ export class TaskService {
     runtime.text = "";
     runtime.superseded = false;
     runtime.stopRequested = false;
-    runtime.waiting.clear();
+    runtime.waiting.approval = 0;
+    runtime.waiting.input = 0;
 
     const record = runtime.record;
     record.instruction = instruction;
@@ -497,8 +553,8 @@ export class TaskService {
         signal: controller.signal,
         taskID: record.taskID,
         taskName: record.title,
-        onWaiting: (kind) => this.setWaiting(runtime, kind),
-        onSettled: (kind) => this.clearWaiting(runtime, kind),
+        onWaiting: (kind) => this.updateWaiting(runtime, controller, kind, 1),
+        onSettled: (kind) => this.updateWaiting(runtime, controller, kind, -1),
       },
       permission: this.deps.permission,
       elicitation: this.deps.elicitation,
@@ -562,7 +618,8 @@ export class TaskService {
         : [error, text].filter((value) => value !== undefined && value.length > 0).join("\n\n") || undefined;
     record.updatedAt = Date.now();
     record.revision += 1;
-    runtime.waiting.clear();
+    runtime.waiting.approval = 0;
+    runtime.waiting.input = 0;
 
     runtime.unlisten?.();
     runtime.unlisten = undefined;
@@ -579,12 +636,26 @@ export class TaskService {
     if (status !== "interrupted") void this.deliver(record);
   }
 
-  private setWaiting(runtime: TaskRuntime, kind: ReverseRequestKind): void {
+  private updateWaiting(
+    runtime: TaskRuntime,
+    controller: AbortController,
+    kind: ReverseRequestKind,
+    delta: 1 | -1,
+  ): void {
     const record = runtime.record;
-    if (isTerminal(record.status)) return;
+    if (
+      this.tasks.get(record.taskID) !== runtime ||
+      runtime.controller !== controller ||
+      controller.signal.aborted ||
+      runtime.stopRequested ||
+      runtime.superseded ||
+      isTerminal(record.status)
+    )
+      return;
 
-    runtime.waiting.add(kind);
-    const status = kind === "approval" ? "waiting_approval" : "waiting_input";
+    runtime.waiting[kind] += delta;
+    const status =
+      runtime.waiting.approval > 0 ? "waiting_approval" : runtime.waiting.input > 0 ? "waiting_input" : "running";
     if (record.status === status) return;
 
     record.status = status;
@@ -593,20 +664,8 @@ export class TaskService {
     this.emitChanged(record);
   }
 
-  private clearWaiting(runtime: TaskRuntime, kind: ReverseRequestKind): void {
-    const record = runtime.record;
-    runtime.waiting.delete(kind);
-    if (runtime.waiting.size > 0 || isTerminal(record.status)) return;
-    if (record.status !== "waiting_approval" && record.status !== "waiting_input") return;
-
-    record.status = "running";
-    record.updatedAt = Date.now();
-    record.revision += 1;
-    this.emitChanged(record);
-  }
-
   private async deliver(record: TaskRecord): Promise<void> {
-    if (record.deliveredAt !== undefined || this.disposed) return;
+    if (record.deliveredAt !== undefined) return;
 
     const revision = record.revision;
     const status = record.status;
@@ -618,7 +677,7 @@ export class TaskService {
     const text = body.length === 0 ? headline : `${headline}\n${body}`;
 
     for (let attempt = 0; attempt < DELIVERY_ATTEMPTS; attempt += 1) {
-      if (this.disposed) return;
+      if (this.disposed || this.tasks.get(taskID)?.record !== record || record.revision !== revision) return;
       try {
         await this.deps.ctx.session.synthetic({
           id: `msg_acp_${taskID}_${revision}`,
@@ -633,7 +692,7 @@ export class TaskService {
         });
         // A follow-up can start another round while this message is in flight;
         // its terminal result must still be delivered.
-        if (record.revision === revision && isTerminal(record.status)) {
+        if (this.tasks.get(taskID)?.record === record && record.revision === revision && isTerminal(record.status)) {
           record.deliveredAt = Date.now();
           await this.persist(record);
         }
@@ -648,19 +707,22 @@ export class TaskService {
     }
   }
 
-  private async loadRuntime(taskID: string): Promise<TaskRuntime | undefined> {
+  private async loadRuntime(
+    taskID: string,
+    preparation?: { readonly owner: string; readonly signal: AbortSignal },
+  ): Promise<TaskRuntime | undefined> {
     const existing = this.tasks.get(taskID);
     if (existing !== undefined) return existing;
 
-    let record = await this.loadRecord(taskID);
+    await this.queue;
+    this.checkPreparation(preparation?.signal);
+    const record = await this.loadRecord(taskID);
+    this.checkPreparation(preparation?.signal);
+    const loaded = this.tasks.get(taskID);
+    if (loaded !== undefined) return loaded;
     if (record === undefined) return undefined;
-
-    if (isActive(record.status) && record.runID !== this.deps.runID) {
-      record.status = "interrupted";
-      record.updatedAt = Date.now();
-      record.revision += 1;
-      await this.persist(record);
-      this.emitChanged(record);
+    if (preparation !== undefined && record.sessionID !== preparation.owner) {
+      throw new TaskError("This task belongs to another session.");
     }
 
     const runtime: TaskRuntime = {
@@ -669,10 +731,26 @@ export class TaskService {
       counted: false,
       superseded: false,
       stopRequested: false,
-      waiting: new Set(),
+      waiting: { approval: 0, input: 0 },
     };
     this.tasks.set(taskID, runtime);
+
+    if (isActive(record.status) && record.runID !== this.deps.runID) {
+      record.status = "interrupted";
+      record.updatedAt = Date.now();
+      record.revision += 1;
+      await this.persist(record);
+      this.checkPreparation(preparation?.signal);
+      if (this.tasks.get(taskID) !== runtime) throw new TaskError("The task is no longer available.");
+      this.emitChanged(record);
+    }
+
     return runtime;
+  }
+
+  private checkPreparation(signal?: AbortSignal): void {
+    signal?.throwIfAborted();
+    if (this.disposed) throw new TaskError("The ACP task service is shutting down.");
   }
 
   private async directoryOf(sessionID: string): Promise<string> {
@@ -729,16 +807,6 @@ export class TaskService {
     return parsed.success ? parsed.data : [];
   }
 
-  private addIndex(sessionID: string, taskID: string): Promise<void> {
-    return this.enqueue(async () => {
-      const ids = await this.readIndex(sessionID);
-      if (ids.includes(taskID)) return;
-      await this.deps.ctx.storage.set(INDEX_KEY_PREFIX + sessionID, [...ids, taskID]);
-    }).catch((error: unknown) => {
-      logWarn("acp", `could not index task ${taskID}: ${messageOf(error)}`);
-    });
-  }
-
   private removeIndex(sessionID: string, taskID: string): Promise<void> {
     return this.enqueue(async () => {
       const ids = await this.readIndex(sessionID);
@@ -761,33 +829,15 @@ export class TaskService {
     return run;
   }
 
-  private watchDeletedSessions(): void {
-    void (async () => {
-      try {
-        for await (const event of this.deps.ctx.event.subscribe({
-          types: ["session.deleted"],
-          signal: this.deleted.signal,
-        })) {
-          if (this.disposed) return;
-          try {
-            await this.dropSession(event.data.sessionID);
-          } catch (error) {
-            logWarn("acp", `could not clear tasks for a deleted session: ${messageOf(error)}`);
-          }
-        }
-      } catch {
-        // The subscription is aborted on dispose.
-      }
-    })();
-  }
-
-  private async dropSession(sessionID: string): Promise<void> {
-    for (const [taskID, runtime] of [...this.tasks]) {
+  async handleSessionDeleted(sessionID: string): Promise<void> {
+    for (const [taskID, runtime] of this.tasks) {
       if (runtime.record.sessionID !== sessionID) continue;
       runtime.superseded = true;
       runtime.controller?.abort();
       runtime.unregister?.();
+      runtime.unregister = undefined;
       runtime.unlisten?.();
+      runtime.unlisten = undefined;
       if (runtime.counted && runtime.connection !== undefined) {
         runtime.counted = false;
         runtime.connection.release();
@@ -795,10 +845,11 @@ export class TaskService {
       this.tasks.delete(taskID);
     }
 
-    await this.queue;
-    const ids = await this.readIndex(sessionID);
-    for (const id of ids) await this.deps.ctx.storage.remove(TASK_KEY_PREFIX + id);
-    await this.deps.ctx.storage.remove(INDEX_KEY_PREFIX + sessionID);
+    await this.enqueue(async () => {
+      const ids = await this.readIndex(sessionID);
+      for (const id of ids) await this.deps.ctx.storage.remove(TASK_KEY_PREFIX + id);
+      await this.deps.ctx.storage.remove(INDEX_KEY_PREFIX + sessionID);
+    });
   }
 }
 
@@ -840,10 +891,6 @@ function titleOf(instruction: string): string {
 
 function taskID(): string {
   return `task_${crypto.randomUUID()}`;
-}
-
-function checkAborted(signal: AbortSignal | undefined): void {
-  signal?.throwIfAborted();
 }
 
 function waitFor(promise: Promise<void>, ms: number): Promise<boolean> {

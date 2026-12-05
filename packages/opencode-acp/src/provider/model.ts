@@ -15,6 +15,7 @@ import { deferred, delay } from "../async.js";
 import type { AgentConfig } from "../config.js";
 import type { ElicitationBroker } from "../interaction/elicitation.js";
 import type { PermissionBroker } from "../interaction/permission.js";
+import type { AcpLocation } from "../location.js";
 import { logWarn } from "../log.js";
 import { selectConfigOption } from "../agent/catalog.js";
 import type { AgentRegistry } from "../agent/registry.js";
@@ -57,6 +58,7 @@ export interface AcpLanguageModelDeps {
   readonly dispatcher: ReverseRequestDispatcher;
   readonly permission: PermissionBroker;
   readonly elicitation: ElicitationBroker;
+  readonly trackSession: AcpLocation["trackSession"];
   readonly settlingPrompts?: Map<string, Promise<void>>;
 }
 
@@ -87,55 +89,80 @@ export class AcpLanguageModel implements LanguageModelV3 {
       throw new Error(`ACP provider does not support "${kind}" requests.`);
     }
 
-    const session = await this.deps.ctx.session.get({ sessionID });
-    const binding = readBinding(session.metadata);
+    const tracked = this.deps.trackSession(sessionID);
+    const outerSignal =
+      options.abortSignal === undefined ? tracked.signal : AbortSignal.any([tracked.signal, options.abortSignal]);
+    const turnController = new AbortController();
+    const { signal } = turnController;
+    const onOuterAbort = () => turnController.abort();
+    outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+    if (outerSignal.aborted) onOuterAbort();
 
-    if (binding?.kind === "native") {
-      throw new Error("Native sessions cannot switch to an ACP provider. Please start a new session.");
-    }
-    if (session.fork !== undefined || (binding !== undefined && binding.ownerSessionID !== sessionID)) {
-      throw new Error("Forked ACP sessions are not supported yet. Please start a new session.");
-    }
-    if (session.revert !== undefined || binding?.invalidatedReason === "reverted") {
-      throw new Error("ACP sessions do not support reverting history. Please start a new session.");
-    }
-    if (binding?.kind === "acp" && binding.providerID !== undefined && binding.providerID !== this.provider) {
-      throw new Error("This session is bound to another ACP provider and cannot switch providers.");
-    }
-
-    const agent = this.deps.agents().find((item) => item.id === this.deps.agentID);
-    if (agent === undefined) {
-      throw new Error(`Unknown ACP agent "${this.deps.agentID}".`);
-    }
-    if (!agent.enabled) {
-      throw new Error(`The ACP agent "${agent.name}" is disabled.`);
-    }
-
-    const connection = this.deps.registry.connection(agent.id);
-    if (connection === undefined || !connection.available) {
-      throw new Error(`The ACP agent "${agent.name}" is not available.`);
-    }
-    if (!connection.lease()) {
-      throw new Error(`The ACP agent "${agent.name}" is restarting; please try again shortly.`);
-    }
-
-    let leased = true;
-    const releaseLease = (): void => {
-      if (!leased) return;
-      leased = false;
-      connection.release();
+    let releaseLease: (() => void) | undefined;
+    let unlisten: (() => void) | undefined;
+    let unregister: (() => void) | undefined;
+    let turnCleaned = false;
+    const cleanupTurn = (): void => {
+      if (turnCleaned) return;
+      turnCleaned = true;
+      outerSignal.removeEventListener("abort", onOuterAbort);
+      unlisten?.();
+      unlisten = undefined;
+      unregister?.();
+      unregister = undefined;
+      tracked.release();
+    };
+    const checkCancelled = (): void => {
+      if (signal.aborted) throw new AcpCancelledError();
     };
 
     try {
+      checkCancelled();
+      const session = await this.deps.ctx.session.get({ sessionID }, { signal });
+      checkCancelled();
+      const binding = readBinding(session.metadata);
+
+      if (binding?.kind === "native") {
+        throw new Error("Native sessions cannot switch to an ACP provider. Please start a new session.");
+      }
+      if (session.fork !== undefined || (binding !== undefined && binding.ownerSessionID !== sessionID)) {
+        throw new Error("Forked ACP sessions are not supported yet. Please start a new session.");
+      }
+      if (session.revert !== undefined || binding?.invalidatedReason === "reverted") {
+        throw new Error("ACP sessions do not support reverting history. Please start a new session.");
+      }
+      if (binding?.kind === "acp" && binding.providerID !== undefined && binding.providerID !== this.provider) {
+        throw new Error("This session is bound to another ACP provider and cannot switch providers.");
+      }
+
+      const agent = this.deps.agents().find((item) => item.id === this.deps.agentID);
+      if (agent === undefined) {
+        throw new Error(`Unknown ACP agent "${this.deps.agentID}".`);
+      }
+      if (!agent.enabled) {
+        throw new Error(`The ACP agent "${agent.name}" is disabled.`);
+      }
+
+      const connection = this.deps.registry.connection(agent.id);
+      if (connection === undefined || !connection.available) {
+        throw new Error(`The ACP agent "${agent.name}" is not available.`);
+      }
+      if (!connection.lease()) {
+        throw new Error(`The ACP agent "${agent.name}" is restarting; please try again shortly.`);
+      }
+      releaseLease = () => connection.release();
+
       const cwd = session.location.directory;
       const client = await connection.ensureClient();
+      checkCancelled();
       let acpSession: AcpSession;
 
       const isNewSession = binding?.acpSessionID === undefined;
       if (!isNewSession) {
         const settling = this.settlingPrompts.get(binding.acpSessionID!);
         if (settling !== undefined) {
-          await Promise.race([settling, delay(SETTLE_TIMEOUT_MS, options.abortSignal)]);
+          await Promise.race([settling, delay(SETTLE_TIMEOUT_MS, signal)]);
+          checkCancelled();
         }
 
         const existing = client.getSession(binding.acpSessionID!);
@@ -157,6 +184,7 @@ export class AcpLanguageModel implements LanguageModelV3 {
         acpSession = await client.newSession({ cwd });
       }
 
+      checkCancelled();
       let modelApplied = false;
       let resolvedVariant: string | undefined =
         rawVariant !== undefined && rawVariant.length > 0 ? rawVariant : undefined;
@@ -170,6 +198,7 @@ export class AcpLanguageModel implements LanguageModelV3 {
           if (!hasDefaultThought) resolvedVariant = undefined;
         } else {
           await acpSession.setModel(this.modelId);
+          checkCancelled();
           modelApplied = true;
           const thought = selectConfigOption(acpSession.getSnapshot().configOptions, "thought_level");
           if (!thought?.options.some((item) => item.value === "default")) {
@@ -178,36 +207,32 @@ export class AcpLanguageModel implements LanguageModelV3 {
         }
       }
 
+      await applySessionOptions(acpSession, agent, modelApplied ? undefined : this.modelId, resolvedVariant);
+      checkCancelled();
+
       if (isNewSession) {
         const lastModel = {
           providerID: this.provider,
           id: this.modelId,
           ...(resolvedVariant === undefined ? {} : { variant: resolvedVariant }),
         };
-        await updateBinding(this.deps.ctx, sessionID, (current) => ({
-          ...(current ?? {}),
-          kind: "acp",
-          ownerSessionID: sessionID,
-          providerID: this.provider,
-          agentID: agent.id,
-          acpSessionID: acpSession.sessionId,
-          directory: cwd,
-          lastModel,
-        }));
+        await updateBinding(this.deps.ctx, sessionID, (current) => {
+          checkCancelled();
+          return {
+            ...(current ?? {}),
+            kind: "acp",
+            ownerSessionID: sessionID,
+            providerID: this.provider,
+            agentID: agent.id,
+            acpSessionID: acpSession.sessionId,
+            directory: cwd,
+            lastModel,
+          };
+        });
+        checkCancelled();
       }
-
-      await applySessionOptions(acpSession, agent, modelApplied ? undefined : this.modelId, resolvedVariant);
 
       const promptInput = extractTailUserPrompt(options.prompt);
-      if (options.abortSignal?.aborted) {
-        throw new AcpCancelledError();
-      }
-
-      const turnController = new AbortController();
-      const onOuterAbort = (): void => {
-        turnController.abort();
-      };
-      options.abortSignal?.addEventListener("abort", onOuterAbort, { once: true });
 
       const mapper = new AcpStreamMapper({
         onTitle: (title) => {
@@ -217,13 +242,14 @@ export class AcpLanguageModel implements LanguageModelV3 {
         },
       });
 
-      const unregister = this.deps.dispatcher.register(acpSession.sessionId, {
+      checkCancelled();
+      unregister = this.deps.dispatcher.register(acpSession.sessionId, {
         turn: {
           sessionID,
           agentID: agent.id,
           agentName: agent.name,
           cwd,
-          signal: turnController.signal,
+          signal,
         },
         permission: this.deps.permission,
         elicitation: this.deps.elicitation,
@@ -265,7 +291,7 @@ export class AcpLanguageModel implements LanguageModelV3 {
 
           enqueue({ type: "stream-start", warnings: [] });
 
-          const unlisten = acpSession.subscribe((event) => {
+          unlisten = acpSession.subscribe((event) => {
             if (event.type === "update") {
               for (const part of mapper.handleUpdate(event.update)) {
                 enqueue(part);
@@ -277,20 +303,27 @@ export class AcpLanguageModel implements LanguageModelV3 {
             }
           });
 
+          const onTurnAbort = (): void => {
+            cleanupTurn();
+            closeStream();
+          };
+          signal.addEventListener("abort", onTurnAbort, { once: true });
+          checkCancelled();
           const settled = deferred<void>();
+          const promptPromise = acpSession.prompt(promptInput, { signal });
           settlingPrompts.set(acpSession.sessionId, settled.promise);
-          const promptPromise = acpSession.prompt(promptInput, { signal: turnController.signal });
 
           void promptPromise
             .then(
               (response) => {
+                if (streamClosed) return;
                 for (const part of mapper.finish(response)) {
                   enqueue(part);
                 }
                 closeStream();
               },
               (error: unknown) => {
-                if (turnController.signal.aborted || error instanceof AcpCancelledError) {
+                if (signal.aborted || error instanceof AcpCancelledError) {
                   closeStream();
                   return;
                 }
@@ -298,15 +331,15 @@ export class AcpLanguageModel implements LanguageModelV3 {
               },
             )
             .finally(() => {
-              options.abortSignal?.removeEventListener("abort", onOuterAbort);
-              unlisten();
-              unregister();
+              signal.removeEventListener("abort", onTurnAbort);
+              cleanupTurn();
               if (settlingPrompts.get(acpSession.sessionId) === settled.promise) {
                 settlingPrompts.delete(acpSession.sessionId);
               }
               settled.resolve();
-              releaseLease();
-            });
+              releaseLease?.();
+            })
+            .catch(errorStream);
         },
         cancel: () => {
           streamClosed = true;
@@ -316,7 +349,9 @@ export class AcpLanguageModel implements LanguageModelV3 {
 
       return { stream };
     } catch (error) {
-      releaseLease();
+      cleanupTurn();
+      releaseLease?.();
+      if (signal.aborted) throw new AcpCancelledError();
       throw error;
     }
   }

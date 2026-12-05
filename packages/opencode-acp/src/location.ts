@@ -1,8 +1,11 @@
 import type { Plugin } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
+import { delay } from "./async.js";
 import { ElicitationBroker } from "./interaction/elicitation.js";
 import { PermissionBroker } from "./interaction/permission.js";
+import { LocationEvents } from "./location-events.js";
+import { logWarn } from "./log.js";
 import { ProviderBridge } from "./provider/bridge.js";
 import { registerProviderGuard } from "./provider/guard.js";
 import { AcpRpc } from "./rpc.js";
@@ -11,6 +14,11 @@ import { TaskError, TaskService } from "./task/service.js";
 import { registerTools } from "./task/tools.js";
 
 export class AcpLocation {
+  private acquired = false;
+  private disposal?: Promise<void>;
+  private events?: LocationEvents;
+  private readonly sessions = new Map<string, { controller: AbortController; users: number }>();
+  private readonly cancellationNotices = new Set<Promise<void>>();
   private registration?: RpcRegistration<typeof AcpRpc>;
   private tools?: Registration;
   private guard?: Registration;
@@ -33,7 +41,9 @@ export class AcpLocation {
     try {
       await location.start();
     } catch (error) {
-      await location.dispose();
+      await location.dispose().catch((cleanupError: unknown) => {
+        logWarn("acp", `could not roll back ACP location: ${cleanupError}`);
+      });
       throw error;
     }
     return location;
@@ -45,9 +55,10 @@ export class AcpLocation {
 
   private async start(): Promise<void> {
     await this.host.acquire(this);
+    this.acquired = true;
 
-    const permission = new PermissionBroker(this.ctx);
-    const elicitation = new ElicitationBroker();
+    const permission = (this.permission = new PermissionBroker(this.ctx));
+    const elicitation = (this.elicitation = new ElicitationBroker(this.ctx.location.directory));
     const tasks = new TaskService({
       ctx: this.ctx,
       directory: this.ctx.location.directory,
@@ -57,9 +68,8 @@ export class AcpLocation {
       dispatcher: this.host.dispatcher,
       permission,
       elicitation,
+      trackSession: (sessionID) => this.trackSession(sessionID),
     });
-    this.permission = permission;
-    this.elicitation = elicitation;
     this.tasks = tasks;
 
     const registration = await this.ctx.rpc.register(AcpRpc, {
@@ -87,16 +97,51 @@ export class AcpLocation {
     this.registration = registration;
 
     tasks.setEmitter((event) => {
-      void registration.events.emit("taskChanged", event);
+      void registration.events.emit("taskChanged", event).catch((error: unknown) => {
+        logWarn("acp", `could not publish task ${event.taskID}: ${error}`);
+      });
     });
     elicitation.setEmitter({
       request: (view) => {
-        void registration.events.emit("elicitation", view);
+        void registration.events.emit("elicitation", view).catch((error: unknown) => {
+          logWarn("acp", `could not offer form ${view.formID} for session ${view.sessionID}: ${error}`);
+        });
       },
       cancelled: (event) => {
-        void registration.events.emit("elicitationCancelled", event);
+        const notice = registration.events
+          .emit("elicitationCancelled", event)
+          .catch((error: unknown) => {
+            logWarn("acp", `could not cancel form ${event.formID} for session ${event.sessionID}: ${error}`);
+          })
+          .finally(() => this.cancellationNotices.delete(notice));
+        this.cancellationNotices.add(notice);
       },
     });
+    this.events = new LocationEvents(this.ctx, "interaction");
+    this.events
+      .on("permission.asked", ({ data }) => {
+        permission.asked(data.sessionID, data.id, data.metadata?.["acpRequest"]);
+      })
+      .on("permission.replied", ({ data }) => {
+        permission.replied(data.sessionID, data.requestID, data.reply);
+      })
+      .on("form.replied", ({ data }) => {
+        elicitation.settleForm(data.sessionID, data.id, "accept", data.answer);
+      })
+      .on("form.cancelled", ({ data }) => {
+        elicitation.settleForm(data.sessionID, data.id, "cancel");
+      })
+      .on("session.deleted", ({ data: { sessionID } }) => {
+        elicitation.cancelSession(sessionID);
+        permission.cancelSession(sessionID);
+        const tracked = this.sessions.get(sessionID);
+        this.sessions.delete(sessionID);
+        tracked?.controller.abort();
+        void this.tasks?.handleSessionDeleted(sessionID).catch((error: unknown) => {
+          logWarn("acp", `could not clear tasks for deleted session ${sessionID}: ${error}`);
+        });
+      })
+      .start();
 
     this.tools = await registerTools(this.ctx, tasks);
     this.guard = await registerProviderGuard(this.ctx);
@@ -109,34 +154,79 @@ export class AcpLocation {
       dispatcher: this.host.dispatcher,
       permission,
       elicitation,
+      trackSession: (sessionID) => this.trackSession(sessionID),
     });
     this.bridge = bridge;
     await bridge.start();
   }
 
-  async dispose(): Promise<void> {
-    try {
-      await this.bridge?.dispose();
-    } finally {
+  trackSession(sessionID: string): { readonly signal: AbortSignal; release(): void } {
+    if (this.disposal !== undefined) return { signal: AbortSignal.abort(), release() {} };
+
+    let entry = this.sessions.get(sessionID);
+    if (entry === undefined) {
+      entry = { controller: new AbortController(), users: 0 };
+      this.sessions.set(sessionID, entry);
+    }
+    const tracked = entry;
+    tracked.users += 1;
+    let released = false;
+    return {
+      signal: tracked.controller.signal,
+      release: () => {
+        if (released) return;
+        released = true;
+        tracked.users -= 1;
+        if (tracked.users === 0 && this.sessions.get(sessionID) === tracked) this.sessions.delete(sessionID);
+      },
+    };
+  }
+
+  dispose(): Promise<void> {
+    if (this.disposal !== undefined) return this.disposal;
+    let complete!: (result: Promise<void>) => void;
+    this.disposal = new Promise((resolve) => {
+      complete = resolve;
+    });
+    complete(this.disposeResources());
+    return this.disposal;
+  }
+
+  private async disposeResources(): Promise<void> {
+    const errors: unknown[] = [];
+    const release = async (operation: () => void | Promise<void>): Promise<void> => {
       try {
-        await this.guard?.dispose();
-      } finally {
-        try {
-          await this.tools?.dispose();
-        } finally {
-          try {
-            await this.tasks?.dispose();
-          } finally {
-            this.permission?.close();
-            this.elicitation?.close();
-            try {
-              await this.registration?.dispose();
-            } finally {
-              await this.host.release(this);
-            }
-          }
-        }
+        await operation();
+      } catch (error) {
+        errors.push(error);
       }
+    };
+
+    const eventsClosed = release(() => this.events?.dispose());
+    const permissionClosed = release(() => this.permission?.close());
+    const elicitationClosed = release(() => this.elicitation?.close());
+    const sessions = [...this.sessions.values()];
+    this.sessions.clear();
+    for (const { controller } of sessions) controller.abort();
+
+    await eventsClosed;
+    await release(() => this.bridge?.dispose());
+    await release(() => this.guard?.dispose());
+    await release(() => this.tools?.dispose());
+    await release(() => this.tasks?.dispose());
+    await permissionClosed;
+    await elicitationClosed;
+
+    if (this.cancellationNotices.size > 0) {
+      const timer = new AbortController();
+      await Promise.race([Promise.all(this.cancellationNotices), delay(500, timer.signal)]);
+      timer.abort();
+      this.cancellationNotices.clear();
+    }
+    await release(() => this.registration?.dispose());
+    if (this.acquired) await release(() => this.host.release(this));
+    if (errors.length > 0) {
+      throw new AggregateError(errors, `Could not dispose the ACP location: ${errors.map(String).join(", ")}`);
     }
   }
 }

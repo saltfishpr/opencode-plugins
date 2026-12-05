@@ -4,6 +4,7 @@ import type { Registration } from "@opencode/plugin/promise/registration";
 import type { AgentConfig } from "../config.js";
 import type { ElicitationBroker } from "../interaction/elicitation.js";
 import type { PermissionBroker } from "../interaction/permission.js";
+import type { AcpLocation } from "../location.js";
 import { logWarn } from "../log.js";
 import type { AgentRegistry } from "../agent/registry.js";
 import type { ReverseRequestDispatcher } from "../interaction/reverse-requests.js";
@@ -22,6 +23,7 @@ export interface ProviderBridgeDeps {
   readonly dispatcher: ReverseRequestDispatcher;
   readonly permission: PermissionBroker;
   readonly elicitation: ElicitationBroker;
+  readonly trackSession: AcpLocation["trackSession"];
 }
 
 /**
@@ -115,6 +117,7 @@ export class ProviderBridge {
             dispatcher: this.deps.dispatcher,
             permission: this.deps.permission,
             elicitation: this.deps.elicitation,
+            trackSession: this.deps.trackSession,
             settlingPrompts: this.settlingPrompts,
           });
         }),
@@ -127,7 +130,9 @@ export class ProviderBridge {
         this.deps.registry.refresh(agent, this.deps.directory);
       }
     } catch (error) {
-      await this.dispose();
+      await this.dispose().catch((cleanupError: unknown) => {
+        logWarn("acp", `could not roll back ACP providers: ${messageOf(cleanupError)}`);
+      });
       throw error;
     }
   }

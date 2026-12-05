@@ -6,6 +6,7 @@ import type {
   ToolCallContent,
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
+import type { OpenCodeEvent } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
 import { deferred, delay, untilAbort } from "../async.js";
 import { logInfo, logWarn } from "../log.js";
@@ -13,21 +14,29 @@ import type { TurnContext } from "./reverse-requests.js";
 
 type Decision = "allow" | "always" | "reject";
 
-/** Replies the native approval card can produce. */
-type Reply = "once" | "always" | "reject";
+type Reply = Extract<OpenCodeEvent, { type: "permission.replied" }>["data"]["reply"];
 
-/** How long to wait for the reply event after the assert settles. */
 const REPLY_EVENT_TIMEOUT_MS = 3_000;
+const LOOKUP_WINDOW_MS = 5_000;
+const CLOSE_TIMEOUT_MS = 500;
 
 interface Waiter {
   readonly nonce: string;
   readonly sessionID: string;
-  requestID: string | undefined;
-  cancelled: boolean;
-  readonly asked: Promise<string>;
-  readonly replied: Promise<Reply>;
-  readonly resolveAsked: (requestID: string) => void;
-  readonly resolveReplied: (reply: Reply) => void;
+  requestID?: string;
+  reply?: Reply;
+  asserted: boolean;
+  readonly controller: AbortController;
+  readonly asked: Promise<void>;
+  readonly replied: Promise<void>;
+  readonly resolveAsked: () => void;
+  readonly resolveReplied: () => void;
+}
+
+interface Lookup {
+  readonly nonce: string;
+  readonly sessionID: string;
+  readonly controller: AbortController;
 }
 
 interface Target {
@@ -56,6 +65,10 @@ interface Target {
  */
 export class PermissionBroker {
   private readonly waiters = new Map<string, Waiter>();
+  private readonly lookups = new Map<string, Lookup>();
+  private readonly rejections = new Set<Promise<void>>();
+  private readonly rejectionController = new AbortController();
+  private closing?: Promise<void>;
   private readonly hook: Promise<{ dispose(): Promise<void> } | undefined>;
 
   constructor(private readonly ctx: Plugin.Context) {
@@ -74,225 +87,248 @@ export class PermissionBroker {
 
   /** Answers one ACP permission request and returns the outcome the agent should apply. */
   async request(params: RequestPermissionRequest, turn: TurnContext): Promise<RequestPermissionOutcome> {
+    if (turn.signal.aborted || this.closing !== undefined) return cancelled();
+
     const target = targetOf(params.toolCall, turn.cwd);
     logInfo("acp", `approval requested for ${target.action}: ${target.resources.join(", ")}`);
 
-    try {
-      await this.ensureAsk(turn.sessionID, target.action);
-    } catch (error) {
-      logWarn("acp", `could not add an ask rule for ${target.action}: ${messageOf(error)}`);
-      return cancelled();
-    }
-
     const nonce = crypto.randomUUID();
-    const asked = deferred<string>();
-    const replied = deferred<Reply>();
+    const asked = deferred<void>();
+    const replied = deferred<void>();
+    const controller = new AbortController();
+    const abort = untilAbort(controller.signal);
+    const cancellation = abort.promise.then(() => "cancelled" as const);
     const waiter: Waiter = {
       nonce,
       sessionID: turn.sessionID,
-      requestID: undefined,
-      cancelled: false,
+      asserted: false,
+      controller,
       asked: asked.promise,
       replied: replied.promise,
       resolveAsked: asked.resolve,
       resolveReplied: replied.resolve,
     };
-
+    const onAbort = () => this.cancelWaiter(waiter);
     this.waiters.set(nonce, waiter);
+    turn.signal.addEventListener("abort", onAbort, { once: true });
 
-    const explanation = approvalMessage(params, turn);
-    const input = {
-      sessionID: turn.sessionID,
-      action: target.action,
-      resources: target.resources,
-      // `save` may be omitted but not `undefined`: the assertion schema accepts
-      // a missing key, and rejects an undefined value.
-      ...(target.save.length > 0 ? { save: target.save } : {}),
-      metadata: {
-        acpRequest: nonce,
-        ...(turn.taskID === undefined ? {} : { acpTaskID: turn.taskID }),
-        ...(turn.taskName === undefined ? {} : { acpTaskName: turn.taskName }),
-        // An empty string would render as a blank block on the approval card.
-        ...(explanation.length > 0 ? { acpMessage: explanation } : {}),
-      },
-    };
-
-    const settled = Promise.resolve()
-      .then(() => this.ctx.permission.assert(input))
-      .then(
-        () => ({ allowed: true as const }),
-        (error: unknown) => ({ allowed: false as const, error }),
-      );
-
-    const abort = untilAbort(turn.signal);
-
+    let waiting = false;
     try {
-      const first = await Promise.race([
-        waiter.asked.then((requestID) => ({ kind: "asked" as const, requestID })),
-        settled.then((result) => ({ kind: "settled" as const, result })),
-        abort.promise.then(() => ({ kind: "aborted" as const })),
-      ]);
-
-      if (first.kind === "aborted") {
-        logInfo("acp", "approval cancelled because the turn ended before a decision");
-        this.cancelWaiter(waiter);
+      try {
+        await Promise.race([this.ensureAsk(turn.sessionID, target.action, controller.signal), cancellation]);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          logWarn("acp", `could not add an ask rule for ${target.action}: ${messageOf(error)}`);
+        }
         return cancelled();
       }
+      if (controller.signal.aborted) return cancelled();
 
-      if (first.kind === "settled") {
-        const detail = first.result.allowed ? "" : `: ${messageOf(first.result.error)}`;
-        logInfo(
-          "acp",
-          `approval ${first.result.allowed ? "allowed" : "rejected"} without waiting for a card reply${detail}`,
-        );
-        return first.result.allowed ? option(params, "allow") : option(params, "reject");
+      const explanation = approvalMessage(params, turn);
+      const input = {
+        sessionID: turn.sessionID,
+        action: target.action,
+        resources: target.resources,
+        // The assertion schema accepts a missing save key.
+        ...(target.save.length > 0 ? { save: target.save } : {}),
+        metadata: {
+          acpRequest: nonce,
+          ...(turn.taskID === undefined ? {} : { acpTaskID: turn.taskID }),
+          ...(turn.taskName === undefined ? {} : { acpTaskName: turn.taskName }),
+          ...(explanation.length > 0 ? { acpMessage: explanation } : {}),
+        },
+      };
+
+      let assertionSettled = false;
+      const settled = (async () => {
+        try {
+          waiter.asserted = true;
+          await this.ctx.permission.assert(input);
+          return { allowed: true as const };
+        } catch (error) {
+          return { allowed: false as const, error };
+        } finally {
+          assertionSettled = true;
+        }
+      })();
+
+      const first = await Promise.race([waiter.asked.then(() => "asked" as const), settled, cancellation]);
+      if (controller.signal.aborted || first === "cancelled") return cancelled();
+
+      if (first === "asked" && !assertionSettled) {
+        waiting = true;
+        turn.onWaiting?.("approval");
+      }
+      const result = first === "asked" ? await Promise.race([settled, cancellation]) : first;
+      if (controller.signal.aborted || result === "cancelled") return cancelled();
+      if (!result.allowed) {
+        logInfo("acp", `approval rejected: ${messageOf(result.error)}`);
+        return option(params, "reject");
       }
 
-      // The card is on screen. The reply event is published just before the
-      // assert settles, but it can reach this plugin a moment later.
-      turn.onWaiting?.("approval");
-      const reply = await Promise.race([
-        waiter.replied,
-        abort.promise.then(() => "cancelled" as const),
-        delay(REPLY_EVENT_TIMEOUT_MS).then(() => "timeout" as const),
-      ]);
-
-      if (reply === "cancelled") {
-        this.cancelWaiter(waiter);
-        return cancelled();
+      if (first === "asked" && waiter.reply === undefined) {
+        const timer = new AbortController();
+        try {
+          await Promise.race([waiter.replied, cancellation, delay(REPLY_EVENT_TIMEOUT_MS, timer.signal)]);
+        } finally {
+          timer.abort();
+        }
       }
-
-      // The reply may have timed out, but the user can still interrupt while
-      // the card is open. Never wait for the assert without watching the turn.
-      const result = await Promise.race([settled, abort.promise.then(() => "cancelled" as const)]);
-
-      if (result === "cancelled") {
-        this.cancelWaiter(waiter);
-        return cancelled();
-      }
-
-      if (!result.allowed) return option(params, "reject");
-      if (reply === "always") return option(params, "always");
-      return option(params, "allow");
+      if (controller.signal.aborted) return cancelled();
+      return option(params, waiter.reply === "once" || waiter.reply === undefined ? "allow" : waiter.reply);
     } finally {
+      this.waiters.delete(nonce);
       abort.dispose();
-      turn.onSettled?.("approval");
-      if (!waiter.cancelled || waiter.requestID !== undefined) this.waiters.delete(nonce);
+      turn.signal.removeEventListener("abort", onAbort);
+      if (waiting) turn.onSettled?.("approval");
     }
   }
 
   cancelSession(sessionID: string): void {
-    for (const waiter of [...this.waiters.values()]) {
+    for (const waiter of this.waiters.values()) {
       if (waiter.sessionID === sessionID) this.cancelWaiter(waiter);
     }
   }
 
-  /** Rejects every pending card; the location stops the event stream separately. */
-  close(): void {
-    for (const waiter of [...this.waiters.values()]) this.cancelWaiter(waiter);
-    void this.hook
-      .then((registration) => registration?.dispose())
-      .catch((error: unknown) => {
-        logWarn("acp", `could not dispose the permission message hook: ${messageOf(error)}`);
-      });
+  close(): Promise<void> {
+    if (this.closing !== undefined) return this.closing;
+
+    const finishRejections = async () => {
+      if (this.rejections.size === 0) return;
+      const timer = new AbortController();
+      await Promise.race([Promise.all(this.rejections), delay(CLOSE_TIMEOUT_MS, timer.signal)]);
+      timer.abort();
+      this.rejectionController.abort();
+      this.rejections.clear();
+    };
+
+    this.closing = Promise.resolve().then(async () => {
+      const results = await Promise.allSettled([
+        finishRejections(),
+        this.hook.then((registration) => registration?.dispose()),
+      ]);
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure?.status === "rejected") throw failure.reason;
+    });
+    for (const lookup of this.lookups.values()) lookup.controller.abort();
+    this.lookups.clear();
+    for (const waiter of this.waiters.values()) this.cancelWaiter(waiter);
+    return this.closing;
   }
 
   /**
-   * Adds one `ask` rule per action to the session. The rule is broad because
-   * the action namespace belongs to remote ACP tools; resources stay concrete
-   * so "always" only saves the values the user actually approved.
-   *
-   * Reads the rules on every request: another client can replace them, and a
-   * cached "already added" record would then let an approval pass unnoticed.
+   * Reads the rules on every request because another client can replace the
+   * session's ask rules between requests.
    */
-  private async ensureAsk(sessionID: string, action: string): Promise<void> {
-    const session = await this.ctx.session.get({ sessionID });
+  private async ensureAsk(sessionID: string, action: string, signal: AbortSignal): Promise<void> {
+    const session = await this.ctx.session.get({ sessionID }, { signal });
+    signal.throwIfAborted();
     const rules = session.permissions ?? [];
     const exists = rules.some((rule) => rule.action === action && rule.resource === "*" && rule.effect === "ask");
     if (exists) return;
 
-    await this.ctx.session.update({
-      sessionID,
-      permissions: [...rules, { action, resource: "*", effect: "ask" }],
-    });
+    await this.ctx.session.update(
+      { sessionID, permissions: [...rules, { action, resource: "*", effect: "ask" }] },
+      { signal },
+    );
   }
 
-  /** Correlates an `asked` event with the waiter created for its nonce. */
-  asked(requestID: string, nonce: unknown): void {
+  asked(sessionID: string, requestID: string, nonce: unknown): void {
     if (typeof nonce !== "string") return;
 
-    const waiter = this.waiters.get(nonce);
-    if (waiter === undefined) return;
-
-    waiter.requestID = requestID;
-    if (waiter.cancelled) {
-      void this.reject(waiter);
-      this.waiters.delete(nonce);
-    } else {
-      waiter.resolveAsked(requestID);
+    const lookup = this.lookups.get(nonce);
+    if (lookup?.sessionID === sessionID) {
+      this.rejectLookup(lookup, requestID);
+      return;
     }
+    const waiter = this.waiters.get(nonce);
+    if (waiter?.sessionID !== sessionID || waiter.controller.signal.aborted || waiter.requestID !== undefined) return;
+    waiter.requestID = requestID;
+    waiter.resolveAsked();
   }
 
-  /** Resolves the waiter waiting on the given permission request. */
-  replied(requestID: string, reply: Reply): void {
-    logInfo("acp", `approval reply: ${reply}`);
-    for (const [nonce, waiter] of this.waiters) {
-      if (waiter.requestID !== requestID) continue;
-      waiter.resolveReplied(reply);
-      this.waiters.delete(nonce);
+  replied(sessionID: string, requestID: string, reply: Reply): void {
+    for (const waiter of this.waiters.values()) {
+      if (waiter.sessionID !== sessionID || waiter.requestID !== requestID) continue;
+      if (waiter.reply === undefined) {
+        waiter.reply = reply;
+        waiter.resolveReplied();
+      }
       break;
     }
   }
 
   private cancelWaiter(waiter: Waiter): void {
-    waiter.cancelled = true;
+    if (waiter.controller.signal.aborted) return;
+    waiter.controller.abort();
+    if (!waiter.asserted) return;
 
     if (waiter.requestID !== undefined) {
-      void this.reject(waiter);
+      this.rejectCard(waiter.sessionID, waiter.requestID);
       return;
     }
+    if (this.closing !== undefined) return;
 
-    // The assert may not have created the card yet. Keep the waiter until the
-    // ask arrives so the request does not stay pending after the turn ends.
-    void waiter.asked.then(() => this.reject(waiter));
-    // The event stream can be down or the ask event can be missed; look the
-    // request up directly so an interrupt still clears the native card.
-    void this.rejectByLookup(waiter);
-    setTimeout(() => this.waiters.delete(waiter.nonce), 5_000).unref();
+    const lookup = { nonce: waiter.nonce, sessionID: waiter.sessionID, controller: new AbortController() };
+    this.lookups.set(lookup.nonce, lookup);
+    void delay(LOOKUP_WINDOW_MS, lookup.controller.signal).then(() => {
+      if (this.lookups.delete(lookup.nonce)) lookup.controller.abort();
+    });
+    void this.rejectByLookup(lookup);
   }
 
-  private async rejectByLookup(waiter: Waiter): Promise<void> {
+  private async rejectByLookup(lookup: Lookup): Promise<void> {
+    const { sessionID, nonce, controller } = lookup;
+    const { signal } = controller;
     for (const wait of [0, 250, 1_000]) {
-      if (wait > 0) await delay(wait);
-      if (waiter.requestID !== undefined) return;
+      if (wait > 0) await delay(wait, signal);
+      if (signal.aborted) return;
 
       try {
-        const requests = await this.ctx.permission.list({ sessionID: waiter.sessionID });
-        const request = requests.find((item) => item.metadata?.["acpRequest"] === waiter.nonce);
+        const requests = await this.ctx.permission.list({ sessionID }, { signal });
+        const request = requests.find(
+          (item) => item.sessionID === sessionID && item.metadata?.["acpRequest"] === nonce,
+        );
         if (request === undefined) continue;
 
-        waiter.requestID = request.id;
-        await this.reject(waiter);
+        this.rejectLookup(lookup, request.id);
         return;
-      } catch {
+      } catch (error) {
+        if (!signal.aborted && !isGone(error)) {
+          logWarn("acp", `could not find approval for session ${sessionID}: ${messageOf(error)}`);
+        }
         return;
       }
     }
   }
 
-  private async reject(waiter: Waiter): Promise<void> {
-    if (waiter.requestID === undefined) return;
-
-    try {
-      await this.ctx.permission.reply({
-        sessionID: waiter.sessionID,
-        requestID: waiter.requestID,
-        decision: "reject",
-      });
-    } catch {
-      // The request was already answered or the session went away.
-    }
+  private rejectLookup(lookup: Lookup, requestID: string): void {
+    if (!this.lookups.delete(lookup.nonce)) return;
+    lookup.controller.abort();
+    this.rejectCard(lookup.sessionID, requestID);
   }
+
+  private rejectCard(sessionID: string, requestID: string): void {
+    const { signal } = this.rejectionController;
+    const rejection = (async () => {
+      try {
+        await this.ctx.permission.reply({ sessionID, requestID, decision: "reject" }, { signal });
+      } catch (error) {
+        if (!signal.aborted && !isGone(error)) {
+          logWarn("acp", `could not reject approval ${requestID} for session ${sessionID}: ${messageOf(error)}`);
+        }
+      }
+    })().finally(() => {
+      this.rejections.delete(rejection);
+    });
+    this.rejections.add(rejection);
+  }
+}
+
+function isGone(error: unknown): boolean {
+  if (error === null || typeof error !== "object") return false;
+  const tag = "_tag" in error ? error._tag : "name" in error ? error.name : undefined;
+  return tag === "PermissionNotFoundError" || tag === "SessionNotFoundError";
 }
 
 /**

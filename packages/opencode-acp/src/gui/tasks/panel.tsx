@@ -178,7 +178,7 @@ function TaskListView(props: { session: () => MountedSession; store: AcpTaskStor
                       >
                         <ctx.ui.Tooltip value={ctx.t("tasks.stop")} placement="left">
                           <ctx.ui.IconButton
-                            icon="stop"
+                            icon="close"
                             size="small"
                             variant="ghost-muted"
                             label={ctx.t("tasks.stop")}

@@ -205,7 +205,7 @@ export function TaskTimelineView(props: {
           <Show when={active()}>
             <ctx.ui.Tooltip value={ctx.t("tasks.stop")} placement="bottom">
               <ctx.ui.IconButton
-                icon="stop"
+                icon="close"
                 size="small"
                 variant="ghost-muted"
                 label={ctx.t("tasks.stop")}

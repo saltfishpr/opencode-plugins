@@ -1,17 +1,23 @@
 import { ComposerPill, usePlugin, type ComposerPillMenuProps } from "@opencode/plugin/gui";
-import { For, createEffect } from "solid-js";
+import { For, createEffect, createSignal, onCleanup } from "solid-js";
 import type { TaskSummary } from "../../rpc.js";
 import type { definition, GuiContext } from "../definition.js";
-import { formatTaskStatus, formatTaskTitle, type AcpTaskStore } from "./task-store.js";
+import { formatTaskElapsed, formatTaskStatus, formatTaskTitle, type AcpTaskStore } from "./task-store.js";
 
 function RunningTasksPopover(props: { input: ComposerPillMenuProps; store: AcpTaskStore }) {
   const ctx = usePlugin<typeof definition>();
   const running = () => props.store.runningTasks(props.input.session.key);
+  const [now, setNow] = createSignal(Date.now());
 
   createEffect(() => {
     if (running().length === 0) {
       props.input.close();
     }
+  });
+
+  createEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(timer));
   });
 
   function openTask(task: TaskSummary): void {
@@ -22,48 +28,57 @@ function RunningTasksPopover(props: { input: ComposerPillMenuProps; store: AcpTa
   return (
     <div class="acp-pill-list" role="menu" aria-label={ctx.t("pill.title")} data-scrollable>
       <For each={running()}>
-        {(task) => (
-          <div
-            class="acp-pill-row"
-            role="menuitem"
-            tabIndex={0}
-            onClick={() => openTask(task)}
-            onKeyDown={(event) => {
-              if (event.target !== event.currentTarget) return;
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                openTask(task);
-              }
-            }}
-          >
-            <span class="acp-pill-row-title" dir="auto" title={formatTaskTitle(task, ctx)}>
-              {formatTaskTitle(task, ctx)}
-            </span>
-            <span class="acp-pill-row-status" data-status={task.status}>
-              {formatTaskStatus(task.status, ctx)}
-            </span>
-            <span
-              class="acp-pill-row-stop"
-              onPointerDown={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
+        {(task) => {
+          const stopping = () => props.store.isStopping(props.input.session.key, task.id);
+          return (
+            <div
+              class="acp-pill-row"
+              data-stopping={stopping() || undefined}
+              role="menuitem"
+              tabIndex={0}
+              onClick={() => openTask(task)}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openTask(task);
+                }
               }}
-              onClick={(event) => event.stopPropagation()}
             >
-              <ctx.ui.IconButton
-                icon="stop"
-                size="small"
-                variant="ghost-muted"
-                label={ctx.t("tasks.stop")}
-                busy={props.store.isStopping(props.input.session.key, task.id)}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void props.store.stopTask(props.input.session, task.id);
-                }}
-              />
-            </span>
-          </div>
-        )}
+              <span class="acp-pill-row-title" dir="auto" title={formatTaskTitle(task, ctx)}>
+                {formatTaskTitle(task, ctx)}
+              </span>
+              <span class="acp-pill-row-status" data-status={task.status}>
+                {formatTaskStatus(task.status, ctx)}
+              </span>
+              <span class="acp-pill-row-end">
+                <span class="acp-pill-row-time" dir="ltr">
+                  {formatTaskElapsed(task.startedAt ?? task.createdAt, now(), ctx)}
+                </span>
+                <span
+                  class="acp-pill-row-stop"
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <ctx.ui.IconButton
+                    icon="close"
+                    size="small"
+                    variant="ghost-muted"
+                    label={ctx.t("tasks.stop")}
+                    busy={stopping()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void props.store.stopTask(props.input.session, task.id);
+                    }}
+                  />
+                </span>
+              </span>
+            </div>
+          );
+        }}
       </For>
     </div>
   );
@@ -81,7 +96,7 @@ export function registerComposerPill(ctx: GuiContext, store: AcpTaskStore): void
       if (running.length === 0) return undefined;
       const hasWaiting = running.some((task) => task.status === "waiting_permission");
       return {
-        icon: ctx.icons["acp-running"],
+        icon: "brain",
         tone: hasWaiting ? "warning" : undefined,
         label: ctx.plural("pill.runningCount", running.length),
         title: ctx.t("pill.title"),

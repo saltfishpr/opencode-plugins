@@ -442,6 +442,7 @@ export class TaskManager {
           };
         }
 
+        const restartedAt = Date.now();
         currentTask.record = {
           ...currentTask.record,
           agentName: agentConfig.name,
@@ -450,7 +451,8 @@ export class TaskManager {
           thinkingLevel: trimmedThinking || currentTask.record.thinkingLevel,
           status: "running",
           error: null,
-          updatedAt: Date.now(),
+          startedAt: restartedAt,
+          updatedAt: restartedAt,
         };
         currentTask.pendingPermissions = 0;
         // Cancel permissions before aborting so PermissionBridge records the steer reason instead of the default abort reason.
@@ -476,6 +478,7 @@ export class TaskManager {
         thinkingLevel: trimmedThinking || currentRecord.thinkingLevel,
         status: "running",
         error: null,
+        startedAt: now,
         updatedAt: now,
       };
 
@@ -542,6 +545,7 @@ export class TaskManager {
       error: null,
       createdAt: now,
       updatedAt: now,
+      startedAt: now,
     };
 
     const task: RuntimeTask = {

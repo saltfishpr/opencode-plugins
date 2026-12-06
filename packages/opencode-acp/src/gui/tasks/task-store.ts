@@ -69,6 +69,22 @@ export function formatRelativeTime(timestamp: number, now: number, ctx: GuiConte
   return ctx.t("tasks.time.daysAgo", { count: days });
 }
 
+export function formatTaskElapsed(startedAt: number, now: number, ctx: GuiContext): string {
+  const total = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const pad = (value: number) => String(value).padStart(2, "0");
+  if (total < 60) return ctx.t("tasks.duration.seconds", { count: total });
+  if (total < 3600) {
+    return ctx.t("tasks.duration.minutesSeconds", {
+      minutes: Math.floor(total / 60),
+      seconds: pad(total % 60),
+    });
+  }
+  return ctx.t("tasks.duration.hoursMinutes", {
+    hours: Math.floor(total / 3600),
+    minutes: pad(Math.floor(total / 60) % 60),
+  });
+}
+
 export interface AcpTaskStore {
   allTasks(sessionKey: string): readonly TaskSummary[];
   runningTasks(sessionKey: string): readonly TaskSummary[];

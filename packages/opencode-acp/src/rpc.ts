@@ -31,6 +31,7 @@ export const TaskSummarySchema = z.strictObject({
   error: z.string().nullable(),
   createdAt: z.number(),
   updatedAt: z.number(),
+  startedAt: z.number().optional(),
 });
 export type TaskSummary = z.infer<typeof TaskSummarySchema>;
 

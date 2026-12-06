@@ -20,6 +20,7 @@ const StoredTaskRecordSchema = z.object({
   error: z.string().nullable(),
   createdAt: z.number(),
   updatedAt: z.number(),
+  startedAt: z.number().optional(),
 });
 
 export type StoredTaskRecord = z.infer<typeof StoredTaskRecordSchema>;
@@ -49,6 +50,7 @@ export function toTaskSummary(record: StoredTaskRecord, pendingPermissions = 0):
     error: record.error,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    startedAt: record.startedAt ?? record.createdAt,
   };
 }
 
@@ -135,6 +137,7 @@ export class TaskStore {
         error: record.error,
         createdAt: record.createdAt,
         updatedAt: record.updatedAt,
+        ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),
       });
     });
   }

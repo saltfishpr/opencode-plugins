@@ -381,10 +381,42 @@
   color: var(--v2-state-fg-warning);
 }
 
-.acp-pill-row-stop {
-  display: inline-flex;
+.acp-pill-row-end {
+  display: grid;
   flex: 0 0 auto;
   align-items: center;
+  justify-items: end;
+}
+
+.acp-pill-row-end > * {
+  grid-area: 1 / 1;
+}
+
+.acp-pill-row-time {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 480;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--v2-text-text-muted);
+}
+
+.acp-pill-row-stop {
+  display: inline-flex;
+  align-items: center;
+  visibility: hidden;
+}
+
+.acp-pill-row:hover .acp-pill-row-stop,
+.acp-pill-row:focus-within .acp-pill-row-stop,
+.acp-pill-row[data-stopping] .acp-pill-row-stop {
+  visibility: visible;
+}
+
+.acp-pill-row:hover .acp-pill-row-time,
+.acp-pill-row:focus-within .acp-pill-row-time,
+.acp-pill-row[data-stopping] .acp-pill-row-time {
+  visibility: hidden;
 }
 
 /* ── Side Panel Tab & Shared Frame ── */

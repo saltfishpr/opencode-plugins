@@ -1,0 +1,729 @@
+import { usePlugin, type IconName, type MountedSession } from "@opencode/plugin/gui";
+import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
+import type {
+  ContentBlockDto,
+  DiffDto,
+  PlanEntryDto,
+  TimelineAgentMessageItemDto,
+  TimelineAgentThoughtItemDto,
+  TimelineCompactionItemDto,
+  TimelineItemDto,
+  TimelinePlanItemDto,
+  TimelineSessionMessageItemDto,
+  TimelineToolCallItemDto,
+  TimelineUserMessageItemDto,
+} from "../../rpc.js";
+import type { definition, GuiContext } from "../definition.js";
+
+type ContentSegment =
+  { kind: "text"; text: string } | { kind: "block"; block: Exclude<ContentBlockDto, { type: "text" }> };
+
+function groupContentBlocks(blocks: readonly ContentBlockDto[], fallbackText: string): ContentSegment[] {
+  if (blocks.length === 0) {
+    return fallbackText.length > 0 ? [{ kind: "text", text: fallbackText }] : [];
+  }
+
+  const segments: ContentSegment[] = [];
+  let pendingText = "";
+
+  const flushText = () => {
+    if (pendingText.length > 0) {
+      segments.push({ kind: "text", text: pendingText });
+      pendingText = "";
+    }
+  };
+
+  for (const block of blocks) {
+    if (block.type === "text") {
+      pendingText += block.text;
+    } else {
+      flushText();
+      segments.push({ kind: "block", block });
+    }
+  }
+  flushText();
+  return segments;
+}
+
+function summarizeInlineText(text: string, maxLen = 96): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  if (line.length <= maxLen) return line;
+  return `${line.slice(0, maxLen - 1)}…`;
+}
+
+function formatUnknownPayload(value: unknown): { content: string; language?: string } {
+  if (typeof value === "string") {
+    return { content: value };
+  }
+  try {
+    return { content: JSON.stringify(value, null, 2), language: "json" };
+  } catch {
+    return { content: String(value) };
+  }
+}
+
+function formatUnifiedDiff(diff: DiffDto): string {
+  const lines: string[] = [];
+  if (diff.oldText != null && diff.oldText.length > 0) {
+    for (const line of diff.oldText.split("\n")) {
+      lines.push(`- ${line}`);
+    }
+  }
+  if (diff.newText.length > 0) {
+    for (const line of diff.newText.split("\n")) {
+      lines.push(`+ ${line}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function isToolFailed(status: string | null): boolean {
+  return status === "failed" || status === "error";
+}
+
+function isToolActive(status: string | null): boolean {
+  return status === "in_progress" || status === "pending";
+}
+
+function toolKindIcon(kind: string | null): IconName {
+  switch (kind) {
+    case "execute":
+      return "terminal";
+    case "read":
+      return "file-document";
+    case "edit":
+      return "edit";
+    case "delete":
+      return "trash";
+    case "search":
+      return "magnifying-glass";
+    case "fetch":
+      return "globe";
+    case "think":
+      return "brain";
+    default:
+      return "code";
+  }
+}
+
+function extractToolErrorText(item: TimelineToolCallItemDto): string | undefined {
+  if (!isToolFailed(item.status)) return undefined;
+
+  if (typeof item.rawOutput === "string" && item.rawOutput.trim().length > 0) {
+    return item.rawOutput.trim();
+  }
+  if (typeof item.rawOutput === "object" && item.rawOutput !== null) {
+    const record = item.rawOutput as Record<string, unknown>;
+    for (const key of ["error", "message", "stderr"]) {
+      const candidate = record[key];
+      if (typeof candidate === "string" && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+  }
+  for (const entry of item.content) {
+    if (entry.type === "content" && entry.content.type === "text" && entry.content.text.trim().length > 0) {
+      return entry.content.text.trim();
+    }
+  }
+  return undefined;
+}
+
+function formatToolVerbAndDetail(
+  item: TimelineToolCallItemDto,
+  ctx: GuiContext,
+): { verb: string; detail: string | undefined } {
+  const name = item.name?.trim();
+  const title = item.title?.trim();
+  const kind = item.kind?.trim();
+
+  if (name && title && name !== title) {
+    return { verb: name, detail: title };
+  }
+  if (title) {
+    const fallbackDetail = item.locations[0]?.path;
+    return { verb: title, detail: fallbackDetail && fallbackDetail !== title ? fallbackDetail : undefined };
+  }
+  if (name) {
+    return { verb: name, detail: item.locations[0]?.path };
+  }
+  return {
+    verb: kind || ctx.t("timeline.tool.default"),
+    detail: item.locations[0]?.path,
+  };
+}
+
+function ContentBlockChip(props: { block: Exclude<ContentBlockDto, { type: "text" }> }) {
+  const ctx = usePlugin<typeof definition>();
+
+  const chipInfo = createMemo((): { icon: IconName; label: string; detail?: string } => {
+    const block = props.block;
+    switch (block.type) {
+      case "image":
+        return {
+          icon: "photo",
+          label: ctx.t("timeline.attachment.image"),
+          detail: block.mimeType,
+        };
+      case "audio":
+        return {
+          icon: "outline-audio",
+          label: ctx.t("timeline.attachment.audio"),
+          detail: block.mimeType,
+        };
+      case "resource_link":
+        return {
+          icon: "link",
+          label: block.title || block.name,
+          detail: block.uri,
+        };
+      case "resource":
+        return {
+          icon: "file-document",
+          label: ctx.t("timeline.attachment.resource"),
+          detail: block.resource.uri,
+        };
+    }
+  });
+
+  return (
+    <span class="acp-content-chip" title={chipInfo().detail ?? chipInfo().label}>
+      <ctx.ui.Icon name={chipInfo().icon} size="small" />
+      <span class="acp-content-chip-label" dir="auto">
+        {chipInfo().label}
+      </span>
+      <Show when={chipInfo().detail}>
+        {(detail: () => string) => (
+          <span class="acp-content-chip-detail" dir="auto">
+            {detail()}
+          </span>
+        )}
+      </Show>
+    </span>
+  );
+}
+
+function UserMessageItem(props: { item: TimelineUserMessageItemDto }) {
+  const nonTextBlocks = createMemo(() =>
+    props.item.content.filter((block): block is Exclude<ContentBlockDto, { type: "text" }> => block.type !== "text"),
+  );
+
+  return (
+    <div class="acp-tl-user" data-optimistic={props.item.optimistic ? "true" : undefined}>
+      <Show when={nonTextBlocks().length > 0}>
+        <div class="acp-tl-user-attachments">
+          <For each={nonTextBlocks()}>{(block) => <ContentBlockChip block={block} />}</For>
+        </div>
+      </Show>
+      <Show when={props.item.text.length > 0}>
+        <div class="acp-tl-user-bubble" dir="auto">
+          {props.item.text}
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+function AgentMessageItem(props: { item: TimelineAgentMessageItemDto }) {
+  const ctx = usePlugin<typeof definition>();
+  const segments = createMemo(() => groupContentBlocks(props.item.content, props.item.text));
+
+  return (
+    <div class="acp-tl-agent">
+      <For each={segments()}>
+        {(segment) => (
+          <Show
+            when={segment.kind === "text"}
+            fallback={
+              <div class="acp-tl-block-row">
+                <ContentBlockChip block={(segment as Extract<ContentSegment, { kind: "block" }>).block} />
+              </div>
+            }
+          >
+            <ctx.ui.Markdown
+              text={(segment as Extract<ContentSegment, { kind: "text" }>).text}
+              class="acp-tl-markdown"
+            />
+          </Show>
+        )}
+      </For>
+    </div>
+  );
+}
+
+function AgentThoughtItem(props: { item: TimelineAgentThoughtItemDto }) {
+  const ctx = usePlugin<typeof definition>();
+  const [expanded, setExpanded] = createSignal(false);
+  const preview = createMemo(() => summarizeInlineText(props.item.text, 84));
+
+  return (
+    <div class="acp-tl-collapsible" data-kind="thought" data-expanded={expanded() ? "true" : undefined}>
+      <button
+        type="button"
+        class="acp-tl-trigger"
+        aria-expanded={expanded()}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <span class="acp-tl-trigger-verb">{ctx.t("timeline.thought")}</span>
+        <Show when={!expanded() && preview().length > 0}>
+          <span class="acp-tl-trigger-preview" dir="auto">
+            {preview()}
+          </span>
+        </Show>
+        <ctx.ui.Icon name={expanded() ? "chevron-down" : "chevron-right"} size="small" class="acp-tl-trigger-chevron" />
+      </button>
+      <Show when={expanded()}>
+        <div class="acp-tl-rail">
+          <ctx.ui.Markdown text={props.item.text} class="acp-tl-thought-markdown" />
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+function ToolCallItem(props: { item: TimelineToolCallItemDto; session: () => MountedSession }) {
+  const ctx = usePlugin<typeof definition>();
+  const [expanded, setExpanded] = createSignal(isToolFailed(props.item.status));
+
+  const header = createMemo(() => formatToolVerbAndDetail(props.item, ctx));
+  const failed = () => isToolFailed(props.item.status);
+  const active = () => isToolActive(props.item.status);
+  const errorText = createMemo(() => extractToolErrorText(props.item));
+
+  const contentBlocks = createMemo(() =>
+    props.item.content
+      .filter(
+        (entry): entry is Extract<(typeof props.item.content)[number], { type: "content" }> => entry.type === "content",
+      )
+      .map((entry) => entry.content),
+  );
+
+  const outputText = createMemo(() =>
+    contentBlocks()
+      .filter((block): block is Extract<ContentBlockDto, { type: "text" }> => block.type === "text")
+      .map((block) => block.text)
+      .join("\n")
+      .trim(),
+  );
+
+  const outputNonText = createMemo(() =>
+    contentBlocks().filter((block): block is Exclude<ContentBlockDto, { type: "text" }> => block.type !== "text"),
+  );
+
+  const diffs = createMemo<readonly DiffDto[]>(() => {
+    if (props.item.diffs.length > 0) return props.item.diffs;
+    return props.item.content.flatMap((entry) =>
+      entry.type === "diff"
+        ? [{ path: entry.path, oldText: entry.oldText, newText: entry.newText, _meta: entry._meta }]
+        : [],
+    );
+  });
+
+  const formattedInput = createMemo(() =>
+    props.item.rawInput !== undefined ? formatUnknownPayload(props.item.rawInput) : undefined,
+  );
+
+  const formattedRawOutput = createMemo(() => {
+    if (props.item.rawOutput === undefined) return undefined;
+    // Avoid duplicating plain text that was already rendered via `content`.
+    if (
+      outputText().length > 0 &&
+      typeof props.item.rawOutput === "string" &&
+      props.item.rawOutput.trim() === outputText()
+    ) {
+      return undefined;
+    }
+    return formatUnknownPayload(props.item.rawOutput);
+  });
+
+  const hasDetails = createMemo(
+    () =>
+      props.item.locations.length > 0 ||
+      formattedInput() !== undefined ||
+      diffs().length > 0 ||
+      outputText().length > 0 ||
+      outputNonText().length > 0 ||
+      formattedRawOutput() !== undefined ||
+      props.item.terminals.length > 0 ||
+      props.item.sessions.length > 0 ||
+      failed(),
+  );
+
+  function openLocation(path: string, line?: number | null): void {
+    const href = line != null ? `${path}:${line}` : path;
+    ctx.links.open({ href, session: props.session() });
+  }
+
+  return (
+    <div
+      class="acp-tl-collapsible"
+      data-kind="tool"
+      data-status={props.item.status ?? undefined}
+      data-failed={failed() ? "true" : undefined}
+      data-expanded={expanded() ? "true" : undefined}
+    >
+      <button
+        type="button"
+        class="acp-tl-trigger"
+        disabled={!hasDetails()}
+        aria-expanded={hasDetails() ? expanded() : undefined}
+        onClick={() => {
+          if (hasDetails()) setExpanded((open) => !open);
+        }}
+      >
+        <span class="acp-tl-tool-indicator">
+          <Switch fallback={<ctx.ui.Icon name={toolKindIcon(props.item.kind)} size="small" class="acp-tl-tool-icon" />}>
+            <Match when={active()}>
+              <ctx.ui.Loader size="small" />
+            </Match>
+            <Match when={failed()}>
+              <ctx.ui.Icon name="circle-exclamation" size="small" class="acp-tl-tool-icon-danger" />
+            </Match>
+          </Switch>
+        </span>
+        <span class="acp-tl-trigger-verb" dir="auto">
+          {header().verb}
+        </span>
+        <Show when={header().detail}>
+          {(detail: () => string) => (
+            <span class="acp-tl-trigger-detail" dir="auto" title={detail()}>
+              {detail()}
+            </span>
+          )}
+        </Show>
+        <Show when={failed() && !expanded() && errorText()}>
+          {(summary: () => string) => (
+            <span class="acp-tl-tool-error-inline" dir="auto">
+              {summarizeInlineText(summary(), 72)}
+            </span>
+          )}
+        </Show>
+        <Show when={hasDetails()}>
+          <ctx.ui.Icon
+            name={expanded() ? "chevron-down" : "chevron-right"}
+            size="small"
+            class="acp-tl-trigger-chevron"
+          />
+        </Show>
+      </button>
+
+      <Show when={expanded() && hasDetails()}>
+        <div class="acp-tl-rail acp-tl-tool-body">
+          <Show when={failed()}>
+            <div class="acp-tl-error-card" role="alert">
+              <div class="acp-tl-error-card-title">{ctx.t("timeline.tool.error")}</div>
+              <Show when={errorText()}>
+                {(message: () => string) => (
+                  <pre class="acp-tl-error-card-body" dir="auto">
+                    {message()}
+                  </pre>
+                )}
+              </Show>
+            </div>
+          </Show>
+
+          <Show when={props.item.locations.length > 0}>
+            <div class="acp-tl-tool-section">
+              <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.locations")}</div>
+              <div class="acp-tl-chip-list">
+                <For each={props.item.locations}>
+                  {(location) => (
+                    <button
+                      type="button"
+                      class="acp-tl-location-chip"
+                      onClick={() => openLocation(location.path, location.line)}
+                      title={location.line != null ? `${location.path}:${location.line}` : location.path}
+                    >
+                      <ctx.ui.Icon name="file-document" size="small" />
+                      <span class="acp-tl-location-path" dir="auto">
+                        {location.path}
+                        <Show when={location.line != null}>{`:${location.line}`}</Show>
+                      </span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+
+          <Show when={formattedInput()}>
+            {(input: () => { content: string; language?: string }) => (
+              <div class="acp-tl-tool-section">
+                <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.input")}</div>
+                <ctx.ui.Code content={input().content} language={input().language} class="acp-tl-code" />
+              </div>
+            )}
+          </Show>
+
+          <Show when={diffs().length > 0}>
+            <div class="acp-tl-tool-section">
+              <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.diff")}</div>
+              <div class="acp-tl-diffs">
+                <For each={diffs()}>
+                  {(diff) => (
+                    <div class="acp-tl-diff-block">
+                      <button
+                        type="button"
+                        class="acp-tl-diff-path"
+                        onClick={() => openLocation(diff.path)}
+                        title={diff.path}
+                      >
+                        <ctx.ui.Icon name="file-document" size="small" />
+                        <span dir="auto">{diff.path}</span>
+                      </button>
+                      <ctx.ui.Code content={formatUnifiedDiff(diff)} language="diff" class="acp-tl-code" />
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+
+          <Show when={outputText().length > 0}>
+            <div class="acp-tl-tool-section">
+              <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.output")}</div>
+              <ctx.ui.Code content={outputText()} class="acp-tl-code" />
+            </div>
+          </Show>
+
+          <Show when={outputNonText().length > 0}>
+            <div class="acp-tl-chip-list">
+              <For each={outputNonText()}>{(block) => <ContentBlockChip block={block} />}</For>
+            </div>
+          </Show>
+
+          <Show when={formattedRawOutput()}>
+            {(output: () => { content: string; language?: string }) => (
+              <div class="acp-tl-tool-section">
+                <Show when={outputText().length === 0}>
+                  <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.output")}</div>
+                </Show>
+                <ctx.ui.Code content={output().content} language={output().language} class="acp-tl-code" />
+              </div>
+            )}
+          </Show>
+
+          <Show when={props.item.terminals.length > 0}>
+            <div class="acp-tl-tool-section">
+              <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.terminals")}</div>
+              <div class="acp-tl-chip-list">
+                <For each={props.item.terminals}>
+                  {(terminal) => (
+                    <span class="acp-content-chip">
+                      <ctx.ui.Icon name="terminal" size="small" />
+                      <span class="acp-content-chip-label">{terminal.terminalId}</span>
+                    </span>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+
+          <Show when={props.item.sessions.length > 0}>
+            <div class="acp-tl-tool-section">
+              <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.sessions")}</div>
+              <div class="acp-tl-chip-list">
+                <For each={props.item.sessions}>
+                  {(ref) => (
+                    <span class="acp-content-chip">
+                      <ctx.ui.Icon name="sessions-stack" size="small" />
+                      <span class="acp-content-chip-label">{ref.sessionId}</span>
+                    </span>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+function PlanEntryRow(props: { entry: PlanEntryDto }) {
+  const ctx = usePlugin<typeof definition>();
+  const status = () => props.entry.status;
+
+  return (
+    <li class="acp-tl-plan-item" data-status={status()}>
+      <span class="acp-tl-plan-marker">
+        <Switch fallback={<span class="acp-tl-plan-dot" aria-hidden="true" />}>
+          <Match when={status() === "completed"}>
+            <ctx.ui.Icon name="circle-check" size="small" class="acp-tl-plan-icon-done" />
+          </Match>
+          <Match when={status() === "in_progress"}>
+            <ctx.ui.Loader size="small" />
+          </Match>
+        </Switch>
+      </span>
+      <span class="acp-tl-plan-text" dir="auto">
+        {props.entry.content}
+      </span>
+    </li>
+  );
+}
+
+function PlanItem(props: { item: TimelinePlanItemDto }) {
+  const ctx = usePlugin<typeof definition>();
+
+  const progress = createMemo(() => {
+    if (props.item.plan.type !== "items") return undefined;
+    const total = props.item.plan.entries.length;
+    const done = props.item.plan.entries.filter((entry) => entry.status === "completed").length;
+    return ctx.t("timeline.plan.progress", { done, total });
+  });
+
+  return (
+    <div class="acp-tl-card acp-tl-plan">
+      <div class="acp-tl-card-header">
+        <ctx.ui.Icon name="checklist" size="small" class="acp-tl-card-icon" />
+        <span class="acp-tl-card-title">{ctx.t("timeline.plan.title")}</span>
+        <Show when={progress()}>{(text: () => string) => <span class="acp-tl-card-meta">{text()}</span>}</Show>
+        <Show when={props.item.plan.type === "markdown" && props.item.plan.path}>
+          {(path: () => string) => (
+            <span class="acp-tl-card-meta" dir="auto" title={path()}>
+              {path()}
+            </span>
+          )}
+        </Show>
+      </div>
+      <Show
+        when={props.item.plan.type === "items"}
+        fallback={
+          <div class="acp-tl-plan-md">
+            <ctx.ui.Markdown
+              text={(props.item.plan as Extract<TimelinePlanItemDto["plan"], { type: "markdown" }>).content}
+              class="acp-tl-markdown"
+            />
+          </div>
+        }
+      >
+        <ul class="acp-tl-plan-list">
+          <For each={(props.item.plan as Extract<TimelinePlanItemDto["plan"], { type: "items" }>).entries}>
+            {(entry) => <PlanEntryRow entry={entry} />}
+          </For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
+
+function CompactionItem(props: { item: TimelineCompactionItemDto }) {
+  const ctx = usePlugin<typeof definition>();
+  const [expanded, setExpanded] = createSignal(false);
+
+  const label = () => {
+    if (props.item.status === "in_progress") return ctx.t("timeline.compaction.inProgress");
+    if (props.item.status === "failed") return ctx.t("timeline.compaction.failed");
+    return ctx.t("timeline.compaction.title");
+  };
+
+  const hasSummary = () => props.item.summaryText.trim().length > 0;
+
+  return (
+    <div class="acp-tl-compaction" data-status={props.item.status}>
+      <button
+        type="button"
+        class="acp-tl-compaction-bar"
+        disabled={!hasSummary()}
+        aria-expanded={hasSummary() ? expanded() : undefined}
+        onClick={() => {
+          if (hasSummary()) setExpanded((open) => !open);
+        }}
+      >
+        <span class="acp-tl-compaction-line" aria-hidden="true" />
+        <span class="acp-tl-compaction-label">
+          <Show when={props.item.status === "in_progress"}>
+            <ctx.ui.Loader size="small" />
+          </Show>
+          <Show when={props.item.status === "failed"}>
+            <ctx.ui.Icon name="circle-exclamation" size="small" />
+          </Show>
+          <span>{label()}</span>
+          <Show when={hasSummary()}>
+            <ctx.ui.Icon name={expanded() ? "chevron-down" : "chevron-right"} size="small" />
+          </Show>
+        </span>
+        <span class="acp-tl-compaction-line" aria-hidden="true" />
+      </button>
+      <Show when={props.item.error}>
+        {(err: () => string) => (
+          <div class="acp-tl-error-card" role="alert">
+            <pre class="acp-tl-error-card-body" dir="auto">
+              {err()}
+            </pre>
+          </div>
+        )}
+      </Show>
+      <Show when={expanded() && hasSummary()}>
+        <div class="acp-tl-rail">
+          <ctx.ui.Markdown text={props.item.summaryText} class="acp-tl-thought-markdown" />
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+function SessionMessageItem(props: { item: TimelineSessionMessageItemDto }) {
+  const ctx = usePlugin<typeof definition>();
+  const segments = createMemo(() => groupContentBlocks(props.item.content, props.item.text));
+
+  return (
+    <div class="acp-tl-card acp-tl-session-msg">
+      <div class="acp-tl-card-header">
+        <ctx.ui.Icon name="speech-bubble" size="small" class="acp-tl-card-icon" />
+        <span class="acp-tl-card-title">{ctx.t("timeline.sessionMessage.title")}</span>
+        <Show when={props.item.senderSessionId}>
+          {(sender: () => string) => <span class="acp-tl-card-meta">{sender()}</span>}
+        </Show>
+      </div>
+      <div class="acp-tl-session-msg-body">
+        <For each={segments()}>
+          {(segment) => (
+            <Show
+              when={segment.kind === "text"}
+              fallback={
+                <div class="acp-tl-block-row">
+                  <ContentBlockChip block={(segment as Extract<ContentSegment, { kind: "block" }>).block} />
+                </div>
+              }
+            >
+              <ctx.ui.Markdown
+                text={(segment as Extract<ContentSegment, { kind: "text" }>).text}
+                class="acp-tl-markdown"
+              />
+            </Show>
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}
+
+export function TimelineItemView(props: { item: TimelineItemDto; session: () => MountedSession }) {
+  return (
+    <Switch>
+      <Match when={props.item.type === "user_message"}>
+        <UserMessageItem item={props.item as TimelineUserMessageItemDto} />
+      </Match>
+      <Match when={props.item.type === "agent_message"}>
+        <AgentMessageItem item={props.item as TimelineAgentMessageItemDto} />
+      </Match>
+      <Match when={props.item.type === "agent_thought"}>
+        <AgentThoughtItem item={props.item as TimelineAgentThoughtItemDto} />
+      </Match>
+      <Match when={props.item.type === "tool_call"}>
+        <ToolCallItem item={props.item as TimelineToolCallItemDto} session={props.session} />
+      </Match>
+      <Match when={props.item.type === "plan"}>
+        <PlanItem item={props.item as TimelinePlanItemDto} />
+      </Match>
+      <Match when={props.item.type === "compaction"}>
+        <CompactionItem item={props.item as TimelineCompactionItemDto} />
+      </Match>
+      <Match when={props.item.type === "session_message"}>
+        <SessionMessageItem item={props.item as TimelineSessionMessageItemDto} />
+      </Match>
+    </Switch>
+  );
+}

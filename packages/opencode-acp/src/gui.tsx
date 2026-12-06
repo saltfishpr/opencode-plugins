@@ -3,6 +3,9 @@ import css from "./gui.css?inline";
 import { definition } from "./gui/definition.js";
 import { Settings } from "./gui/settings/index.js";
 import { trackServerSelection } from "./gui/settings/server-selection.js";
+import { registerComposerPill } from "./gui/tasks/composer-pill.js";
+import { registerTasksPanel } from "./gui/tasks/panel.js";
+import { createAcpTaskStore } from "./gui/tasks/task-store.js";
 
 export default Plugin.define({
   ...definition,
@@ -19,5 +22,9 @@ export default Plugin.define({
       },
       render: () => <Settings />,
     });
+
+    const taskStore = createAcpTaskStore(ctx);
+    registerComposerPill(ctx, taskStore);
+    registerTasksPanel(ctx, taskStore);
   },
 });

@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { ConfigSchema, EMPTY_CONFIG, type AgentConfig, type Config } from "./config.js";
 import { AcpLocation } from "./location.js";
-import { logError, setLogLevel, type LogLevel } from "./log.js";
+import { logError, logWarn, setLogLevel, type LogLevel } from "./log.js";
 import { AGENT_ID, type AgentInput, type MutationResult, type SettingsView } from "./rpc.js";
 
 const SETTINGS_KEY = "acp/settings";
@@ -12,6 +12,7 @@ export class AcpServer {
   private config?: Config;
   private queue: Promise<void> = Promise.resolve();
   private readonly locations = new Set<AcpLocation>();
+  private readonly configListeners = new Set<(config: Config) => void>();
 
   /** Registers a location; the first one loads settings before it starts. */
   async acquire(location: AcpLocation): Promise<void> {
@@ -56,6 +57,24 @@ export class AcpServer {
     return this.config;
   }
 
+  /** Subscribes to committed settings updates across all locations on this server. */
+  onConfigChanged(listener: (config: Config) => void): () => void {
+    this.configListeners.add(listener);
+    return () => {
+      this.configListeners.delete(listener);
+    };
+  }
+
+  async getAgents(ctx: Plugin.Context): Promise<readonly AgentConfig[]> {
+    const config = this.config ?? (await this.enqueue(() => this.load(ctx)));
+    return config.agents;
+  }
+
+  async getAgent(ctx: Plugin.Context, id: string): Promise<AgentConfig | undefined> {
+    const agents = await this.getAgents(ctx);
+    return agents.find((agent) => agent.id === id);
+  }
+
   async settings(ctx: Plugin.Context): Promise<SettingsView> {
     const config = this.config ?? (await this.enqueue(() => this.load(ctx)));
 
@@ -89,6 +108,7 @@ export class AcpServer {
           await ctx.storage.set(SETTINGS_KEY, next);
           this.config = next;
           setLogLevel(next.logLevel);
+          this.notifyConfigChanged(next);
         }
         return { status: "ok" };
       } catch {
@@ -152,5 +172,15 @@ export class AcpServer {
 
   setLogLevel(ctx: Plugin.Context, revision: number, logLevel: LogLevel): Promise<MutationResult> {
     return this.mutate(ctx, revision, (config) => (config.logLevel === logLevel ? config : { ...config, logLevel }));
+  }
+
+  private notifyConfigChanged(config: Config): void {
+    for (const listener of [...this.configListeners]) {
+      try {
+        listener(config);
+      } catch (error) {
+        logWarn("acp", `config change listener failed: ${error}`);
+      }
+    }
   }
 }

@@ -1,14 +1,59 @@
 import type { Plugin } from "@opencode/plugin";
+import type { Registration } from "@opencode/plugin/promise/registration";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
+import { delay } from "./async.js";
 import { logWarn } from "./log.js";
 import { AcpRpc } from "./rpc.js";
+import { AgentCatalogService } from "./runtime/catalog.js";
+import { AcpClientPool } from "./runtime/client-pool.js";
+import { PermissionBridge } from "./runtime/permission-bridge.js";
+import { TaskManager } from "./runtime/task-manager.js";
+import { TaskStore } from "./runtime/task-store.js";
+import { registerAcpTools } from "./runtime/tools.js";
 import type { AcpServer } from "./server.js";
 
-/** A location's RPC registration; the first location loads settings and the last releases them. */
+const INITIAL_RECONNECT_DELAY_MS = 1_000;
+const MAX_RECONNECT_DELAY_MS = 10_000;
+
+/**
+ * Returns true only when the event carries an explicit location that differs
+ * from the current location. Host events emitted outside a location fiber
+ * (such as `permission.asked` and `session.deleted`)
+ * arrive with `event.location === undefined` and must not be dropped here.
+ */
+function isOtherLocation(
+  eventLocation: { readonly directory: string; readonly workspaceID?: string } | undefined,
+  currentLocation: { readonly directory: string; readonly workspaceID?: string },
+): boolean {
+  if (eventLocation === undefined) {
+    return false;
+  }
+  if (eventLocation.directory !== currentLocation.directory) {
+    return true;
+  }
+  if (
+    eventLocation.workspaceID !== undefined &&
+    currentLocation.workspaceID !== undefined &&
+    eventLocation.workspaceID !== currentLocation.workspaceID
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** A location's ACP runtime, RPC registration, tools, and host event subscription. */
 export class AcpLocation {
+  private readonly abortController = new AbortController();
   private acquired = false;
   private disposal?: Promise<void>;
   private registration?: RpcRegistration<typeof AcpRpc>;
+  private toolRegistration?: Registration;
+  private pool?: AcpClientPool;
+  private catalog?: AgentCatalogService;
+  private permissionBridge?: PermissionBridge;
+  private taskManager?: TaskManager;
+  private unsubscribeConfig?: () => void;
+  private eventLoopPromise?: Promise<void>;
 
   constructor(
     private readonly host: AcpServer,
@@ -40,13 +85,50 @@ export class AcpLocation {
     await this.host.acquire(this);
     this.acquired = true;
 
+    const cwd = this.ctx.location.directory;
+    const pool = new AcpClientPool(cwd);
+    const catalog = new AgentCatalogService(cwd, pool);
+    const permissionBridge = new PermissionBridge(this.ctx);
+
+    let taskManager!: TaskManager;
+    const store = new TaskStore(this.ctx, (taskId) => taskManager.isTaskActiveInProcess(taskId));
+    taskManager = new TaskManager({
+      ctx: this.ctx,
+      pool,
+      permissionBridge,
+      store,
+      getAgent: (id) => this.host.getAgent(this.ctx, id),
+    });
+
+    this.pool = pool;
+    this.catalog = catalog;
+    this.permissionBridge = permissionBridge;
+    this.taskManager = taskManager;
+
+    this.unsubscribeConfig = this.host.onConfigChanged((config) => {
+      catalog.invalidateForConfig(config.agents);
+      pool.handleConfigChanged(config.agents);
+    });
+
     this.registration = await this.ctx.rpc.register(AcpRpc, {
       getSettings: () => this.host.settings(this.ctx),
       saveAgent: ({ revision, create, agent }) => this.host.saveAgent(this.ctx, revision, create, agent),
       removeAgent: ({ revision, id }) => this.host.removeAgent(this.ctx, revision, id),
       setEnabled: ({ revision, id, enabled }) => this.host.setEnabled(this.ctx, revision, id, enabled),
       setLogLevel: ({ revision, logLevel }) => this.host.setLogLevel(this.ctx, revision, logLevel),
+      listTasks: ({ sessionId }) => taskManager.listTasks(sessionId),
+      getTaskTimeline: ({ sessionId, taskId }) => taskManager.getTaskTimeline(sessionId, taskId),
+      stopTask: ({ sessionId, taskId }) => taskManager.stopTask(sessionId, taskId),
     });
+    taskManager.setEventEmitter(this.registration.events);
+
+    this.toolRegistration = await registerAcpTools(this.ctx, {
+      getAgents: () => this.host.getAgents(this.ctx),
+      catalog,
+      taskManager,
+    });
+
+    this.eventLoopPromise = this.runEventLoop(this.abortController.signal);
   }
 
   dispose(): Promise<void> {
@@ -59,6 +141,62 @@ export class AcpLocation {
     return this.disposal;
   }
 
+  private async runEventLoop(signal: AbortSignal): Promise<void> {
+    let backoffMs = INITIAL_RECONNECT_DELAY_MS;
+
+    while (!signal.aborted) {
+      try {
+        const stream = this.ctx.event.subscribe({
+          types: ["permission.asked", "session.deleted", "session.moved"],
+          signal,
+        });
+
+        for await (const event of stream) {
+          if (signal.aborted) {
+            return;
+          }
+          backoffMs = INITIAL_RECONNECT_DELAY_MS;
+
+          if (event.type === "session.moved") {
+            if (
+              !isOtherLocation(event.location, this.ctx.location) ||
+              this.taskManager?.hasLocalSession(event.data.sessionID)
+            ) {
+              this.taskManager?.handleSessionMoved(event.data.sessionID, event.data.location.directory);
+            }
+            continue;
+          }
+
+          if (isOtherLocation(event.location, this.ctx.location)) {
+            continue;
+          }
+
+          switch (event.type) {
+            case "permission.asked":
+              this.permissionBridge?.onPermissionAsked(event);
+              break;
+            case "session.deleted":
+              void this.taskManager?.handleSessionDeleted(event.data.sessionID, {
+                onlyCurrentLocation: event.location === undefined,
+              });
+              break;
+          }
+        }
+      } catch (error) {
+        if (signal.aborted) {
+          return;
+        }
+        logWarn("acp", `host event stream disconnected; retrying in ${backoffMs}ms: ${error}`);
+      }
+
+      if (signal.aborted) {
+        return;
+      }
+      await delay(backoffMs, signal);
+      backoffMs = Math.min(backoffMs * 2, MAX_RECONNECT_DELAY_MS);
+    }
+  }
+
   private async disposeResources(): Promise<void> {
     const errors: unknown[] = [];
     const release = async (operation: () => void | Promise<void>): Promise<void> => {
@@ -69,8 +207,16 @@ export class AcpLocation {
       }
     };
 
+    this.abortController.abort();
+    await release(() => this.eventLoopPromise);
+    await release(() => this.unsubscribeConfig?.());
+    await release(() => this.catalog?.clear());
+    await release(() => this.taskManager?.dispose());
+    await release(() => this.pool?.disposeAll());
+    await release(() => this.toolRegistration?.dispose());
     await release(() => this.registration?.dispose());
     if (this.acquired) await release(() => this.host.release(this));
+
     if (errors.length > 0) {
       throw new AggregateError(errors, `Could not dispose the ACP location: ${errors.map(String).join(", ")}`);
     }

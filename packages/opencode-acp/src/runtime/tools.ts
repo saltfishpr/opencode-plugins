@@ -19,11 +19,26 @@ const AcpAgentsInputSchema = z.object({
 
 const AcpDelegateInputSchema = z.object({
   agent: z.string().optional().describe("Target ACP agent ID (required when starting a new task)."),
-  task_id: z.string().optional().describe("Existing task ID to send a follow-up prompt to the same ACP session."),
+  task_id: z
+    .string()
+    .optional()
+    .describe(
+      "Existing task ID to send a follow-up prompt to the same ACP session, or to interrupt and redirect a currently running task.",
+    ),
   prompt: z.string().min(1).describe("Task instruction or follow-up message for the ACP agent."),
   title: z.string().optional().describe("Short human-readable task title (used when starting a new task)."),
-  model: z.string().optional().describe("Optional model ID from acp_agents probe output."),
-  thinking_level: z.string().optional().describe("Optional thinking level ID from acp_agents probe output."),
+  model: z
+    .string()
+    .optional()
+    .describe(
+      "Optional model ID; only set when needed or explicitly requested. Do not guess IDs—inspect supported values with `acp_agents({ agent })` first.",
+    ),
+  thinking_level: z
+    .string()
+    .optional()
+    .describe(
+      "Optional thinking level ID; only set when needed or explicitly requested. Do not guess IDs—inspect supported values with `acp_agents({ agent })` first.",
+    ),
 });
 
 export interface RegisterAcpToolsDeps {
@@ -76,148 +91,218 @@ function formatStaticAgent(agent: AgentConfig, cached: AgentProbeResult | undefi
   };
 }
 
-/** Registers the built-in `acp_agents` and `acp_delegate` server tools for a location. */
+function formatAvailableAgentsSuffix(agents: readonly AgentConfig[]): string {
+  const enabled = agents.filter((agent) => agent.enabled).sort((a, b) => a.id.localeCompare(b.id));
+  if (enabled.length === 0) {
+    return "\n\nNo ACP agents are currently enabled. Ask the user to configure or enable an ACP agent in ACP settings before delegating.";
+  }
+
+  const lines = enabled.map((agent) => {
+    const mode = agent.defaultMode.trim();
+    return mode.length > 0 ? `- ${agent.id}: ${agent.name} (default mode: ${mode})` : `- ${agent.id}: ${agent.name}`;
+  });
+  return `\n\nAvailable ACP agents (pass \`agent\` ID directly; call \`acp_agents({ agent })\` only when you need to inspect supported \`model\` / \`thinking_level\` IDs):\n${lines.join("\n")}`;
+}
+
+async function disposeRegistrations(registrations: readonly Registration[]): Promise<void> {
+  const errors: unknown[] = [];
+  for (const registration of registrations) {
+    try {
+      await registration.dispose();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length > 0) {
+    throw new AggregateError(errors, `Could not dispose ACP tool registrations: ${errors.map(String).join(", ")}`);
+  }
+}
+
+/** Registers the built-in `acp_agents` and `acp_delegate` server tools and context hooks for a location. */
 export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToolsDeps): Promise<Registration> {
-  return ctx.tool.transform((editor) => {
-    editor.add({
-      name: "acp_agents",
-      description:
-        "List configured external ACP agents. By default returns static configuration without launching agent processes. Pass `agent` or `probe: true` to probe available models and per-model thinking levels (cached).",
-      input: AcpAgentsInputSchema,
-      options: { codemode: false },
-      execute: async (input) => {
-        const agents = await deps.getAgents();
-        const refresh = input.refresh === true;
+  const registrations: Registration[] = [];
 
-        if (input.agent !== undefined && input.agent.trim().length > 0) {
-          const targetId = input.agent.trim();
-          const target = agents.find((entry) => entry.id === targetId);
-          if (target === undefined) {
-            const available = agents.map((entry) => entry.id);
-            throw new Error(
-              available.length > 0
-                ? `Unknown ACP agent "${targetId}". Configured agents: ${available.join(", ")}.`
-                : `Unknown ACP agent "${targetId}". No ACP agents are currently configured.`,
-            );
-          }
+  try {
+    registrations.push(
+      await ctx.tool.transform((editor) => {
+        editor.add({
+          name: "acp_agents",
+          description:
+            "List configured external ACP agents. By default returns static configuration without launching agent processes. Pass `agent` or `probe: true` to probe available models and per-model thinking levels (cached).",
+          input: AcpAgentsInputSchema,
+          options: { codemode: false },
+          execute: async (input) => {
+            const agents = await deps.getAgents();
+            const refresh = input.refresh === true;
 
-          if (!target.enabled) {
+            if (input.agent !== undefined && input.agent.trim().length > 0) {
+              const targetId = input.agent.trim();
+              const target = agents.find((entry) => entry.id === targetId);
+              if (target === undefined) {
+                const available = agents.map((entry) => entry.id);
+                throw new Error(
+                  available.length > 0
+                    ? `Unknown ACP agent "${targetId}". Configured agents: ${available.join(", ")}.`
+                    : `Unknown ACP agent "${targetId}". No ACP agents are currently configured.`,
+                );
+              }
+
+              if (!target.enabled) {
+                return {
+                  content: JSON.stringify(
+                    {
+                      agent: {
+                        id: target.id,
+                        name: target.name,
+                        enabled: false,
+                        defaultMode: target.defaultMode || null,
+                        note: "Agent is disabled and was not probed.",
+                      },
+                    },
+                    null,
+                    2,
+                  ),
+                };
+              }
+
+              const wasCached = !refresh && deps.catalog.getCached(target) !== undefined;
+              const probe = await deps.catalog.probe(target, { refresh });
+              return {
+                content: JSON.stringify(
+                  {
+                    agent: {
+                      id: target.id,
+                      name: target.name,
+                      enabled: target.enabled,
+                      defaultMode: target.defaultMode || null,
+                      cached: wasCached,
+                      probe: formatProbeForTool(probe),
+                    },
+                  },
+                  null,
+                  2,
+                ),
+              };
+            }
+
+            if (input.probe === true) {
+              const entries = await Promise.all(
+                agents.map(async (agent) => {
+                  if (!agent.enabled) {
+                    return {
+                      id: agent.id,
+                      name: agent.name,
+                      enabled: false,
+                      defaultMode: agent.defaultMode || null,
+                      note: "Agent is disabled and was not probed.",
+                    };
+                  }
+                  const wasCached = !refresh && deps.catalog.getCached(agent) !== undefined;
+                  const probe = await deps.catalog.probe(agent, { refresh });
+                  return {
+                    id: agent.id,
+                    name: agent.name,
+                    enabled: agent.enabled,
+                    defaultMode: agent.defaultMode || null,
+                    cached: wasCached,
+                    probe: formatProbeForTool(probe),
+                  };
+                }),
+              );
+
+              return {
+                content: JSON.stringify({ agents: entries }, null, 2),
+              };
+            }
+
             return {
               content: JSON.stringify(
                 {
-                  agent: {
-                    id: target.id,
-                    name: target.name,
-                    enabled: false,
-                    defaultMode: target.defaultMode || null,
-                    note: "Agent is disabled and was not probed.",
-                  },
+                  agents: agents.map((agent) => formatStaticAgent(agent, deps.catalog.getCached(agent))),
                 },
                 null,
                 2,
               ),
             };
-          }
-
-          const wasCached = !refresh && deps.catalog.getCached(target) !== undefined;
-          const probe = await deps.catalog.probe(target, { refresh });
-          return {
-            content: JSON.stringify(
-              {
-                agent: {
-                  id: target.id,
-                  name: target.name,
-                  enabled: target.enabled,
-                  defaultMode: target.defaultMode || null,
-                  cached: wasCached,
-                  probe: formatProbeForTool(probe),
-                },
-              },
-              null,
-              2,
-            ),
-          };
-        }
-
-        if (input.probe === true) {
-          const entries = await Promise.all(
-            agents.map(async (agent) => {
-              if (!agent.enabled) {
-                return {
-                  id: agent.id,
-                  name: agent.name,
-                  enabled: false,
-                  defaultMode: agent.defaultMode || null,
-                  note: "Agent is disabled and was not probed.",
-                };
-              }
-              const wasCached = !refresh && deps.catalog.getCached(agent) !== undefined;
-              const probe = await deps.catalog.probe(agent, { refresh });
-              return {
-                id: agent.id,
-                name: agent.name,
-                enabled: agent.enabled,
-                defaultMode: agent.defaultMode || null,
-                cached: wasCached,
-                probe: formatProbeForTool(probe),
-              };
-            }),
-          );
-
-          return {
-            content: JSON.stringify({ agents: entries }, null, 2),
-          };
-        }
-
-        return {
-          content: JSON.stringify(
-            {
-              agents: agents.map((agent) => formatStaticAgent(agent, deps.catalog.getCached(agent))),
-            },
-            null,
-            2,
-          ),
-        };
-      },
-    });
-
-    editor.add({
-      name: "acp_delegate",
-      description:
-        "Delegate a task asynchronously to a configured external ACP agent, or send a follow-up prompt to an existing task by `task_id`. Returns immediately with a `task_id`; results are queued back to this session automatically when the task finishes.",
-      input: AcpDelegateInputSchema,
-      options: { codemode: false },
-      execute: async (input, toolCtx) => {
-        // Intentionally avoid reading or spreading `toolCtx.signal`: accessing it opts into cooperative stop.
-        const result = await deps.taskManager.delegate(input, {
-          sessionID: toolCtx.sessionID,
-          agent: toolCtx.agent,
-          messageID: toolCtx.messageID,
-          callID: toolCtx.id,
+          },
         });
 
-        return {
-          content: JSON.stringify(
-            {
-              task_id: result.task.id,
-              status: result.task.status,
-              agent: result.task.agentId,
-              agent_name: result.task.agentName,
-              title: result.task.title,
-              follow_up: result.isFollowUp,
-              message:
-                "ACP task started in the background. Its result will be queued back to this session automatically when it finishes.",
-            },
-            null,
-            2,
-          ),
-          metadata: {
-            taskId: result.task.id,
-            agentId: result.task.agentId,
-            status: result.task.status,
+        editor.add({
+          name: "acp_delegate",
+          description:
+            'Delegate a task asynchronously to a configured external ACP agent, or send a follow-up prompt to an existing task by `task_id` (passing an active `task_id` interrupts the in-flight turn and redirects the task). New tasks start with fresh context—include all relevant context, file paths, and instructions when `task_id` is omitted. Returns immediately with a `task_id`; a `<background-result type="acp" task_id="...">` message is delivered back to this session automatically when the task finishes. Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the task\'s progress.',
+          input: AcpDelegateInputSchema,
+          options: { codemode: false },
+          execute: async (input, toolCtx) => {
+            // Intentionally avoid reading or spreading `toolCtx.signal`: accessing it opts into cooperative stop.
+            const result = await deps.taskManager.delegate(input, {
+              sessionID: toolCtx.sessionID,
+              agent: toolCtx.agent,
+              messageID: toolCtx.messageID,
+              callID: toolCtx.id,
+            });
+
+            const message = result.steered
+              ? [
+                  `ACP task is being redirected in the background (task_id: ${result.task.id}). The in-flight turn was cancelled and your follow-up will run next. You will receive a <background-result type="acp" task_id="${result.task.id}"> message automatically when it finishes.`,
+                  "DO NOT sleep, poll, proactively check on its progress, or duplicate this task's work.",
+                  "Work on non-overlapping tasks, or briefly tell the user what you updated and end your response.",
+                ].join("\n")
+              : [
+                  `ACP task is running in the background (task_id: ${result.task.id}). You will receive a <background-result type="acp" task_id="${result.task.id}"> message automatically when it finishes.`,
+                  "DO NOT sleep, poll, proactively check on its progress, or duplicate this task's work.",
+                  "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
+                ].join("\n");
+
+            return {
+              content: JSON.stringify(
+                {
+                  task_id: result.task.id,
+                  status: result.task.status,
+                  agent: result.task.agentId,
+                  agent_name: result.task.agentName,
+                  title: result.task.title,
+                  follow_up: result.isFollowUp,
+                  steered: result.steered,
+                  message,
+                },
+                null,
+                2,
+              ),
+              metadata: {
+                taskId: result.task.id,
+                agentId: result.task.agentId,
+                status: result.task.status,
+              },
+            };
           },
-        };
-      },
-    });
-  });
+        });
+      }),
+    );
+
+    const injectAvailableAgents = async (event: {
+      readonly tools: Record<string, { description: string }>;
+    }): Promise<void> => {
+      const tool = event.tools.acp_delegate;
+      if (tool === undefined) return;
+      const agents = await deps.getAgents();
+      tool.description = `${tool.description}${formatAvailableAgentsSuffix(agents)}`;
+    };
+
+    registrations.push(
+      await ctx.session.hook("context", async (event) => {
+        deps.taskManager.reconcileSessionInstructions(event.sessionID);
+        await injectAvailableAgents(event);
+      }),
+    );
+    registrations.push(await ctx.session.hook("compaction", injectAvailableAgents));
+    registrations.push(await ctx.session.hook("generate", injectAvailableAgents));
+  } catch (error) {
+    await disposeRegistrations(registrations).catch(() => {});
+    throw error;
+  }
+
+  return {
+    dispose: () => disposeRegistrations(registrations),
+  };
 }

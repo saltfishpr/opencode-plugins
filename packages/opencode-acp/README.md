@@ -4,8 +4,8 @@
 
 ## 特性
 
-- **异步委派**：模型通过 `acp_delegate` 把任务交给 ACP Agent 后台执行，立即返回 `task_id`；任务结束后结果自动回注到当前会话。
-- **持续追问**：使用 `task_id` 可向同一个 ACP Session 继续发送提示词。
+- **异步委派**：模型通过 `acp_delegate` 把任务交给 ACP Agent 后台执行，立即返回 `task_id`；任务结束后结果自动回注到当前会话。已启用的 Agent 列表会自动注入 `acp_delegate` 工具说明，无需每次先调用 `acp_agents`。
+- **持续追问与中途转向**：使用 `task_id` 可向同一个 ACP Session 继续发送提示词；对运行中的任务传入 `task_id` 会取消当前轮次并按新提示词继续执行。
 - **原生审批**：ACP Agent 发起的 `session/request_permission` 会桥接到 OpenCode 原生权限审批；停止任务时会取消挂起的权限请求。
 - **ACP Settings 页**：在 Desktop 中按服务器管理 ACP Agent（预设或自定义）、环境变量与日志级别。
 - **任务可视化**：输入框上方的 Composer Pill 显示运行中的任务数；右侧 Session Panel 提供任务列表与实时时间线。
@@ -38,7 +38,7 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 ## 快速上手
 
 1. 打开 **Settings › ACP**，在页面顶部选择服务器，点击「添加 Agent」，选择预设 `Antigravity`（`agy`，启动命令为 `agy acp --process-per-session`）或「自定义」，保存并启用。
-2. 在对话中让模型使用 ACP Agent，例如：「用 agy 帮我审查 `src/` 下的改动」。模型会按需调用 `acp_agents` 查看可用 Agent，再调用 `acp_delegate` 后台委派。
+2. 在对话中让模型使用 ACP Agent，例如：「用 agy 帮我审查 `src/` 下的改动」。已启用的 Agent 会自动展示在 `acp_delegate` 的工具说明中，模型可直接后台委派，仅在需要查看可选模型或 Thinking Level 时调用 `acp_agents`。
 3. 在输入框上方的 Composer Pill 查看运行中的 ACP 任务数；点击右侧 Session Panel 的「新建标签页」，选择「打开文件」下方的「ACP 任务」查看详情。
 
 ### ACP Settings
@@ -76,15 +76,15 @@ Agent 支持启用、停用、编辑与移除；移除仅删除配置，不影�
 
 ### `acp_delegate`
 
-- 用途：把任务异步委派给 ACP Agent，或向已有任务追问。
+- 用途：把任务异步委派给 ACP Agent，向已有任务追问，或中途重定向运行中的任务。
 - 参数：
   - `prompt`（必填）：任务指令或追问内容。
-  - `agent`（新建任务时必填）：目标 Agent ID。
-  - `task_id`（可选）：已有任务 ID，用于向同一个 ACP Session 追问。
+  - `agent`（新建任务时必填）：目标 Agent ID（已启用的 Agent 会自动列出在工具说明中）。
+  - `task_id`（可选）：已有任务 ID，用于向同一个 ACP Session 追问；若目标任务仍在运行或等待权限，会中断当前轮次并按新提示词继续执行。
   - `title`（可选）：新任务的简短标题。
   - `model`（可选）：模型 ID，取自 `acp_agents` 的探测结果。
   - `thinking_level`（可选）：Thinking Level ID，取自 `acp_agents` 的探测结果。
-- 行为：立即返回 `task_id` 与状态，不阻塞对话；任务完成或失败后，结果会加入当前会话的队列并回注。手动停止任务会静默入队，不自动唤醒新一轮回复。
+- 行为：立即返回 `task_id` 与状态，不阻塞对话；任务完成或失败后，结果以 `<background-result>` 自动送回当前会话（`delivery: "steer"`），并同步维护会话内的运行中/近期任务上下文以跨压缩保留 `task_id`。手动停止任务会静默入队，不自动唤醒新一轮回复。
 
 示例：
 

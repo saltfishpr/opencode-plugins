@@ -31,6 +31,11 @@ import { toTaskSummary, type StoredTaskRecord, type TaskStore } from "./task-sto
 
 const MAX_TITLE_LENGTH = 60;
 const MAX_RESULT_CHARS = 16_000;
+const MAX_RECENT_FINISHED_INSTRUCTIONS = 5;
+const MAX_INSTRUCTION_ENTRIES = 15;
+const MAX_INSTRUCTION_TITLE_LENGTH = 80;
+
+export const ACP_TASKS_INSTRUCTION_KEY = "acp-tasks";
 
 export interface DelegateInput {
   readonly agent?: string;
@@ -51,9 +56,18 @@ export interface DelegateToolContext {
 export interface DelegateResult {
   readonly task: TaskSummary;
   readonly isFollowUp: boolean;
+  readonly steered: boolean;
 }
 
 type StopReasonKind = "none" | "manual" | "moved" | "session_deleted" | "disposed";
+
+interface PendingSteer {
+  prompts: string[];
+  title?: string;
+  model?: string;
+  thinking_level?: string;
+  agentConfig: AgentConfig;
+}
 
 interface RuntimeTask {
   record: StoredTaskRecord;
@@ -68,6 +82,8 @@ interface RuntimeTask {
   stopReason: StopReasonKind;
   pendingPermissions: number;
   sessionDeleted: boolean;
+  pendingSteer: PendingSteer | null;
+  turnSeq: number;
 }
 
 type RpcEvents = RpcRegistration<typeof AcpRpc>["events"];
@@ -144,7 +160,7 @@ function escapeXmlAttr(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function extractTurnAssistantText(snapshot: TimelineSnapshot, turn: number): string {
+function extractTurnAssistantText(snapshot: TimelineSnapshot, turn: number, taskId: string): string {
   const parts: string[] = [];
   for (const item of snapshot.items) {
     if (item.type === "agent_message" && item.turn >= turn) {
@@ -158,7 +174,60 @@ function extractTurnAssistantText(snapshot: TimelineSnapshot, turn: number): str
   if (combined.length <= MAX_RESULT_CHARS) {
     return combined;
   }
-  return `${combined.slice(0, MAX_RESULT_CHARS)}\n\n[Output truncated. Open the ACP Tasks panel to inspect the full timeline.]`;
+  return `${combined.slice(0, MAX_RESULT_CHARS)}\n\n[Output truncated at ${MAX_RESULT_CHARS} of ${combined.length} characters. Send a follow-up via acp_delegate({ task_id: "${taskId}", prompt }) if you need specific omitted details, or let the user inspect the full timeline in the UI.]`;
+}
+
+function sanitizeInstructionTitle(title: string): string {
+  const normalized = title.replace(/\s+/g, " ").trim() || "ACP task";
+  if (normalized.length <= MAX_INSTRUCTION_TITLE_LENGTH) {
+    return normalized;
+  }
+  return `${normalized.slice(0, MAX_INSTRUCTION_TITLE_LENGTH - 1).trimEnd()}…`;
+}
+
+function formatAcpTasksInstructionEntry(tasks: readonly TaskSummary[]): string | null {
+  const active = tasks
+    .filter((task) => isTaskActive(task.status))
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const selectedActive = active.slice(0, MAX_INSTRUCTION_ENTRIES);
+
+  const recentLimit = Math.min(MAX_RECENT_FINISHED_INSTRUCTIONS, MAX_INSTRUCTION_ENTRIES - selectedActive.length);
+  const selectedRecent =
+    recentLimit > 0
+      ? tasks
+          .filter((task) => !isTaskActive(task.status))
+          .sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id))
+          .slice(0, recentLimit)
+          .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      : [];
+
+  if (selectedActive.length === 0 && selectedRecent.length === 0) {
+    return null;
+  }
+
+  const lines = [
+    'ACP tasks in this session (active tasks send <background-result type="acp" task_id="..."> automatically when done; do not poll; pass task_id to acp_delegate to follow up or redirect an active task):',
+  ];
+
+  if (selectedActive.length > 0) {
+    lines.push("Active:");
+    for (const task of selectedActive) {
+      const statusDetail =
+        task.status === "waiting_permission" && task.pendingPermissions > 0
+          ? `${task.status}, ${task.pendingPermissions} pending`
+          : task.status;
+      lines.push(`- ${task.id} (${task.agentId}, ${statusDetail}): ${sanitizeInstructionTitle(task.title)}`);
+    }
+  }
+
+  if (selectedRecent.length > 0) {
+    lines.push("Recent:");
+    for (const task of selectedRecent) {
+      lines.push(`- ${task.id} (${task.agentId}, ${task.status}): ${sanitizeInstructionTitle(task.title)}`);
+    }
+  }
+
+  return lines.join("\n");
 }
 
 function buildBackgroundResultMessage(
@@ -222,6 +291,7 @@ export interface TaskManagerDeps {
   readonly permissionBridge: PermissionBridge;
   readonly store: TaskStore;
   readonly getAgent: (id: string) => Promise<AgentConfig | undefined>;
+  readonly getAgents: () => Promise<readonly AgentConfig[]>;
 }
 
 /**
@@ -231,6 +301,8 @@ export interface TaskManagerDeps {
 export class TaskManager {
   private readonly runtimeTasks = new Map<string, RuntimeTask>();
   private readonly deletedSessions = new Set<string>();
+  private readonly instructionQueues = new Map<string, Promise<void>>();
+  private readonly reconciledSessions = new Set<string>();
   private events?: RpcEvents;
   private disposed = false;
 
@@ -254,7 +326,7 @@ export class TaskManager {
   }
 
   async listTasks(opencodeSessionId: string): Promise<ListTasksResult> {
-    const records = await this.deps.store.listBySession(opencodeSessionId);
+    const { records, normalizedAny } = await this.deps.store.listBySessionWithMeta(opencodeSessionId);
     const tasks = records.map((record) => {
       const task = this.runtimeTasks.get(record.id);
       if (task !== undefined) {
@@ -263,7 +335,32 @@ export class TaskManager {
       return toTaskSummary(record, 0);
     });
     tasks.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    if (normalizedAny) {
+      void this.syncSessionInstructionEntry(opencodeSessionId);
+    }
     return { tasks };
+  }
+
+  /** Lazily reconciles stale active task instructions left behind by an unclean crash. */
+  reconcileSessionInstructions(opencodeSessionId: string): void {
+    if (
+      this.disposed ||
+      this.deletedSessions.has(opencodeSessionId) ||
+      this.reconciledSessions.has(opencodeSessionId)
+    ) {
+      return;
+    }
+    this.reconciledSessions.add(opencodeSessionId);
+    void this.deps.store
+      .listBySessionWithMeta(opencodeSessionId)
+      .then(({ normalizedAny }) => {
+        if (normalizedAny && !this.disposed && !this.deletedSessions.has(opencodeSessionId)) {
+          return this.syncSessionInstructionEntry(opencodeSessionId);
+        }
+      })
+      .catch((error: unknown) => {
+        logDebug("acp", `could not reconcile ACP task instructions for session "${opencodeSessionId}": ${error}`);
+      });
   }
 
   async delegate(input: DelegateInput, toolCtx: DelegateToolContext): Promise<DelegateResult> {
@@ -284,9 +381,9 @@ export class TaskManager {
       if (record === undefined || record.opencodeSessionId !== toolCtx.sessionID) {
         throw new Error(`ACP task "${taskId}" was not found in the current session.`);
       }
-      if (existingTask?.running || isTaskActive(record.status)) {
+      if (existingTask?.running && existingTask.stopReason !== "none") {
         throw new Error(
-          `ACP task "${taskId}" is currently running. Wait for it to finish or stop it before sending a follow-up.`,
+          `ACP task "${taskId}" is currently stopping. Wait for it to finish stopping before sending a follow-up.`,
         );
       }
 
@@ -300,22 +397,85 @@ export class TaskManager {
         throw new Error(`ACP agent "${record.agentId}" is no longer configured.`);
       }
       if (!agentConfig.enabled) {
-        throw new Error(`ACP agent "${record.agentId}" is disabled. Enable it in ACP settings first.`);
+        throw new Error(`ACP agent "${record.agentId}" is disabled. Ask the user to enable it in ACP settings first.`);
+      }
+
+      if (this.disposed) {
+        throw new Error("ACP location is shutting down.");
+      }
+      if (this.deletedSessions.has(toolCtx.sessionID)) {
+        throw new Error(`ACP task "${taskId}" was not found in the current session.`);
+      }
+
+      const trimmedTitle = input.title?.trim() || undefined;
+      const trimmedModel = input.model?.trim() || undefined;
+      const trimmedThinking = input.thinking_level?.trim() || undefined;
+
+      // Re-read after awaiting store/getAgent: a concurrent delegate, hard stop, or turn completion may have raced in.
+      const currentTask = this.runtimeTasks.get(taskId);
+      const currentRecord = currentTask?.record ?? record;
+      if (currentTask?.running && currentTask.stopReason !== "none") {
+        throw new Error(
+          `ACP task "${taskId}" is currently stopping. Wait for it to finish stopping before sending a follow-up.`,
+        );
+      }
+
+      if (currentTask?.running) {
+        if (currentTask.pendingSteer !== null) {
+          currentTask.pendingSteer.prompts.push(prompt);
+          if (trimmedTitle !== undefined) currentTask.pendingSteer.title = trimmedTitle;
+          if (trimmedModel !== undefined) currentTask.pendingSteer.model = trimmedModel;
+          if (trimmedThinking !== undefined) currentTask.pendingSteer.thinking_level = trimmedThinking;
+          currentTask.pendingSteer.agentConfig = agentConfig;
+        } else {
+          currentTask.pendingSteer = {
+            prompts: [prompt],
+            title: trimmedTitle,
+            model: trimmedModel,
+            thinking_level: trimmedThinking,
+            agentConfig,
+          };
+        }
+
+        currentTask.record = {
+          ...currentTask.record,
+          agentName: agentConfig.name,
+          title: trimmedTitle || currentTask.record.title,
+          model: trimmedModel || currentTask.record.model,
+          thinkingLevel: trimmedThinking || currentTask.record.thinkingLevel,
+          status: "running",
+          error: null,
+          updatedAt: Date.now(),
+        };
+        currentTask.pendingPermissions = 0;
+        // Cancel permissions before aborting so PermissionBridge records the steer reason instead of the default abort reason.
+        this.deps.permissionBridge.cancelAllForTask(taskId, "ACP task redirected by follow-up");
+        currentTask.abortController?.abort();
+
+        await this.deps.store.put(currentTask.record);
+        this.emitTaskUpdated(currentTask);
+        void this.syncSessionInstructionEntry(toolCtx.sessionID);
+
+        return {
+          task: toTaskSummary(currentTask.record, 0),
+          isFollowUp: true,
+          steered: true,
+        };
       }
 
       const nextRecord: StoredTaskRecord = {
-        ...record,
+        ...currentRecord,
         agentName: agentConfig.name,
-        title: input.title?.trim() || record.title,
-        model: input.model?.trim() || record.model,
-        thinkingLevel: input.thinking_level?.trim() || record.thinkingLevel,
+        title: trimmedTitle || currentRecord.title,
+        model: trimmedModel || currentRecord.model,
+        thinkingLevel: trimmedThinking || currentRecord.thinkingLevel,
         status: "running",
         error: null,
         updatedAt: now,
       };
 
       const task: RuntimeTask =
-        existingTask ??
+        currentTask ??
         ({
           record: nextRecord,
           epoch: randomUUID(),
@@ -323,6 +483,8 @@ export class TaskManager {
           stopReason: "none",
           pendingPermissions: 0,
           sessionDeleted: false,
+          pendingSteer: null,
+          turnSeq: 0,
         } satisfies RuntimeTask);
 
       task.record = nextRecord;
@@ -330,31 +492,34 @@ export class TaskManager {
       task.stopReason = "none";
       task.pendingPermissions = 0;
       task.sessionDeleted = false;
+      task.pendingSteer = null;
       task.abortController = new AbortController();
       this.runtimeTasks.set(taskId, task);
 
       await this.deps.store.put(task.record);
       this.emitTaskUpdated(task);
+      void this.syncSessionInstructionEntry(toolCtx.sessionID);
 
-      void this.executeTurn(task, agentConfig, { ...input, prompt });
+      void this.runTaskLoop(task, agentConfig, { ...input, prompt });
 
       return {
         task: toTaskSummary(task.record, 0),
         isFollowUp: true,
+        steered: false,
       };
     }
 
     const agentId = input.agent?.trim();
     if (!agentId) {
-      throw new Error("`agent` is required when starting a new ACP task. Call `acp_agents` to list configured agents.");
+      throw new Error(`\`agent\` is required when starting a new ACP task. ${await this.formatEnabledAgentsHint()}`);
     }
 
     const agentConfig = await this.deps.getAgent(agentId);
     if (agentConfig === undefined) {
-      throw new Error(`Unknown ACP agent "${agentId}". Call \`acp_agents\` to list configured agents.`);
+      throw new Error(`Unknown ACP agent "${agentId}". ${await this.formatEnabledAgentsHint()}`);
     }
     if (!agentConfig.enabled) {
-      throw new Error(`ACP agent "${agentId}" is disabled. Enable it in ACP settings first.`);
+      throw new Error(`ACP agent "${agentId}" is disabled. Ask the user to enable it in ACP settings first.`);
     }
 
     const taskId = generateTaskId();
@@ -382,17 +547,21 @@ export class TaskManager {
       stopReason: "none",
       pendingPermissions: 0,
       sessionDeleted: false,
+      pendingSteer: null,
+      turnSeq: 0,
     };
     this.runtimeTasks.set(taskId, task);
 
     await this.deps.store.put(record);
     this.emitTaskUpdated(task);
+    void this.syncSessionInstructionEntry(toolCtx.sessionID);
 
-    void this.executeTurn(task, agentConfig, { ...input, prompt });
+    void this.runTaskLoop(task, agentConfig, { ...input, prompt });
 
     return {
       task: toTaskSummary(record, 0),
       isFollowUp: false,
+      steered: false,
     };
   }
 
@@ -407,6 +576,7 @@ export class TaskManager {
     }
 
     task.stopReason = "manual";
+    task.pendingSteer = null;
     task.pendingPermissions = 0;
     task.abortController?.abort();
     this.deps.permissionBridge.cancelAllForTask(taskId);
@@ -421,6 +591,7 @@ export class TaskManager {
       logWarn("acp", `could not persist cancelled status for task "${taskId}": ${error}`);
     });
     this.emitTaskUpdated(task);
+    void this.syncSessionInstructionEntry(opencodeSessionId);
 
     return { status: "ok" };
   }
@@ -440,6 +611,8 @@ export class TaskManager {
         stopReason: "none",
         pendingPermissions: 0,
         sessionDeleted: false,
+        pendingSteer: null,
+        turnSeq: 0,
       };
       this.runtimeTasks.set(taskId, task);
     }
@@ -514,6 +687,7 @@ export class TaskManager {
       if (task.record.opencodeSessionId !== opencodeSessionId) continue;
       task.sessionDeleted = true;
       task.stopReason = "session_deleted";
+      task.pendingSteer = null;
       task.pendingPermissions = 0;
       task.abortController?.abort();
       this.detachSession(task, { closeRemote: true });
@@ -543,6 +717,7 @@ export class TaskManager {
     this.deps.permissionBridge.cancelAllForSession(opencodeSessionId);
     for (const [taskId, task] of [...this.runtimeTasks.entries()]) {
       if (task.record.opencodeSessionId !== opencodeSessionId) continue;
+      task.pendingSteer = null;
       if (task.running) {
         task.stopReason = "moved";
         task.abortController?.abort();
@@ -558,10 +733,12 @@ export class TaskManager {
     this.deps.permissionBridge.cancelAll();
 
     const writes: Promise<void>[] = [];
+    const affectedSessions = new Set<string>();
     for (const task of this.runtimeTasks.values()) {
       const wasActive = task.running || isTaskActive(task.record.status);
       task.stopReason = "disposed";
       task.running = false;
+      task.pendingSteer = null;
       task.pendingPermissions = 0;
       task.abortController?.abort();
       this.detachSession(task, { closeRemote: false });
@@ -572,6 +749,7 @@ export class TaskManager {
           status: "cancelled",
           updatedAt: Date.now(),
         };
+        affectedSessions.add(task.record.opencodeSessionId);
         writes.push(
           this.deps.store.put(task.record).catch((error: unknown) => {
             logWarn("acp", `could not mark task "${task.record.id}" cancelled on dispose: ${error}`);
@@ -582,53 +760,104 @@ export class TaskManager {
 
     this.runtimeTasks.clear();
     await Promise.allSettled(writes);
+    if (affectedSessions.size > 0) {
+      await Promise.allSettled([...affectedSessions].map((sessionId) => this.syncSessionInstructionEntry(sessionId)));
+    }
   }
 
-  private async executeTurn(task: RuntimeTask, agentConfig: AgentConfig, input: DelegateInput): Promise<void> {
-    const abortController = task.abortController ?? new AbortController();
+  private async runTaskLoop(
+    task: RuntimeTask,
+    initialAgentConfig: AgentConfig,
+    initialInput: DelegateInput,
+  ): Promise<void> {
+    let currentAgentConfig = initialAgentConfig;
+    let currentInput: DelegateInput = initialInput;
     let outcomeStatus: "completed" | "failed" | "cancelled" = "completed";
     let outcomeError: string | null = null;
     let outputText = "";
-    let startTurnNumber = 1;
 
     try {
-      if (this.shouldAbort(task, abortController.signal)) {
-        outcomeStatus = "cancelled";
-      } else {
-        const session = await this.acquireOrRestoreSession(task, agentConfig);
-        if (this.shouldAbort(task, abortController.signal)) {
-          outcomeStatus = "cancelled";
-        } else {
-          await this.applySessionOptions(task, session, agentConfig, input);
-          if (this.shouldAbort(task, abortController.signal)) {
+      while (true) {
+        task.turnSeq += 1;
+        const turnAbort = task.abortController ?? new AbortController();
+        task.abortController = turnAbort;
+        let startTurnNumber = 1;
+        let promptDispatched = false;
+        outcomeStatus = "completed";
+        outcomeError = null;
+        outputText = "";
+
+        try {
+          if (this.shouldAbort(task, turnAbort.signal)) {
             outcomeStatus = "cancelled";
           } else {
-            startTurnNumber = session.getTimeline().currentTurn + 1;
-            const response = await session.prompt(input.prompt, { signal: abortController.signal });
-            task.timelinePublisher?.flush();
-
-            if (task.stopReason !== "none" || abortController.signal.aborted || response.stopReason === "cancelled") {
+            const session = await this.acquireOrRestoreSession(task, currentAgentConfig);
+            if (this.shouldAbort(task, turnAbort.signal)) {
               outcomeStatus = "cancelled";
             } else {
-              outcomeStatus = "completed";
+              await this.applySessionOptions(task, session, currentAgentConfig, currentInput);
+              if (this.shouldAbort(task, turnAbort.signal)) {
+                outcomeStatus = "cancelled";
+              } else {
+                startTurnNumber = session.getTimeline().currentTurn + 1;
+                promptDispatched = true;
+                const response = await session.prompt(currentInput.prompt, { signal: turnAbort.signal });
+                task.timelinePublisher?.flush();
+
+                if (task.stopReason !== "none" || turnAbort.signal.aborted || response.stopReason === "cancelled") {
+                  outcomeStatus = "cancelled";
+                } else {
+                  outcomeStatus = "completed";
+                }
+                outputText = extractTurnAssistantText(session.getTimeline(), startTurnNumber, task.record.id);
+              }
             }
-            outputText = extractTurnAssistantText(session.getTimeline(), startTurnNumber);
+          }
+        } catch (error) {
+          task.timelinePublisher?.flush();
+          if (task.stopReason !== "none" || turnAbort.signal.aborted || error instanceof AcpCancelledError) {
+            outcomeStatus = "cancelled";
+            outcomeError = null;
+          } else {
+            outcomeStatus = "failed";
+            outcomeError = formatError(error);
+            logWarn(`acp:${currentAgentConfig.id}`, `task "${task.record.id}" failed: ${outcomeError}`);
+          }
+          const session = this.getUsableSession(task);
+          if (session !== undefined) {
+            outputText = extractTurnAssistantText(session.getTimeline(), startTurnNumber, task.record.id);
           }
         }
-      }
-    } catch (error) {
-      task.timelinePublisher?.flush();
-      if (task.stopReason !== "none" || abortController.signal.aborted || error instanceof AcpCancelledError) {
-        outcomeStatus = "cancelled";
-        outcomeError = null;
-      } else {
-        outcomeStatus = "failed";
-        outcomeError = formatError(error);
-        logWarn(`acp:${agentConfig.id}`, `task "${task.record.id}" failed: ${outcomeError}`);
-      }
-      const session = this.getUsableSession(task);
-      if (session !== undefined) {
-        outputText = extractTurnAssistantText(session.getTimeline(), startTurnNumber);
+
+        // Hard stops always win over pending steers.
+        if (task.stopReason !== "none" || this.disposed || this.isSessionDeleted(task)) {
+          task.pendingSteer = null;
+          break;
+        }
+
+        const steer = task.pendingSteer;
+        if (steer !== null) {
+          task.pendingSteer = null;
+          const steeredPrompt = steer.prompts.join("\n\n");
+          // If steered during session startup before Turn 1 was sent, preserve the unsent initial prompt.
+          const combinedPrompt = !promptDispatched ? `${currentInput.prompt}\n\n${steeredPrompt}` : steeredPrompt;
+          const nextModel = steer.model ?? (!promptDispatched ? currentInput.model : undefined);
+          const nextThinking = steer.thinking_level ?? (!promptDispatched ? currentInput.thinking_level : undefined);
+          currentAgentConfig = steer.agentConfig;
+          currentInput = {
+            agent: task.record.agentId,
+            task_id: task.record.id,
+            prompt: combinedPrompt,
+            ...(steer.title !== undefined ? { title: steer.title } : {}),
+            ...(nextModel !== undefined ? { model: nextModel } : {}),
+            ...(nextThinking !== undefined ? { thinking_level: nextThinking } : {}),
+          };
+          task.abortController = new AbortController();
+          task.pendingPermissions = 0;
+          continue;
+        }
+
+        break;
       }
     } finally {
       this.deps.permissionBridge.cancelAllForTask(task.record.id);
@@ -641,6 +870,8 @@ export class TaskManager {
 
       const stopReason = task.stopReason;
       task.running = false;
+      task.stopReason = "none";
+      task.pendingSteer = null;
       task.abortController = undefined;
       task.pendingPermissions = 0;
 
@@ -654,6 +885,8 @@ export class TaskManager {
         await this.deps.store.put(task.record).catch((error: unknown) => {
           logWarn("acp", `could not persist final state for task "${task.record.id}": ${error}`);
         });
+
+        await this.syncSessionInstructionEntry(task.record.opencodeSessionId);
 
         if (stopReason !== "moved" && stopReason !== "disposed") {
           this.emitTaskUpdated(task);
@@ -905,20 +1138,21 @@ export class TaskManager {
     task.epoch = epoch;
     task.activeSession = session;
 
-    task.unregisterPermission = this.deps.pool.registerPermissionHandler(session.sessionId, (request, hostCtx) =>
-      this.deps.permissionBridge.requestPermission(
+    task.unregisterPermission = this.deps.pool.registerPermissionHandler(session.sessionId, (request, hostCtx) => {
+      const callTurnSeq = task.turnSeq;
+      return this.deps.permissionBridge.requestPermission(
         {
           taskId: task.record.id,
           opencodeSessionId: task.record.opencodeSessionId,
           agentId: task.record.agentId,
           agentName: task.record.agentName,
           abortSignal: task.abortController?.signal ?? new AbortController().signal,
-          onPendingChange: (delta) => this.handlePendingPermissionDelta(task, delta),
+          onPendingChange: (delta) => this.handlePendingPermissionDelta(task, delta, callTurnSeq),
         },
         request,
         hostCtx,
-      ),
-    );
+      );
+    });
 
     task.timelinePublisher = new TimelinePublisher({
       opencodeSessionId: task.record.opencodeSessionId,
@@ -963,7 +1197,11 @@ export class TaskManager {
     }
   }
 
-  private handlePendingPermissionDelta(task: RuntimeTask, delta: 1 | -1): void {
+  private handlePendingPermissionDelta(task: RuntimeTask, delta: 1 | -1, callTurnSeq: number): void {
+    // Ignore stale Turn N cleanup deltas after a steer has advanced to Turn N+1.
+    if (callTurnSeq !== task.turnSeq) {
+      return;
+    }
     task.pendingPermissions = Math.max(0, task.pendingPermissions + delta);
     if (!task.running || task.stopReason !== "none" || this.isSessionDeleted(task)) {
       return;
@@ -981,6 +1219,71 @@ export class TaskManager {
       });
     }
     this.emitTaskUpdated(task);
+    void this.syncSessionInstructionEntry(task.record.opencodeSessionId);
+  }
+
+  private async formatEnabledAgentsHint(): Promise<string> {
+    const agents = await this.deps.getAgents();
+    const enabledIds = agents
+      .filter((agent) => agent.enabled)
+      .map((agent) => agent.id)
+      .sort((a, b) => a.localeCompare(b));
+    return enabledIds.length > 0
+      ? `Enabled agents: ${enabledIds.join(", ")}.`
+      : "No ACP agents are currently enabled. Ask the user to configure or enable an ACP agent in ACP settings first.";
+  }
+
+  private syncSessionInstructionEntry(opencodeSessionId: string): Promise<void> {
+    return this.enqueueInstructionSync(opencodeSessionId, async () => {
+      if (this.deletedSessions.has(opencodeSessionId)) {
+        return;
+      }
+
+      try {
+        const records = await this.deps.store.listBySession(opencodeSessionId);
+        const tasks = records.map((record) => {
+          const task = this.runtimeTasks.get(record.id);
+          return task !== undefined ? toTaskSummary(task.record, task.pendingPermissions) : toTaskSummary(record, 0);
+        });
+        const formatted = formatAcpTasksInstructionEntry(tasks);
+        if (formatted === null) {
+          await this.deps.ctx.session.instructions.entry.remove({
+            sessionID: opencodeSessionId,
+            key: ACP_TASKS_INSTRUCTION_KEY,
+          });
+        } else {
+          await this.deps.ctx.session.instructions.entry.put({
+            sessionID: opencodeSessionId,
+            key: ACP_TASKS_INSTRUCTION_KEY,
+            value: formatted,
+          });
+        }
+      } catch (error) {
+        if (isSessionNotFoundError(error)) {
+          return;
+        }
+        logWarn(
+          "acp",
+          `could not sync "${ACP_TASKS_INSTRUCTION_KEY}" instructions for session "${opencodeSessionId}": ${formatError(error)}`,
+        );
+      }
+    });
+  }
+
+  private enqueueInstructionSync(opencodeSessionId: string, operation: () => Promise<void>): Promise<void> {
+    const previous = this.instructionQueues.get(opencodeSessionId) ?? Promise.resolve();
+    const pending = previous.then(operation);
+    const settled = pending.then(
+      () => {},
+      () => {},
+    );
+    this.instructionQueues.set(opencodeSessionId, settled);
+    void settled.finally(() => {
+      if (this.instructionQueues.get(opencodeSessionId) === settled) {
+        this.instructionQueues.delete(opencodeSessionId);
+      }
+    });
+    return pending;
   }
 
   private async injectBackgroundResult(
@@ -1001,7 +1304,7 @@ export class TaskManager {
         sessionID: task.record.opencodeSessionId,
         text: message.text,
         description: message.description,
-        delivery: "queue",
+        delivery: "steer",
         resume: isManualStop ? false : true,
         metadata: {
           type: "acp_background_result",
@@ -1014,7 +1317,7 @@ export class TaskManager {
       if (isSessionNotFoundError(error)) {
         return;
       }
-      logWarn("acp", `could not queue synthetic result for task "${task.record.id}": ${formatError(error)}`);
+      logWarn("acp", `could not deliver synthetic result for task "${task.record.id}": ${formatError(error)}`);
     }
   }
 

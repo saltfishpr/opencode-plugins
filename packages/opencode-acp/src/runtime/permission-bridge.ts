@@ -14,6 +14,8 @@ import { logDebug } from "../log.js";
 const CANCELLED_MESSAGE_ID_TTL_MS = 30_000;
 const FALLBACK_POLL_DELAYS_MS = [50, 150, 350, 750, 1_500] as const;
 
+const DEFAULT_CANCEL_REASON = "ACP task stopped";
+
 export interface PermissionTaskContext {
   readonly taskId: string;
   readonly opencodeSessionId: string;
@@ -29,6 +31,7 @@ interface PendingPermission {
   readonly opencodeSessionId: string;
   requestID?: string;
   cancelled: boolean;
+  cancelReason: string;
   hostRejected: boolean;
   readonly cancelDeferred: Deferred<void>;
 }
@@ -79,7 +82,10 @@ function pickOption(
 export class PermissionBridge {
   private readonly byMessageId = new Map<string, PendingPermission>();
   private readonly byTaskId = new Map<string, Set<PendingPermission>>();
-  private readonly cancelledMessageIds = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly cancelledMessageIds = new Map<
+    string,
+    { readonly timer: ReturnType<typeof setTimeout>; readonly reason: string }
+  >();
   private disposed = false;
 
   constructor(private readonly ctx: Plugin.Context) {}
@@ -90,9 +96,10 @@ export class PermissionBridge {
 
     const pending = this.byMessageId.get(messageId);
     if (pending === undefined) {
-      if (this.cancelledMessageIds.has(messageId)) {
+      const remembered = this.cancelledMessageIds.get(messageId);
+      if (remembered !== undefined) {
         this.clearCancelledMessageId(messageId);
-        void this.rejectHostPermission(event.data.sessionID, event.data.id, "ACP task stopped");
+        void this.rejectHostPermission(event.data.sessionID, event.data.id, remembered.reason);
       }
       return;
     }
@@ -102,7 +109,7 @@ export class PermissionBridge {
     if (pending.cancelled && !pending.hostRejected) {
       pending.hostRejected = true;
       this.clearCancelledMessageId(messageId);
-      void this.rejectHostPermission(event.data.sessionID, event.data.id, "ACP task stopped");
+      void this.rejectHostPermission(event.data.sessionID, event.data.id, pending.cancelReason);
     }
   }
 
@@ -122,6 +129,7 @@ export class PermissionBridge {
       taskId: taskContext.taskId,
       opencodeSessionId: taskContext.opencodeSessionId,
       cancelled: false,
+      cancelReason: DEFAULT_CANCEL_REASON,
       hostRejected: false,
       cancelDeferred: deferred<void>(),
     };
@@ -211,11 +219,11 @@ export class PermissionBridge {
     }
   }
 
-  cancelAllForTask(taskId: string): void {
+  cancelAllForTask(taskId: string, reason = DEFAULT_CANCEL_REASON): void {
     const set = this.byTaskId.get(taskId);
     if (set === undefined) return;
     for (const pending of [...set]) {
-      this.cancelPending(pending);
+      this.cancelPending(pending, reason);
     }
   }
 
@@ -232,44 +240,45 @@ export class PermissionBridge {
     for (const pending of [...this.byMessageId.values()]) {
       this.cancelPending(pending);
     }
-    for (const timer of this.cancelledMessageIds.values()) {
-      clearTimeout(timer);
+    for (const entry of this.cancelledMessageIds.values()) {
+      clearTimeout(entry.timer);
     }
     this.cancelledMessageIds.clear();
   }
 
-  private cancelPending(pending: PendingPermission): void {
+  private cancelPending(pending: PendingPermission, reason = DEFAULT_CANCEL_REASON): void {
     if (pending.cancelled) return;
     pending.cancelled = true;
+    pending.cancelReason = reason;
     pending.cancelDeferred.resolve();
 
     if (pending.requestID !== undefined) {
       pending.hostRejected = true;
-      void this.rejectHostPermission(pending.opencodeSessionId, pending.requestID, "ACP task stopped");
+      void this.rejectHostPermission(pending.opencodeSessionId, pending.requestID, reason);
       return;
     }
 
-    this.rememberCancelledMessageId(pending.messageId);
+    this.rememberCancelledMessageId(pending.messageId, reason);
     void this.pollAndRejectByMessageId(pending);
   }
 
-  private rememberCancelledMessageId(messageId: string): void {
+  private rememberCancelledMessageId(messageId: string, reason: string): void {
     if (this.disposed) return;
     const existing = this.cancelledMessageIds.get(messageId);
     if (existing !== undefined) {
-      clearTimeout(existing);
+      clearTimeout(existing.timer);
     }
     const timer = setTimeout(() => {
       this.cancelledMessageIds.delete(messageId);
     }, CANCELLED_MESSAGE_ID_TTL_MS);
     timer.unref?.();
-    this.cancelledMessageIds.set(messageId, timer);
+    this.cancelledMessageIds.set(messageId, { timer, reason });
   }
 
   private clearCancelledMessageId(messageId: string): void {
     const existing = this.cancelledMessageIds.get(messageId);
     if (existing !== undefined) {
-      clearTimeout(existing);
+      clearTimeout(existing.timer);
       this.cancelledMessageIds.delete(messageId);
     }
   }
@@ -283,7 +292,7 @@ export class PermissionBridge {
       if (pending.requestID !== undefined) {
         pending.hostRejected = true;
         this.clearCancelledMessageId(pending.messageId);
-        await this.rejectHostPermission(pending.opencodeSessionId, pending.requestID, "ACP task stopped");
+        await this.rejectHostPermission(pending.opencodeSessionId, pending.requestID, pending.cancelReason);
         return;
       }
 
@@ -295,7 +304,7 @@ export class PermissionBridge {
           pending.requestID = matched.id;
           pending.hostRejected = true;
           this.clearCancelledMessageId(pending.messageId);
-          await this.rejectHostPermission(pending.opencodeSessionId, matched.id, "ACP task stopped");
+          await this.rejectHostPermission(pending.opencodeSessionId, matched.id, pending.cancelReason);
           return;
         }
       } catch (error) {

@@ -7,7 +7,7 @@ import { AcpRpc } from "./rpc.js";
 import { AgentCatalogService, sanitizeProbeError } from "./runtime/catalog.js";
 import { AcpClientPool } from "./runtime/client-pool.js";
 import { PermissionBridge } from "./runtime/permission-bridge.js";
-import { TaskManager } from "./runtime/task-manager.js";
+import { ACP_TASKS_INSTRUCTION_KEY, TaskManager } from "./runtime/task-manager.js";
 import { TaskStore } from "./runtime/task-store.js";
 import { registerAcpTools } from "./runtime/tools.js";
 import type { AcpServer } from "./server.js";
@@ -48,6 +48,7 @@ export class AcpLocation {
   private disposal?: Promise<void>;
   private registration?: RpcRegistration<typeof AcpRpc>;
   private toolRegistration?: Registration;
+  private forkHookRegistration?: Registration;
   private pool?: AcpClientPool;
   private catalog?: AgentCatalogService;
   private permissionBridge?: PermissionBridge;
@@ -98,6 +99,7 @@ export class AcpLocation {
       permissionBridge,
       store,
       getAgent: (id) => this.host.getAgent(this.ctx, id),
+      getAgents: () => this.host.getAgents(this.ctx),
     });
 
     this.pool = pool;
@@ -166,6 +168,11 @@ export class AcpLocation {
       getAgents: () => this.host.getAgents(this.ctx),
       catalog,
       taskManager,
+    });
+
+    // Clear inherited ACP task instructions on forked sessions since task IDs are scoped to the parent session.
+    this.forkHookRegistration = await this.ctx.session.hook("fork", async ({ sessionID }) => {
+      await this.ctx.session.instructions.entry.remove({ sessionID, key: ACP_TASKS_INSTRUCTION_KEY }).catch(() => {});
     });
 
     this.eventLoopPromise = this.runEventLoop(this.abortController.signal);
@@ -253,6 +260,7 @@ export class AcpLocation {
     await release(() => this.catalog?.clear());
     await release(() => this.taskManager?.dispose());
     await release(() => this.pool?.disposeAll());
+    await release(() => this.forkHookRegistration?.dispose());
     await release(() => this.toolRegistration?.dispose());
     await release(() => this.registration?.dispose());
     if (this.acquired) await release(() => this.host.release(this));

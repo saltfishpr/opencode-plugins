@@ -4,357 +4,495 @@ import { LOG_LEVELS } from "./log.js";
 
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
 
-/** Optimistic-concurrency counter shared by the settings views and mutations. */
+/** Optimistic-concurrency / monotonic revision counter shared by settings views and timeline snapshots. */
 const RevisionSchema = z.number().int().min(0);
+const SeqSchema = z.number().int().min(1);
+const TurnSchema = z.number().int().min(0);
+const MetaSchema = z.record(z.string(), z.unknown()).readonly();
+
+export const TaskStatusSchema = z.enum(["running", "waiting_permission", "completed", "failed", "cancelled"]);
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+
+export function isTaskActive(status: TaskStatus): boolean {
+  return status === "running" || status === "waiting_permission";
+}
+
+export const TaskSummarySchema = z.strictObject({
+  id: z.string(),
+  opencodeSessionId: z.string(),
+  agentId: z.string(),
+  agentName: z.string(),
+  acpSessionId: z.string().nullable(),
+  title: z.string(),
+  model: z.string().nullable(),
+  thinkingLevel: z.string().nullable(),
+  status: TaskStatusSchema,
+  pendingPermissions: z.number().int().min(0),
+  error: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type TaskSummary = z.infer<typeof TaskSummarySchema>;
+
+const AnnotationsSchema = z
+  .object({
+    audience: z.array(z.string()).readonly().nullish(),
+    lastModified: z.string().nullish(),
+    priority: z.number().nullish(),
+    _meta: MetaSchema.nullish(),
+  })
+  .readonly();
+
+const TextResourceContentsSchema = z
+  .object({
+    uri: z.string(),
+    text: z.string(),
+    mimeType: z.string().nullish(),
+    _meta: MetaSchema.nullish(),
+  })
+  .readonly();
+
+const BlobResourceContentsSchema = z
+  .object({
+    uri: z.string(),
+    blob: z.string(),
+    mimeType: z.string().nullish(),
+    _meta: MetaSchema.nullish(),
+  })
+  .readonly();
+
+const EmbeddedResourceResourceSchema = z.union([TextResourceContentsSchema, BlobResourceContentsSchema]);
+
+export const ContentBlockSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("text"),
+      text: z.string(),
+      annotations: AnnotationsSchema.nullish(),
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+  z
+    .object({
+      type: z.literal("image"),
+      data: z.string(),
+      mimeType: z.string(),
+      uri: z.string().nullish(),
+      annotations: AnnotationsSchema.nullish(),
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+  z
+    .object({
+      type: z.literal("audio"),
+      data: z.string(),
+      mimeType: z.string(),
+      annotations: AnnotationsSchema.nullish(),
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+  z
+    .object({
+      type: z.literal("resource_link"),
+      name: z.string(),
+      uri: z.string(),
+      title: z.string().nullish(),
+      description: z.string().nullish(),
+      mimeType: z.string().nullish(),
+      size: z.number().nullish(),
+      annotations: AnnotationsSchema.nullish(),
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+  z
+    .object({
+      type: z.literal("resource"),
+      resource: EmbeddedResourceResourceSchema,
+      annotations: AnnotationsSchema.nullish(),
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+]);
+export type ContentBlockDto = z.infer<typeof ContentBlockSchema>;
+
+export const DiffSchema = z
+  .object({
+    path: z.string(),
+    oldText: z.string().nullish(),
+    newText: z.string(),
+    _meta: MetaSchema.nullish(),
+  })
+  .readonly();
+export type DiffDto = z.infer<typeof DiffSchema>;
+
+export const TerminalSchema = z
+  .object({
+    terminalId: z.string(),
+    _meta: MetaSchema.nullish(),
+  })
+  .readonly();
+export type TerminalDto = z.infer<typeof TerminalSchema>;
+
+export const SessionReferenceSchema = z
+  .object({
+    sessionId: z.string(),
+    _meta: MetaSchema.nullish(),
+  })
+  .readonly();
+export type SessionReferenceDto = z.infer<typeof SessionReferenceSchema>;
+
+export const ToolCallContentSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("content"),
+      content: ContentBlockSchema,
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+  z
+    .object({
+      type: z.literal("diff"),
+      path: z.string(),
+      oldText: z.string().nullish(),
+      newText: z.string(),
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+  z
+    .object({
+      type: z.literal("terminal"),
+      terminalId: z.string(),
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+  z
+    .object({
+      type: z.literal("session"),
+      sessionId: z.string(),
+      _meta: MetaSchema.nullish(),
+    })
+    .readonly(),
+]);
+export type ToolCallContentDto = z.infer<typeof ToolCallContentSchema>;
+
+export const ToolCallLocationSchema = z
+  .object({
+    path: z.string(),
+    line: z.number().nullish(),
+    _meta: MetaSchema.nullish(),
+  })
+  .readonly();
+export type ToolCallLocationDto = z.infer<typeof ToolCallLocationSchema>;
+
+export const PlanEntrySchema = z
+  .object({
+    content: z.string(),
+    priority: z.string(),
+    status: z.string(),
+    _meta: MetaSchema.nullish(),
+  })
+  .readonly();
+export type PlanEntryDto = z.infer<typeof PlanEntrySchema>;
+
+export const TimelinePlanDataSchema = z.discriminatedUnion("type", [
+  z
+    .strictObject({
+      type: z.literal("items"),
+      entries: z.array(PlanEntrySchema).readonly(),
+    })
+    .readonly(),
+  z
+    .strictObject({
+      type: z.literal("markdown"),
+      content: z.string(),
+      path: z.string().nullable(),
+    })
+    .readonly(),
+]);
+export type TimelinePlanDataDto = z.infer<typeof TimelinePlanDataSchema>;
+
+export const TimelineUserMessageItemSchema = z
+  .strictObject({
+    type: z.literal("user_message"),
+    seq: SeqSchema,
+    turn: TurnSchema,
+    messageId: z.string().nullable(),
+    content: z.array(ContentBlockSchema).readonly(),
+    text: z.string(),
+    optimistic: z.boolean(),
+  })
+  .readonly();
+export type TimelineUserMessageItemDto = z.infer<typeof TimelineUserMessageItemSchema>;
+
+export const TimelineAgentMessageItemSchema = z
+  .strictObject({
+    type: z.literal("agent_message"),
+    seq: SeqSchema,
+    turn: TurnSchema,
+    messageId: z.string().nullable(),
+    content: z.array(ContentBlockSchema).readonly(),
+    text: z.string(),
+  })
+  .readonly();
+export type TimelineAgentMessageItemDto = z.infer<typeof TimelineAgentMessageItemSchema>;
+
+export const TimelineAgentThoughtItemSchema = z
+  .strictObject({
+    type: z.literal("agent_thought"),
+    seq: SeqSchema,
+    turn: TurnSchema,
+    messageId: z.string().nullable(),
+    content: z.array(ContentBlockSchema).readonly(),
+    text: z.string(),
+  })
+  .readonly();
+export type TimelineAgentThoughtItemDto = z.infer<typeof TimelineAgentThoughtItemSchema>;
+
+export const TimelineSessionMessageItemSchema = z
+  .strictObject({
+    type: z.literal("session_message"),
+    seq: SeqSchema,
+    turn: TurnSchema,
+    messageId: z.string(),
+    senderSessionId: z.string().nullable(),
+    recipientSessionId: z.string().nullable(),
+    senderMessageId: z.string().nullable(),
+    recipientMessageId: z.string().nullable(),
+    content: z.array(ContentBlockSchema).readonly(),
+    text: z.string(),
+  })
+  .readonly();
+export type TimelineSessionMessageItemDto = z.infer<typeof TimelineSessionMessageItemSchema>;
+
+export const TimelineToolCallItemSchema = z
+  .strictObject({
+    type: z.literal("tool_call"),
+    seq: SeqSchema,
+    turn: TurnSchema,
+    toolCallId: z.string(),
+    title: z.string().nullable(),
+    name: z.string().nullable(),
+    kind: z.string().nullable(),
+    status: z.string().nullable(),
+    content: z.array(ToolCallContentSchema).readonly(),
+    locations: z.array(ToolCallLocationSchema).readonly(),
+    rawInput: z.unknown().optional(),
+    rawOutput: z.unknown().optional(),
+    diffs: z.array(DiffSchema).readonly(),
+    terminals: z.array(TerminalSchema).readonly(),
+    sessions: z.array(SessionReferenceSchema).readonly(),
+  })
+  .readonly();
+export type TimelineToolCallItemDto = z.infer<typeof TimelineToolCallItemSchema>;
+
+export const TimelinePlanItemSchema = z
+  .strictObject({
+    type: z.literal("plan"),
+    seq: SeqSchema,
+    turn: TurnSchema,
+    planId: z.string().nullable(),
+    plan: TimelinePlanDataSchema,
+  })
+  .readonly();
+export type TimelinePlanItemDto = z.infer<typeof TimelinePlanItemSchema>;
+
+export const TimelineCompactionItemSchema = z
+  .strictObject({
+    type: z.literal("compaction"),
+    seq: SeqSchema,
+    turn: TurnSchema,
+    compactionId: z.string(),
+    status: z.string(),
+    summary: z.array(ContentBlockSchema).readonly().nullable(),
+    summaryText: z.string(),
+    error: z.string().nullable(),
+  })
+  .readonly();
+export type TimelineCompactionItemDto = z.infer<typeof TimelineCompactionItemSchema>;
+
+export const TimelineItemSchema = z.discriminatedUnion("type", [
+  TimelineUserMessageItemSchema,
+  TimelineAgentMessageItemSchema,
+  TimelineAgentThoughtItemSchema,
+  TimelineSessionMessageItemSchema,
+  TimelineToolCallItemSchema,
+  TimelinePlanItemSchema,
+  TimelineCompactionItemSchema,
+]);
+export type TimelineItemDto = z.infer<typeof TimelineItemSchema>;
+
+export const TimelineSnapshotDtoSchema = z
+  .strictObject({
+    taskId: z.string(),
+    epoch: z.string(),
+    revision: RevisionSchema,
+    currentTurn: TurnSchema,
+    items: z.array(TimelineItemSchema).readonly(),
+    loadedFromAgent: z.boolean(),
+  })
+  .readonly();
+export type TimelineSnapshotDto = z.infer<typeof TimelineSnapshotDtoSchema>;
+
+export const TimelineDeltaItemTypeSchema = z.enum([
+  "user_message",
+  "agent_message",
+  "agent_thought",
+  "session_message",
+  "compaction",
+]);
+export type TimelineDeltaItemTypeDto = z.infer<typeof TimelineDeltaItemTypeSchema>;
+
+export const TimelineRemoveItemTypeSchema = z.enum(["plan", "user_message"]);
+export type TimelineRemoveItemTypeDto = z.infer<typeof TimelineRemoveItemTypeSchema>;
+
+export const TimelinePatchOpSchema = z.discriminatedUnion("kind", [
+  z
+    .strictObject({
+      kind: z.literal("append"),
+      item: TimelineItemSchema,
+    })
+    .readonly(),
+  z
+    .strictObject({
+      kind: z.literal("delta"),
+      seq: SeqSchema,
+      turn: TurnSchema,
+      itemType: TimelineDeltaItemTypeSchema,
+      textDelta: z.string().optional(),
+      block: ContentBlockSchema.optional(),
+    })
+    .readonly(),
+  z
+    .strictObject({
+      kind: z.literal("update"),
+      item: TimelineItemSchema,
+    })
+    .readonly(),
+  z
+    .strictObject({
+      kind: z.literal("remove"),
+      seq: SeqSchema,
+      itemType: TimelineRemoveItemTypeSchema,
+      planId: z.string().nullable().optional(),
+    })
+    .readonly(),
+]);
+export type TimelinePatchOp = z.infer<typeof TimelinePatchOpSchema>;
+
+export const TimelinePatchEventSchema = z
+  .strictObject({
+    opencodeSessionId: z.string(),
+    taskId: z.string(),
+    epoch: z.string(),
+    revision: RevisionSchema,
+    ops: z.array(TimelinePatchOpSchema).readonly(),
+  })
+  .readonly();
+export type TimelinePatchEvent = z.infer<typeof TimelinePatchEventSchema>;
 
 const MutationResultSchema = z.strictObject({
-  status: z.enum(["ok", "conflict", "busy", "invalid", "duplicate", "notFound", "unsupported", "saveFailed"]),
+  status: z.string(),
   field: z.string().optional(),
 });
 export type MutationResult = z.infer<typeof MutationResultSchema>;
 
-const EmptyInputSchema = z.strictObject({});
-export type EmptyInput = z.infer<typeof EmptyInputSchema>;
-
-const AgentStatusSchema = z.enum(["disabled", "missing", "discovering", "ready", "failed"]);
-export type AgentStatus = z.infer<typeof AgentStatusSchema>;
-
-const AgentModeViewSchema = z.strictObject({
-  value: z.string(),
-  name: z.string(),
-});
-export type AgentModeView = z.infer<typeof AgentModeViewSchema>;
-
-const AgentViewSchema = z.strictObject({
+const GetSettingsInputSchema = z.strictObject({});
+const AgentFields = {
   id: z.string(),
   name: z.string(),
   command: z.string(),
   args: z.array(z.string()),
+};
+
+const AgentInputSchema = z.strictObject({
+  ...AgentFields,
+  env: z.record(z.string(), z.string().nullable()),
+});
+export type AgentInput = z.infer<typeof AgentInputSchema>;
+
+const AgentViewSchema = z.strictObject({
+  ...AgentFields,
   envKeys: z.array(z.string()),
   enabled: z.boolean(),
-  status: AgentStatusSchema,
-  modelCount: z.number().int(),
-  failure: z.string(),
-  modes: z.array(AgentModeViewSchema),
-  defaultMode: z.string(),
 });
 export type AgentView = z.infer<typeof AgentViewSchema>;
 
 const SettingsViewSchema = z.strictObject({
   revision: RevisionSchema,
-  logLevel: z.enum(LOG_LEVELS),
   agents: z.array(AgentViewSchema),
+  logLevel: z.enum(LOG_LEVELS),
 });
 export type SettingsView = z.infer<typeof SettingsViewSchema>;
 
-const AgentInputSchema = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  command: z.string(),
-  args: z.array(z.string()),
-  /** Null keeps the value already stored on the server. */
-  env: z.record(z.string(), z.string().nullable()),
-  /** Omitted keeps the value already stored on the server. */
-  defaultMode: z.string().optional(),
+const TaskUpdatedEventSchema = z.strictObject({
+  opencodeSessionId: z.string(),
+  task: TaskSummarySchema,
 });
-export type AgentInput = z.infer<typeof AgentInputSchema>;
+export type TaskUpdatedEvent = z.infer<typeof TaskUpdatedEventSchema>;
+
+const TaskRemovedEventSchema = z.strictObject({
+  opencodeSessionId: z.string(),
+  taskId: z.string(),
+});
+export type TaskRemovedEvent = z.infer<typeof TaskRemovedEventSchema>;
+
+const ListTasksOutputSchema = z.strictObject({
+  tasks: z.array(TaskSummarySchema),
+});
+export type ListTasksResult = z.infer<typeof ListTasksOutputSchema>;
+
+const GetTaskTimelineOutputSchema = z.strictObject({
+  task: TaskSummarySchema.nullable(),
+  timeline: TimelineSnapshotDtoSchema.nullable(),
+  error: z.string().optional(),
+});
+export type GetTaskTimelineResult = z.infer<typeof GetTaskTimelineOutputSchema>;
+
+const StopTaskOutputSchema = z.strictObject({
+  status: z.enum(["ok", "notFound", "notRunning"]),
+});
+export type StopTaskResult = z.infer<typeof StopTaskOutputSchema>;
 
 export const PRESETS = [
-  { id: "acp-agy", name: "Antigravity", command: "agy", args: ["acp"], env: {} },
+  { id: "agy", name: "Antigravity", command: "agy", args: ["acp", "--process-per-session"], env: {} },
 ] as const satisfies readonly AgentInput[];
-
-const SaveAgentInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  create: z.boolean(),
-  agent: AgentInputSchema,
-});
-export type SaveAgentInput = z.infer<typeof SaveAgentInputSchema>;
-
-const SetEnabledInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  id: z.string(),
-  enabled: z.boolean(),
-});
-export type SetEnabledInput = z.infer<typeof SetEnabledInputSchema>;
-
-const AgentTargetInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  id: z.string(),
-});
-export type AgentTargetInput = z.infer<typeof AgentTargetInputSchema>;
-
-const SetLogLevelInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  logLevel: z.enum(LOG_LEVELS),
-});
-export type SetLogLevelInput = z.infer<typeof SetLogLevelInputSchema>;
-
-const SetDefaultModeInputSchema = z.strictObject({
-  revision: RevisionSchema,
-  id: z.string(),
-  defaultMode: z.string(),
-});
-export type SetDefaultModeInput = z.infer<typeof SetDefaultModeInputSchema>;
-
-const SessionAgentStatusSchema = z.enum(["ready", "stopped", "unsupported", "unavailable", "disabled"]);
-export type SessionAgentStatus = z.infer<typeof SessionAgentStatusSchema>;
-
-const SessionAgentViewSchema = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  status: SessionAgentStatusSchema,
-  reason: z.string(),
-  canDelete: z.boolean(),
-});
-export type SessionAgentView = z.infer<typeof SessionAgentViewSchema>;
-
-const SessionAgentsViewSchema = z.strictObject({ agents: z.array(SessionAgentViewSchema) });
-export type SessionAgentsView = z.infer<typeof SessionAgentsViewSchema>;
-
-const ListSessionsInputSchema = z.strictObject({
-  agentID: z.string(),
-  /** Lists only this directory and its descendants when given. */
-  cwd: z.string().optional(),
-});
-export type ListSessionsInput = z.infer<typeof ListSessionsInputSchema>;
-
-const AgentSessionViewSchema = z.strictObject({
-  agentID: z.string(),
-  id: z.string(),
-  title: z.string(),
-  cwd: z.string(),
-  updatedAt: z.string(),
-  available: z.boolean(),
-});
-export type AgentSessionView = z.infer<typeof AgentSessionViewSchema>;
-
-const AgentSessionsViewSchema = z.strictObject({ sessions: z.array(AgentSessionViewSchema) });
-export type AgentSessionsView = z.infer<typeof AgentSessionsViewSchema>;
-
-const SessionMetaInputSchema = z.strictObject({ sessionID: z.string() });
-export type SessionMetaInput = z.infer<typeof SessionMetaInputSchema>;
-
-const SessionMetaStatusSchema = z.enum(["ok", "notAcp", "unbound", "unavailable"]);
-export type SessionMetaStatus = z.infer<typeof SessionMetaStatusSchema>;
-
-const SessionMetaViewSchema = z.discriminatedUnion("status", [
-  z.strictObject({
-    status: z.literal("ok"),
-    agentID: z.string(),
-    acpSessionID: z.string(),
-    cwd: z.string(),
-    localUpdatedAt: z.string().optional(),
-    remoteUpdatedAt: z.string().optional(),
-  }),
-  z.strictObject({ status: z.literal("unbound"), agentID: z.string() }),
-  z.strictObject({ status: z.literal("notAcp") }),
-  z.strictObject({ status: z.literal("unavailable") }),
-]);
-export type SessionMetaView = z.infer<typeof SessionMetaViewSchema>;
-
-const RebuildSessionInputSchema = z.strictObject({
-  agentID: z.string(),
-  acpSessionID: z.string(),
-  cwd: z.string().optional(),
-  /** The OpenCode session being replaced, when the rebuild starts from an existing projection. */
-  sessionID: z.string().optional(),
-});
-export type RebuildSessionInput = z.infer<typeof RebuildSessionInputSchema>;
-
-const RebuildSessionStatusSchema = z.enum(["ok", "notFound", "unsupported", "unavailable", "loadFailed"]);
-export type RebuildSessionStatus = z.infer<typeof RebuildSessionStatusSchema>;
-
-const RebuiltPayloadViewSchema = z.strictObject({
-  info: z.record(z.string(), z.unknown()),
-  messages: z.array(z.record(z.string(), z.unknown())),
-  location: z.strictObject({ directory: z.string() }),
-});
-export type RebuiltPayloadView = z.infer<typeof RebuiltPayloadViewSchema>;
-
-const RebuildSessionResultSchema = z.strictObject({
-  status: RebuildSessionStatusSchema,
-  sessionID: z.string(),
-  reason: z.string(),
-  updatedAt: z.string(),
-  payload: RebuiltPayloadViewSchema.optional(),
-});
-export type RebuildSessionResult = z.infer<typeof RebuildSessionResultSchema>;
-
-const DeleteSessionInputSchema = z.strictObject({
-  agentID: z.string(),
-  sessionID: z.string(),
-});
-export type DeleteSessionInput = z.infer<typeof DeleteSessionInputSchema>;
-
-const SessionStateInputSchema = z.strictObject({
-  sessionID: z.string(),
-  /** false 时只读本地快照，不加载或恢复会话。 */
-  ensureLoaded: z.boolean().optional(),
-});
-export type SessionStateInput = z.infer<typeof SessionStateInputSchema>;
-
-const SessionStateStatusSchema = z.enum(["ok", "cached", "notAcp", "unbound", "unavailable"]);
-export type SessionStateStatus = z.infer<typeof SessionStateStatusSchema>;
-
-const SessionOptionValueViewSchema = z.strictObject({
-  value: z.string(),
-  name: z.string(),
-  description: z.string().optional(),
-});
-export type SessionOptionValueView = z.infer<typeof SessionOptionValueViewSchema>;
-
-const SessionOptionViewSchema = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  description: z.string().optional(),
-  category: z.string().optional(),
-  type: z.enum(["select", "boolean"]),
-  current: z.union([z.string(), z.boolean()]),
-  values: z.array(SessionOptionValueViewSchema).optional(),
-});
-export type SessionOptionView = z.infer<typeof SessionOptionViewSchema>;
-
-const SessionCommandViewSchema = z.strictObject({
-  name: z.string(),
-  description: z.string(),
-  /** Placeholder for the command's arguments, when the agent asks for them. */
-  hint: z.string().optional(),
-});
-export type SessionCommandView = z.infer<typeof SessionCommandViewSchema>;
-
-const SessionSubagentStateSchema = z.enum(["running", "idle", "requires_action", "unknown"]);
-export type SessionSubagentState = z.infer<typeof SessionSubagentStateSchema>;
-
-const SessionSubagentViewSchema = z.strictObject({
-  sessionID: z.string(),
-  title: z.string().nullable(),
-  description: z.string().nullable(),
-  state: SessionSubagentStateSchema,
-});
-export type SessionSubagentView = z.infer<typeof SessionSubagentViewSchema>;
-
-const SessionStateViewSchema = z.strictObject({
-  status: SessionStateStatusSchema,
-  agentID: z.string().optional(),
-  agentName: z.string().optional(),
-  acpSessionID: z.string().optional(),
-  cwd: z.string().optional(),
-  options: z.array(SessionOptionViewSchema),
-  commands: z.array(SessionCommandViewSchema),
-  subagents: z.array(SessionSubagentViewSchema),
-});
-export type SessionStateView = z.infer<typeof SessionStateViewSchema>;
-
-const SetSessionOptionInputSchema = z.strictObject({
-  sessionID: z.string(),
-  configID: z.string(),
-  value: z.union([z.string(), z.boolean()]),
-});
-export type SetSessionOptionInput = z.infer<typeof SetSessionOptionInputSchema>;
-
-const RunCommandInputSchema = z.strictObject({
-  sessionID: z.string(),
-  name: z.string(),
-  input: z.string(),
-  delivery: z.enum(["steer", "queue"]).optional(),
-});
-export type RunCommandInput = z.infer<typeof RunCommandInputSchema>;
-
-const RunCommandStatusSchema = z.enum(["ok", "notAcp", "notFound", "unavailable", "failed"]);
-export type RunCommandStatus = z.infer<typeof RunCommandStatusSchema>;
-
-const RunCommandResultSchema = z.strictObject({
-  status: RunCommandStatusSchema,
-  message: z.string().optional(),
-});
-export type RunCommandResult = z.infer<typeof RunCommandResultSchema>;
-
-const ElicitationFieldOptionSchema = z.strictObject({
-  value: z.string(),
-  label: z.string(),
-  description: z.string().optional(),
-});
-export type ElicitationFieldOption = z.infer<typeof ElicitationFieldOptionSchema>;
-
-const ElicitationFieldSchema = z.strictObject({
-  key: z.string(),
-  title: z.string().optional(),
-  description: z.string().optional(),
-  required: z.boolean().optional(),
-  type: z.enum(["string", "number", "integer", "boolean", "multiselect"]),
-  format: z.enum(["email", "uri", "date", "date-time"]).optional(),
-  minLength: z.number().optional(),
-  maxLength: z.number().optional(),
-  pattern: z.string().optional(),
-  minimum: z.number().optional(),
-  maximum: z.number().optional(),
-  minItems: z.number().optional(),
-  maxItems: z.number().optional(),
-  default: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).optional(),
-  options: z.array(ElicitationFieldOptionSchema).optional(),
-});
-export type ElicitationField = z.infer<typeof ElicitationFieldSchema>;
-
-const ElicitationRequestViewSchema = z.strictObject({
-  requestID: z.string(),
-  formID: z.string(),
-  sessionID: z.string(),
-  directory: z.string(),
-  agentName: z.string(),
-  message: z.string().optional(),
-  fields: z.array(ElicitationFieldSchema),
-  toolCallID: z.string().optional(),
-});
-export type ElicitationRequestView = z.infer<typeof ElicitationRequestViewSchema>;
-
-const ElicitationCancelledSchema = z.strictObject({
-  requestID: z.string(),
-  sessionID: z.string(),
-  formID: z.string(),
-});
-export type ElicitationCancelled = z.infer<typeof ElicitationCancelledSchema>;
-
-const SettleElicitationInputSchema = z.strictObject({
-  requestID: z.string(),
-  formID: z.string(),
-  action: z.enum(["accept", "cancel", "decline"]),
-  content: z.record(z.string(), z.unknown()).optional(),
-});
-export type SettleElicitationInput = z.infer<typeof SettleElicitationInputSchema>;
-
-const PendingElicitationsInputSchema = z.strictObject({
-  sessionID: z.string().optional(),
-});
-export type PendingElicitationsInput = z.infer<typeof PendingElicitationsInputSchema>;
-
-const PendingElicitationsViewSchema = z.strictObject({
-  requests: z.array(ElicitationRequestViewSchema),
-});
-export type PendingElicitationsView = z.infer<typeof PendingElicitationsViewSchema>;
 
 export const AcpRpc = Rpc.define({
   id: "acp",
   events: {
-    elicitation: { schema: ElicitationRequestViewSchema },
-    elicitationCancelled: { schema: ElicitationCancelledSchema },
+    taskUpdated: { schema: TaskUpdatedEventSchema },
+    taskRemoved: { schema: TaskRemovedEventSchema },
+    timelinePatch: { schema: TimelinePatchEventSchema },
   },
   methods: {
-    settings: { input: EmptyInputSchema, output: SettingsViewSchema },
-    saveAgent: { input: SaveAgentInputSchema, output: MutationResultSchema },
-    setEnabled: { input: SetEnabledInputSchema, output: MutationResultSchema },
-    removeAgent: { input: AgentTargetInputSchema, output: MutationResultSchema },
-    retryAgent: { input: AgentTargetInputSchema, output: MutationResultSchema },
-    setDefaultMode: { input: SetDefaultModeInputSchema, output: MutationResultSchema },
-    setLogLevel: { input: SetLogLevelInputSchema, output: MutationResultSchema },
-    listAgents: { input: EmptyInputSchema, output: SessionAgentsViewSchema },
-    listSessions: { input: ListSessionsInputSchema, output: AgentSessionsViewSchema },
-    sessionMeta: { input: SessionMetaInputSchema, output: SessionMetaViewSchema },
-    rebuildSession: { input: RebuildSessionInputSchema, output: RebuildSessionResultSchema },
-    deleteSession: { input: DeleteSessionInputSchema, output: MutationResultSchema },
-    sessionState: { input: SessionStateInputSchema, output: SessionStateViewSchema },
-    setSessionOption: { input: SetSessionOptionInputSchema, output: MutationResultSchema },
-    runCommand: { input: RunCommandInputSchema, output: RunCommandResultSchema },
-    settleElicitation: { input: SettleElicitationInputSchema, output: MutationResultSchema },
-    pendingElicitations: { input: PendingElicitationsInputSchema, output: PendingElicitationsViewSchema },
+    getSettings: { input: GetSettingsInputSchema, output: SettingsViewSchema },
+    saveAgent: {
+      input: z.strictObject({ revision: RevisionSchema, create: z.boolean(), agent: AgentInputSchema }),
+      output: MutationResultSchema,
+    },
+    removeAgent: {
+      input: z.strictObject({ revision: RevisionSchema, id: z.string() }),
+      output: MutationResultSchema,
+    },
+    setEnabled: {
+      input: z.strictObject({ revision: RevisionSchema, id: z.string(), enabled: z.boolean() }),
+      output: MutationResultSchema,
+    },
+    setLogLevel: {
+      input: z.strictObject({ revision: RevisionSchema, logLevel: z.enum(LOG_LEVELS) }),
+      output: MutationResultSchema,
+    },
+    listTasks: {
+      input: z.strictObject({ sessionId: z.string() }),
+      output: ListTasksOutputSchema,
+    },
+    getTaskTimeline: {
+      input: z.strictObject({ sessionId: z.string(), taskId: z.string() }),
+      output: GetTaskTimelineOutputSchema,
+    },
+    stopTask: {
+      input: z.strictObject({ sessionId: z.string(), taskId: z.string() }),
+      output: StopTaskOutputSchema,
+    },
   },
 });

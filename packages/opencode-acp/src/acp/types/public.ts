@@ -2,6 +2,7 @@ import type {
   AgentCapabilities,
   AuthMethod,
   AvailableCommand,
+  CompactionStatus,
   CompleteElicitationNotification,
   ContentBlock,
   CreateElicitationRequest,
@@ -15,7 +16,6 @@ import type {
   KillTerminalResponse,
   McpServer,
   Notice,
-  Plan,
   PlanEntry,
   PromptResponse,
   ReadTextFileRequest,
@@ -38,7 +38,6 @@ import type {
   ToolCallLocation,
   ToolCallStatus,
   ToolKind,
-  UsageUpdate,
   WaitForTerminalExitRequest,
   WaitForTerminalExitResponse,
   WriteTextFileRequest,
@@ -46,9 +45,9 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type { InitialSessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 
+import type { AcpClient } from "../client/client.js";
 import type { AcpError } from "../errors.js";
 import type { AcpLogger } from "../logger.js";
-import type { AcpClient } from "../client/client.js";
 import type { AcpSession } from "../session/session.js";
 
 export type MaybePromise<T> = T | Promise<T>;
@@ -85,6 +84,7 @@ export interface SessionOptionsSnapshot {
   readonly modes: SessionModeState | null;
   readonly mode: string | null;
   readonly model: string | null;
+  readonly thoughtLevel: string | null;
 }
 
 export interface ConfigSelectOption {
@@ -120,15 +120,103 @@ export type ConfigOption =
       readonly currentValue: boolean;
     };
 
-export interface MessageSnapshot {
-  readonly id: string | null;
-  readonly role: "user" | "assistant" | "thought";
+export interface UsageSnapshot {
+  readonly used: number;
+  readonly size: number;
+  readonly cost: { readonly amount: number; readonly currency: string } | null;
+  readonly _meta?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface SubagentSnapshot {
+  readonly sessionId: string;
+  readonly title: string | null;
+  readonly description: string | null;
+  readonly cwd: string;
+  readonly additionalDirectories: readonly string[];
+  readonly capabilities: SubagentSessionCapabilities | null;
+  readonly state: StateUpdate | null;
+}
+
+export interface SessionSnapshot {
+  readonly sessionId: string;
+  readonly parentSessionId: string | null;
+  readonly kind: "root" | "subagent";
+  readonly lifecycle: SessionLifecycle;
+
+  readonly cwd: string;
+  readonly additionalDirectories: readonly string[];
+  readonly title: string | null;
+  /** 协议 SessionInfoUpdate.updatedAt（ISO 8601）；不随本地 chunk 刷新。 */
+  readonly updatedAt: string | null;
+
+  readonly hasConfigOptions: boolean;
+  readonly configOptions: readonly ConfigOption[];
+  readonly modes: SessionModeState | null;
+  readonly mode: string | null;
+  readonly model: string | null;
+  readonly thoughtLevel: string | null;
+
+  readonly availableCommands: readonly AvailableCommand[];
+  readonly usage: UsageSnapshot | null;
+  readonly subagents: readonly SubagentSnapshot[];
+
+  readonly isPrompting: boolean;
+  readonly agentStatus: SessionStatusSnapshot | null;
+
+  /** 会话快照单调版本号；仅当上述字段变化时递增。 */
+  readonly revision: number;
+  readonly canPrompt: boolean;
+  readonly canCancel: boolean;
+  readonly canConfigure: boolean;
+  readonly canClose: boolean;
+}
+
+export type TimelineItemType =
+  "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call" | "plan" | "compaction";
+
+export interface TimelineItemBase {
+  /** 会话内严格单调递增的唯一序号（从 1 开始），首次插入即固定、永不复用。 */
+  readonly seq: number;
+  /** 所属对话轮次（从 1 开始；首条用户消息之前为 0）。 */
+  readonly turn: number;
+}
+
+export interface TimelineUserMessageItem extends TimelineItemBase {
+  readonly type: "user_message";
+  readonly messageId: string | null;
   readonly content: readonly ContentBlock[];
   readonly text: string;
+  /** 本地 prompt() 乐观写入、尚未收到回显或后续回复确认时为 true。 */
   readonly optimistic: boolean;
 }
 
-export interface ToolCallSnapshot {
+export interface TimelineAgentMessageItem extends TimelineItemBase {
+  readonly type: "agent_message";
+  readonly messageId: string | null;
+  readonly content: readonly ContentBlock[];
+  readonly text: string;
+}
+
+export interface TimelineAgentThoughtItem extends TimelineItemBase {
+  readonly type: "agent_thought";
+  readonly messageId: string | null;
+  readonly content: readonly ContentBlock[];
+  readonly text: string;
+}
+
+export interface TimelineSessionMessageItem extends TimelineItemBase {
+  readonly type: "session_message";
+  readonly messageId: string;
+  readonly senderSessionId: string | null;
+  readonly recipientSessionId: string | null;
+  readonly senderMessageId: string | null;
+  readonly recipientMessageId: string | null;
+  readonly content: readonly ContentBlock[];
+  readonly text: string;
+}
+
+export interface TimelineToolCallItem extends TimelineItemBase {
+  readonly type: "tool_call";
   readonly toolCallId: string;
   readonly title: string | null;
   readonly name: string | null;
@@ -143,80 +231,85 @@ export interface ToolCallSnapshot {
   readonly sessions: readonly SessionReference[];
 }
 
-export type PlanSnapshot =
-  | {
-      readonly planId: string;
-      readonly type: "items";
-      readonly entries: readonly PlanEntry[];
-    }
-  | {
-      readonly planId: string;
-      readonly type: "markdown";
-      readonly content: string;
-      readonly path: string | null;
-    };
+export type TimelinePlanData =
+  | { readonly type: "items"; readonly entries: readonly PlanEntry[] }
+  | { readonly type: "markdown"; readonly content: string; readonly path: string | null };
 
-export interface CompactionSnapshot {
+export interface TimelinePlanItem extends TimelineItemBase {
+  readonly type: "plan";
+  /** plan_update 携带的协议 planId；legacy plan 更新为 null。 */
+  readonly planId: string | null;
+  readonly plan: TimelinePlanData;
+}
+
+export interface TimelineCompactionItem extends TimelineItemBase {
+  readonly type: "compaction";
   readonly compactionId: string;
-  readonly status: string;
+  readonly status: CompactionStatus;
   readonly summary: readonly ContentBlock[] | null;
+  readonly summaryText: string;
   readonly error: string | null;
 }
 
-export interface SubagentSnapshot {
+export type TimelineItem =
+  | TimelineUserMessageItem
+  | TimelineAgentMessageItem
+  | TimelineAgentThoughtItem
+  | TimelineSessionMessageItem
+  | TimelineToolCallItem
+  | TimelinePlanItem
+  | TimelineCompactionItem;
+
+export interface TimelineSnapshot {
   readonly sessionId: string;
-  readonly title: string | null;
-  readonly description: string | null;
-  readonly cwd: string;
-  readonly additionalDirectories: readonly string[];
-  readonly capabilities: SubagentSessionCapabilities | null;
-  readonly state: StateUpdate | null;
-}
-
-export interface SessionMessageSnapshot {
-  readonly messageId: string;
-  readonly senderSessionId: string | null;
-  readonly recipientSessionId: string | null;
-  readonly senderMessageId: string | null;
-  readonly recipientMessageId: string | null;
-  readonly content: readonly ContentBlock[];
-}
-
-export interface SessionSnapshot {
-  readonly sessionId: string;
-  readonly parentSessionId: string | null;
-  readonly kind: "root" | "subagent";
-  readonly lifecycle: SessionLifecycle;
-
-  readonly cwd: string;
-  readonly additionalDirectories: readonly string[];
-  readonly title: string | null;
-  readonly updatedAt: string | null;
-
-  readonly hasConfigOptions: boolean;
-  readonly configOptions: readonly ConfigOption[];
-  readonly modes: SessionModeState | null;
-  readonly mode: string | null;
-  readonly model: string | null;
-
-  readonly availableCommands: readonly AvailableCommand[];
-  readonly messages: readonly MessageSnapshot[];
-  readonly toolCalls: readonly ToolCallSnapshot[];
-  readonly plan: Plan | null;
-  readonly plans: readonly PlanSnapshot[];
-  readonly usage: UsageUpdate | null;
-  readonly compactions: readonly CompactionSnapshot[];
-  readonly subagents: readonly SubagentSnapshot[];
-  readonly sessionMessages: readonly SessionMessageSnapshot[];
-
-  readonly isPrompting: boolean;
-  readonly agentStatus: SessionStatusSnapshot | null;
+  readonly items: readonly TimelineItem[];
+  readonly currentTurn: number;
+  /** 仅随时间线变更递增，与 SessionSnapshot.revision 完全解耦。 */
   readonly revision: number;
-  readonly canPrompt: boolean;
-  readonly canCancel: boolean;
-  readonly canConfigure: boolean;
-  readonly canClose: boolean;
 }
+
+export type TimelineDeltaItemType =
+  "user_message" | "agent_message" | "agent_thought" | "session_message" | "compaction";
+
+export type TimelineEvent =
+  | {
+      readonly type: "timeline-append";
+      readonly item: TimelineItem;
+      readonly revision: number;
+    }
+  | {
+      readonly type: "timeline-delta";
+      readonly seq: number;
+      readonly turn: number;
+      readonly itemType: TimelineDeltaItemType;
+      /** 本次到达的原始增量块（文本或 image / audio / resource 等）。 */
+      readonly block: ContentBlock;
+      /** block.type === "text" 时为纯增量文本，否则为 null。 */
+      readonly textDelta: string | null;
+      readonly revision: number;
+    }
+  | {
+      readonly type: "timeline-update";
+      readonly item: TimelineItem;
+      readonly revision: number;
+    }
+  | {
+      readonly type: "timeline-remove";
+      readonly seq: number;
+      readonly itemType: "plan";
+      readonly planId: string | null;
+      readonly revision: number;
+    }
+  | {
+      readonly type: "timeline-remove";
+      readonly seq: number;
+      readonly itemType: "user_message";
+      readonly revision: number;
+    }
+  | {
+      readonly type: "timeline-replayed";
+      readonly timeline: TimelineSnapshot;
+    };
 
 export interface ClientSnapshot {
   readonly state: ClientState;
@@ -253,7 +346,16 @@ export type ClientEvent =
   | { readonly type: "error"; readonly error: AcpError };
 
 export type SessionEvent =
-  | { readonly type: "update"; readonly update: SessionUpdate; readonly revision: number }
+  | TimelineEvent
+  | { readonly type: "snapshot"; readonly revision: number }
+  | { readonly type: "notice"; readonly notice: Notice; readonly replay: boolean }
+  | {
+      readonly type: "update";
+      readonly update: SessionUpdate;
+      readonly replay: boolean;
+      readonly revision: number;
+      readonly timelineRevision: number;
+    }
   | { readonly type: "prompt-start"; readonly content: readonly ContentBlock[] }
   | { readonly type: "prompt-end"; readonly response: PromptResponse }
   | {

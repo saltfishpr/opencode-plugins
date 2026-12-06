@@ -1,50 +1,22 @@
 import type {
   AvailableCommand,
   ContentBlock,
-  Plan,
-  PlanEntry,
+  SessionConfigOption,
   SessionModeState,
   SessionUpdate,
   StateUpdate,
   SubagentSessionCapabilities,
-  UsageUpdate,
 } from "@agentclientprotocol/sdk";
 
-import type { ConfigOption, SessionLifecycle, SessionStatusSnapshot } from "../types/public.js";
+import type {
+  ConfigOption,
+  SessionLifecycle,
+  SessionStatusSnapshot,
+  TimelineEvent,
+  UsageSnapshot,
+} from "../types/public.js";
 import { normalizeConfigOptions } from "./config.js";
-
-export type MessageRole = "user" | "assistant" | "thought";
-
-export interface MessageState {
-  id: string | null;
-  role: MessageRole;
-  content: ContentBlock[];
-  textParts: string[];
-  optimistic: boolean;
-}
-
-export interface ToolCallState {
-  toolCallId: string;
-  title: string | null;
-  name: string | null;
-  kind: import("@agentclientprotocol/sdk").ToolKind | null;
-  status: import("@agentclientprotocol/sdk").ToolCallStatus | null;
-  content: import("@agentclientprotocol/sdk").ToolCallContent[];
-  locations: import("@agentclientprotocol/sdk").ToolCallLocation[];
-  rawInput?: unknown;
-  rawOutput?: unknown;
-}
-
-export type PlanState =
-  | { planId: string; type: "items"; entries: PlanEntry[] }
-  | { planId: string; type: "markdown"; content: string; path: string | null };
-
-export interface CompactionState {
-  compactionId: string;
-  status: string;
-  summary: ContentBlock[] | null;
-  error: string | null;
-}
+import { TimelineState } from "./timeline.js";
 
 export interface SubagentMeta {
   sessionId: string;
@@ -56,21 +28,13 @@ export interface SubagentMeta {
   state: StateUpdate | null;
 }
 
-export interface SessionMessageState {
-  messageId: string;
-  senderSessionId: string | null;
-  recipientSessionId: string | null;
-  senderMessageId: string | null;
-  recipientMessageId: string | null;
-  content: ContentBlock[];
-}
-
 export interface SessionStateInit {
   sessionId: string;
   kind: "root" | "subagent";
   parent: SessionState | null;
   cwd: string;
   additionalDirectories: string[];
+  replaying?: boolean;
 }
 
 export class SessionState {
@@ -92,26 +56,18 @@ export class SessionState {
   modes: SessionModeState | null = null;
 
   availableCommands: AvailableCommand[] = [];
-  messages: MessageState[] = [];
-  messageById = new Map<string, MessageState>();
-  lastMessageByRole = new Map<MessageRole, MessageState>();
-
-  toolCalls: ToolCallState[] = [];
-  toolCallById = new Map<string, ToolCallState>();
-
-  plan: Plan | null = null;
-  plans = new Map<string, PlanState>();
-  usage: UsageUpdate | null = null;
-  compactions = new Map<string, CompactionState>();
+  usage: UsageSnapshot | null = null;
   subagents = new Map<string, SubagentMeta>();
-  sessionMessages = new Map<string, SessionMessageState>();
 
   isPrompting = false;
   agentStatus: SessionStatusSnapshot | null = null;
-  pendingUserMessage: MessageState | null = null;
-  pendingUserReplacement = false;
+
+  readonly timeline = new TimelineState();
 
   loading = false;
+  replaying: boolean;
+  replaySnapshotDirty = false;
+  replayHadTimelineUpdates = false;
   pendingStateUpdates: SessionUpdate[] = [];
 
   revision = 0;
@@ -124,44 +80,31 @@ export class SessionState {
     this.rootAdditionalDirectories = [...init.additionalDirectories];
     this.reportedCwd = init.kind === "root" ? init.cwd : null;
     this.reportedAdditionalDirectories = init.kind === "root" ? [...init.additionalDirectories] : null;
+    this.replaying = init.replaying === true;
+  }
+
+  get timelineRevision(): number {
+    return this.timeline.revision;
   }
 
   touch(): void {
     this.revision += 1;
   }
 
-  beginPrompt(content: readonly ContentBlock[]): void {
+  beginPrompt(content: readonly ContentBlock[]): TimelineEvent {
     this.isPrompting = true;
-    this.lastMessageByRole.clear();
-
-    const blocks = [...content];
-    const message: MessageState = {
-      id: null,
-      role: "user",
-      content: blocks,
-      textParts: blocks
-        .filter((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text")
-        .map((block) => block.text),
-      optimistic: true,
-    };
-
-    this.messages.push(message);
-    this.pendingUserMessage = message;
-    this.pendingUserReplacement = true;
-    this.lastMessageByRole.set("user", message);
+    this.touch();
+    return this.timeline.beginPrompt(content);
   }
 
-  endPrompt(): void {
+  endPrompt(failed = false): TimelineEvent[] {
     this.isPrompting = false;
-    if (this.pendingUserMessage) {
-      this.pendingUserMessage.optimistic = false;
-    }
-    this.pendingUserMessage = null;
-    this.pendingUserReplacement = false;
+    this.touch();
+    return this.timeline.endPrompt(failed);
   }
 
   finishLoading(
-    configOptions: readonly import("@agentclientprotocol/sdk").SessionConfigOption[] | null | undefined,
+    configOptions: readonly SessionConfigOption[] | null | undefined,
     modes: SessionModeState | null | undefined,
   ): SessionUpdate[] {
     this.hasConfigOptions = configOptions != null;

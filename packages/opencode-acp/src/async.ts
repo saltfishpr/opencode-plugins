@@ -12,26 +12,23 @@ export function deferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
-/** Waits without keeping the process alive. */
-export function delay(ms: number): Promise<void> {
+/**
+ * Waits `ms` without keeping the process alive, returning early when `signal`
+ * aborts. Resolves either way; it never rejects.
+ */
+export function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+
   return new Promise((resolve) => {
-    setTimeout(resolve, ms).unref?.();
+    const done = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", done, { once: true });
   });
-}
-
-/** A wait that never rejects, so it can be raced against other outcomes. */
-export function timeout(ms: number): { readonly promise: Promise<"timeout">; cancel(): void } {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const promise = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), ms);
-  });
-
-  return {
-    promise,
-    cancel() {
-      if (timer !== undefined) clearTimeout(timer);
-    },
-  };
 }
 
 /** Resolves when `signal` aborts, including when it already has. */

@@ -26,7 +26,7 @@ type LoadResult = { connection: Connection; settings: SettingsView } | { connect
 
 function SettingsList(props: { children: JSX.Element }) {
   return (
-    <div data-component="settings-list" data-variant="catalog">
+    <div data-component="settings-list" data-variant="catalog" data-focus-scope>
       {props.children}
     </div>
   );
@@ -34,9 +34,10 @@ function SettingsList(props: { children: JSX.Element }) {
 
 export function Settings() {
   const ctx = usePlugin<typeof definition>();
-  const ids = () => ctx.servers.list();
-  const selectedID = createMemo(() => resolveServerID(ctx, ids()));
+  const serverIDs = () => ctx.servers.list();
+  const selectedID = createMemo(() => resolveServerID(ctx, serverIDs()));
   const selected = () => ctx.servers.get(selectedID() ?? "");
+  // Keep the same object while the server and client are unchanged, so the resource below does not refetch on render.
   const connection = createMemo<Connection | undefined>((previous) => {
     const server = selected();
     if (!server?.connected || !server.compatible) return undefined;
@@ -48,7 +49,7 @@ export function Settings() {
     async (target): Promise<LoadResult> => {
       try {
         const settings = await retryUnavailable(() =>
-          target.client.rpc(AcpRpc).settings({}, { signal: AbortSignal.timeout(10_000) }),
+          target.client.rpc(AcpRpc).getSettings({}, { signal: AbortSignal.timeout(10_000) }),
         );
         return { connection: target, settings };
       } catch (error) {
@@ -60,22 +61,21 @@ export function Settings() {
       }
     },
   );
+  // Drop a result whose connection is no longer selected, so switching servers never shows the previous one's settings.
   const result = () => (resource.latest?.connection === connection() ? resource.latest : undefined);
   const settings = () => {
     const current = result();
     return current && "settings" in current ? current.settings : undefined;
   };
+  // Reconcile by id so the 5s poll updates rows in place instead of remounting them and dropping focus or open menus.
   const [agents, setAgents] = createStore<AgentView[]>([]);
   createRenderEffect(() => setAgents(reconcile([...(settings()?.agents ?? [])], { key: "id" })));
 
   createEffect(() => {
     if (connection() === undefined) return;
-    const current = settings();
-    const interval =
-      current === undefined || current.agents.some((agent) => agent.status === "discovering") ? 1000 : 5000;
     const timer = setInterval(() => {
       if (!resource.loading) void refetch();
-    }, interval);
+    }, 5000);
     onCleanup(() => clearInterval(timer));
   });
 
@@ -84,7 +84,7 @@ export function Settings() {
   const serverLabel = (server: ServerRef) => (server.local ? `${server.name} · ${ctx.t("thisComputer")}` : server.name);
   const statusMessage = () => {
     const server = selected();
-    if (server === undefined) return ids().length === 0 ? undefined : ctx.t("offline");
+    if (server === undefined) return serverIDs().length === 0 ? undefined : ctx.t("offline");
     if (!server.compatible) return ctx.t("incompatible");
     if (!server.connected) return ctx.t("offline");
     const current = result();
@@ -157,12 +157,12 @@ export function Settings() {
       title={ctx.t("title")}
       description={ctx.t("description")}
       actions={
-        <Show when={ids().length > 1}>
+        <Show when={serverIDs().length > 1}>
           <ServerSwitcher
-            ids={ids()}
+            ids={serverIDs()}
             selected={selectedID()}
             onSelect={(id) => {
-              chooseServer(id);
+              chooseServer(ctx, id);
               setActionError(undefined);
             }}
           />
@@ -223,57 +223,36 @@ export function Settings() {
           }
         >
           {(current: () => SettingsView) => (
-            <div class="acp-agent-list">
-              <For
-                each={agents}
-                fallback={
-                  <SettingsList>
-                    <div class="acp-agents-message">{ctx.t("empty")}</div>
-                  </SettingsList>
-                }
-              >
+            <SettingsList>
+              <For each={agents} fallback={<div class="acp-agents-message">{ctx.t("empty")}</div>}>
                 {(agent) => (
-                  <SettingsList>
-                    <AgentRow
-                      agent={agent}
-                      pending={pending() !== undefined}
-                      onEdit={() => {
-                        const server = selected();
-                        if (server !== undefined)
-                          openForm(server, current().revision, undefined, {
-                            ...agent,
-                            args: [...agent.args],
-                            envKeys: [...agent.envKeys],
-                          });
-                      }}
-                      onToggle={() => {
-                        const id = selectedID();
-                        if (id !== undefined)
-                          void act(id, (rpc) =>
-                            rpc.setEnabled({ revision: current().revision, id: agent.id, enabled: !agent.enabled }),
-                          );
-                      }}
-                      onRetry={() => {
-                        const id = selectedID();
-                        if (id !== undefined)
-                          void act(id, (rpc) => rpc.retryAgent({ revision: current().revision, id: agent.id }));
-                      }}
-                      onRemove={() => {
-                        const server = selected();
-                        if (server !== undefined) void removeAgent(server, agent, current().revision);
-                      }}
-                      onSelectMode={(mode) => {
-                        const id = selectedID();
-                        if (id !== undefined)
-                          void act(id, (rpc) =>
-                            rpc.setDefaultMode({ revision: current().revision, id: agent.id, defaultMode: mode }),
-                          );
-                      }}
-                    />
-                  </SettingsList>
+                  <AgentRow
+                    agent={agent}
+                    pending={pending() !== undefined}
+                    onEdit={() => {
+                      const server = selected();
+                      if (server !== undefined)
+                        openForm(server, current().revision, undefined, {
+                          ...agent,
+                          args: [...agent.args],
+                          envKeys: [...agent.envKeys],
+                        });
+                    }}
+                    onToggle={() => {
+                      const id = selectedID();
+                      if (id !== undefined)
+                        void act(id, (rpc) =>
+                          rpc.setEnabled({ revision: current().revision, id: agent.id, enabled: !agent.enabled }),
+                        );
+                    }}
+                    onRemove={() => {
+                      const server = selected();
+                      if (server !== undefined) void removeAgent(server, agent, current().revision);
+                    }}
+                  />
                 )}
               </For>
-            </div>
+            </SettingsList>
           )}
         </Show>
         <Show when={actionError()?.id === selectedID() ? actionError()?.text : undefined}>
@@ -291,7 +270,7 @@ export function Settings() {
               <ctx.ui.Select
                 label={ctx.t("logLevel")}
                 value={current().logLevel}
-                options={LOG_LEVELS.map((level) => ({ label: level, value: level }))}
+                options={LOG_LEVELS.map((level) => ({ label: ctx.t(`logLevel.${level}`), value: level }))}
                 disabled={pending() !== undefined}
                 onChange={(logLevel) => {
                   const id = selectedID();

@@ -1,50 +1,6 @@
-import type { ContentBlock, Diff, SessionReference, Terminal, ToolCallContent } from "@agentclientprotocol/sdk";
-
-import type {
-  ClientSnapshot,
-  CompactionSnapshot,
-  MessageSnapshot,
-  PlanSnapshot,
-  SessionMessageSnapshot,
-  SessionSnapshot,
-  SubagentSnapshot,
-  ToolCallSnapshot,
-} from "../types/public.js";
-import { deriveMode, deriveModel } from "./config.js";
+import type { ClientSnapshot, SessionSnapshot, SubagentSnapshot } from "../types/public.js";
+import { deriveMode, deriveModel, deriveThoughtLevel } from "./config.js";
 import type { SessionState, SubagentMeta } from "./state.js";
-
-function copyContent(content: readonly ContentBlock[]): ContentBlock[] {
-  return [...content];
-}
-
-function toolCallDiffs(content: readonly ToolCallContent[]): Diff[] {
-  return content
-    .filter((item): item is Diff & { type: "diff" } => item.type === "diff")
-    .map((item) => ({
-      path: item.path,
-      oldText: item.oldText ?? null,
-      newText: item.newText,
-      ...(item._meta ? { _meta: item._meta } : {}),
-    }));
-}
-
-function toolCallTerminals(content: readonly ToolCallContent[]): Terminal[] {
-  return content
-    .filter((item): item is Terminal & { type: "terminal" } => item.type === "terminal")
-    .map((item) => ({
-      terminalId: item.terminalId,
-      ...(item._meta ? { _meta: item._meta } : {}),
-    }));
-}
-
-function toolCallSessions(content: readonly ToolCallContent[]): SessionReference[] {
-  return content
-    .filter((item): item is SessionReference & { type: "session" } => item.type === "session")
-    .map((item) => ({
-      sessionId: item.sessionId,
-      ...(item._meta ? { _meta: item._meta } : {}),
-    }));
-}
 
 function subagentSnapshot(meta: SubagentMeta, parent: SessionState): SubagentSnapshot {
   return {
@@ -52,7 +8,9 @@ function subagentSnapshot(meta: SubagentMeta, parent: SessionState): SubagentSna
     title: meta.title,
     description: meta.description,
     cwd: meta.reportedCwd ?? parent.effectiveCwd(),
-    additionalDirectories: meta.reportedAdditionalDirectories ?? parent.effectiveAdditionalDirectories(),
+    additionalDirectories: meta.reportedAdditionalDirectories
+      ? [...meta.reportedAdditionalDirectories]
+      : parent.effectiveAdditionalDirectories(),
     capabilities: meta.capabilities,
     state: meta.state,
   };
@@ -65,61 +23,13 @@ function subagentCapabilities(state: SessionState) {
   return state.parent.subagents.get(state.sessionId)?.capabilities ?? null;
 }
 
-export function buildSessionSnapshot(state: SessionState, clientReady: boolean): SessionSnapshot {
-  const messages: MessageSnapshot[] = state.messages.map((message) => ({
-    id: message.id,
-    role: message.role,
-    content: copyContent(message.content),
-    text: message.textParts.join(""),
-    optimistic: message.optimistic,
-  }));
-
-  const toolCalls: ToolCallSnapshot[] = state.toolCalls.map((toolCall) => ({
-    toolCallId: toolCall.toolCallId,
-    title: toolCall.title,
-    name: toolCall.name,
-    kind: toolCall.kind,
-    status: toolCall.status,
-    content: [...toolCall.content],
-    locations: [...toolCall.locations],
-    ...(toolCall.rawInput !== undefined ? { rawInput: toolCall.rawInput } : {}),
-    ...(toolCall.rawOutput !== undefined ? { rawOutput: toolCall.rawOutput } : {}),
-    diffs: toolCallDiffs(toolCall.content),
-    terminals: toolCallTerminals(toolCall.content),
-    sessions: toolCallSessions(toolCall.content),
-  }));
-
-  const plans: PlanSnapshot[] = [...state.plans.values()].map((plan) =>
-    plan.type === "items"
-      ? { planId: plan.planId, type: "items", entries: [...plan.entries] }
-      : {
-          planId: plan.planId,
-          type: "markdown",
-          content: plan.content,
-          path: plan.path,
-        },
-  );
-
-  const compactions: CompactionSnapshot[] = [...state.compactions.values()].map((compaction) => ({
-    compactionId: compaction.compactionId,
-    status: compaction.status,
-    summary: compaction.summary ? [...compaction.summary] : null,
-    error: compaction.error,
-  }));
-
+export function buildSessionSnapshot(state: SessionState, clientReady: boolean, canCloseCap: boolean): SessionSnapshot {
   const subagents: SubagentSnapshot[] = [...state.subagents.values()].map((meta) => subagentSnapshot(meta, state));
 
-  const sessionMessages: SessionMessageSnapshot[] = [...state.sessionMessages.values()].map((message) => ({
-    messageId: message.messageId,
-    senderSessionId: message.senderSessionId,
-    recipientSessionId: message.recipientSessionId,
-    senderMessageId: message.senderMessageId,
-    recipientMessageId: message.recipientMessageId,
-    content: [...message.content],
-  }));
-
+  const active = clientReady && state.lifecycle === "active";
   const canConfigure =
-    state.kind === "root" && state.lifecycle === "active" && (state.hasConfigOptions || state.modes !== null);
+    active && state.kind === "root" && (state.hasConfigOptions ? state.configOptions.length > 0 : state.modes !== null);
+  const canCancel = active && (state.kind === "root" ? state.isPrompting : subagentCapabilities(state)?.cancel != null);
 
   return Object.freeze({
     sessionId: state.sessionId,
@@ -140,22 +50,24 @@ export function buildSessionSnapshot(state: SessionState, clientReady: boolean):
       : null,
     mode: deriveMode(state.hasConfigOptions, state.configOptions, state.modes),
     model: deriveModel(state.hasConfigOptions, state.configOptions),
+    thoughtLevel: deriveThoughtLevel(state.hasConfigOptions, state.configOptions),
     availableCommands: [...state.availableCommands],
-    messages,
-    toolCalls,
-    plan: state.plan ? { entries: [...state.plan.entries] } : null,
-    plans,
-    usage: state.usage ? { ...state.usage } : null,
-    compactions,
+    usage: state.usage
+      ? {
+          used: state.usage.used,
+          size: state.usage.size,
+          cost: state.usage.cost ? { amount: state.usage.cost.amount, currency: state.usage.cost.currency } : null,
+          ...(state.usage._meta !== undefined ? { _meta: state.usage._meta } : {}),
+        }
+      : null,
     subagents,
-    sessionMessages,
     isPrompting: state.isPrompting,
     agentStatus: state.agentStatus ? { ...state.agentStatus } : null,
     revision: state.revision,
-    canPrompt: clientReady && state.kind === "root" && state.lifecycle === "active" && !state.isPrompting,
-    canCancel: state.kind === "root" ? state.isPrompting : subagentCapabilities(state)?.cancel != null,
+    canPrompt: active && state.kind === "root" && !state.isPrompting,
+    canCancel,
     canConfigure,
-    canClose: state.kind === "root" && state.lifecycle === "active",
+    canClose: active && canCloseCap && state.kind === "root",
   });
 }
 
@@ -177,7 +89,7 @@ export function buildClientSnapshot(input: {
       sessionId: session.sessionId,
       kind: session.kind,
       parentSessionId: session.parent?.sessionId ?? null,
-      title: session.title,
+      title: session.title ?? session.parent?.subagents.get(session.sessionId)?.title ?? null,
       lifecycle: session.lifecycle,
     })),
     stderr: input.stderr,

@@ -1,6 +1,5 @@
 import { Readable, Writable } from "node:stream";
 
-import * as acp from "@agentclientprotocol/sdk";
 import type {
   AgentCapabilities,
   AuthMethod,
@@ -16,10 +15,11 @@ import type {
   SubagentUpdate,
   SystemPrompt,
 } from "@agentclientprotocol/sdk";
+import * as acp from "@agentclientprotocol/sdk";
 import type {
-  ClientContext as UnstableClientContext,
   ForkSessionRequest,
   InitialSessionConfigOption,
+  ClientContext as UnstableClientContext,
 } from "@agentclientprotocol/sdk/unstable";
 
 import {
@@ -27,10 +27,10 @@ import {
   assertCloseSessionSupported,
   assertDeleteSessionSupported,
   assertForkSessionSupported,
+  assertInitialConfigOptionsSupported,
   assertListSessionsSupported,
   assertLoadSessionSupported,
   assertMcpServersSupported,
-  assertInitialConfigOptionsSupported,
   assertResumeSessionSupported,
   assertSessionOptionsSessionSupported,
   assertSessionOptionsSupported,
@@ -67,13 +67,11 @@ import { createLogger, type AcpLogger } from "../logger.js";
 import { M } from "../methods.js";
 import { AgentProcess, type ProcessExitInfo } from "../process.js";
 import { loadUnstableProfile, stableProfile, type SdkProfile } from "../sdk/profile.js";
-import { deriveMode, deriveModel, normalizeConfigOptions } from "../session/config.js";
+import { deriveMode, deriveModel, deriveThoughtLevel, normalizeConfigOptions } from "../session/config.js";
 import { validateSystemPrompt } from "../session/content.js";
 import { AcpSession } from "../session/session.js";
 import { buildClientSnapshot } from "../session/snapshot.js";
 import { SessionState } from "../session/state.js";
-import { createExperimentalApi } from "../unstable/experimental.js";
-import { UM } from "../unstable/methods.js";
 import type {
   AcpClientOptions,
   AcpHost,
@@ -91,6 +89,8 @@ import type {
   SessionOptionsSnapshot,
   SessionStatus,
 } from "../types/public.js";
+import { createExperimentalApi } from "../unstable/experimental.js";
+import { UM } from "../unstable/methods.js";
 import { estimateBytes, mergeEnv, requireAbsolutePath, requireAbsolutePaths, resolveProcessCwd } from "../util.js";
 
 interface NormalizedOptions {
@@ -133,8 +133,19 @@ interface PreparedSessionOptions {
   configOptions?: readonly InitialSessionConfigOption[];
 }
 
-function hasOwn(object: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(object, key);
+function sameStringArrayOrNull(left: readonly string[] | null, right: readonly string[] | null): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (left === null || right === null || left.length !== right.length) {
+    return false;
+  }
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export class AcpClient {
@@ -153,18 +164,18 @@ export class AcpClient {
   private disposePromise: Promise<void> | null = null;
   private disposed = false;
 
-  private clientState: ClientState = "idle";
-  private agentInfoValue: Implementation | null = null;
-  private agentCapabilitiesValue: AgentCapabilities | null = null;
-  private authMethodsValue: AuthMethod[] = [];
+  #state: ClientState = "idle";
+  #agentInfo: Implementation | null = null;
+  #agentCapabilities: AgentCapabilities | null = null;
+  #authMethods: AuthMethod[] = [];
   private initializeResponse: InitializeResponse | null = null;
 
   private readonly pendingUpdates: PendingUpdate[] = [];
   private pendingUpdateBytes = 0;
   private readonly pendingNewRequests = new Set<PendingNewRequest>();
 
-  private clientRevision = 0;
-  private clientSnapshotCache: { key: string; snapshot: ClientSnapshot } | null = null;
+  private revision = 0;
+  private clientSnapshotCache: { revision: number; snapshot: ClientSnapshot } | null = null;
   private lastStderr = "";
   private processExitError: AcpProcessExitedError | null = null;
 
@@ -178,7 +189,7 @@ export class AcpClient {
   }
 
   get state(): ClientState {
-    return this.clientState;
+    return this.#state;
   }
 
   get pid(): number | null {
@@ -190,15 +201,15 @@ export class AcpClient {
   }
 
   get agentInfo(): Implementation | null {
-    return this.agentInfoValue;
+    return this.#agentInfo;
   }
 
   get agentCapabilities(): AgentCapabilities | null {
-    return this.agentCapabilitiesValue;
+    return this.#agentCapabilities;
   }
 
   get authMethods(): readonly AuthMethod[] {
-    return this.authMethodsValue;
+    return this.#authMethods;
   }
 
   get sessions(): readonly AcpSession[] {
@@ -210,26 +221,23 @@ export class AcpClient {
   }
 
   isReady(): boolean {
-    return this.clientState === "ready" && this.ctx !== null;
+    return this.#state === "ready" && this.ctx !== null;
   }
 
   getSnapshot(): ClientSnapshot {
-    const key = `${this.clientRevision}:${[...this.sessionMap.values()]
-      .map((session) => `${session.sessionId}=${session.state.revision}`)
-      .join(",")}`;
-    if (this.clientSnapshotCache?.key === key) {
+    if (this.clientSnapshotCache?.revision === this.revision) {
       return this.clientSnapshotCache.snapshot;
     }
     const snapshot = buildClientSnapshot({
-      state: this.clientState,
-      agentInfo: this.agentInfoValue,
-      agentCapabilities: this.agentCapabilitiesValue,
-      authMethods: this.authMethodsValue,
+      state: this.#state,
+      agentInfo: this.#agentInfo,
+      agentCapabilities: this.#agentCapabilities,
+      authMethods: this.#authMethods,
       sessions: [...this.sessionMap.values()].map((session) => session.state),
       stderr: this.stderr,
-      revision: this.clientRevision,
+      revision: this.revision,
     });
-    this.clientSnapshotCache = { key, snapshot };
+    this.clientSnapshotCache = { revision: this.revision, snapshot };
     return snapshot;
   }
 
@@ -241,14 +249,14 @@ export class AcpClient {
     if (this.disposed) {
       throw new AcpDisposedError();
     }
-    if (this.clientState === "ready" && this.initializeResponse) {
+    if (this.#state === "ready" && this.initializeResponse) {
       return this.initializeResponse;
     }
     if (this.startPromise) {
       return this.startPromise;
     }
-    if (this.clientState === "starting" || this.clientState === "restarting" || this.clientState === "disposing") {
-      throw new AcpSessionBusyError(`ACP client is ${this.clientState}`);
+    if (this.#state === "starting" || this.#state === "restarting" || this.#state === "disposing") {
+      throw new AcpSessionBusyError(`ACP client is ${this.#state}`);
     }
 
     this.startPromise = this.doStart().finally(() => {
@@ -273,7 +281,7 @@ export class AcpClient {
 
   async authenticate(methodId: string, options?: { force?: boolean }): Promise<void> {
     this.requireReady();
-    const method = this.authMethodsValue.find((entry) => entry.id === methodId);
+    const method = this.#authMethods.find((entry) => entry.id === methodId);
     if (!method) {
       throw new AcpInvalidArgumentError(`Unknown authentication method "${methodId}"`);
     }
@@ -315,7 +323,7 @@ export class AcpClient {
 
   async logout(): Promise<void> {
     this.requireReady();
-    if (!this.agentCapabilitiesValue?.auth?.logout) {
+    if (!this.#agentCapabilities?.auth?.logout) {
       throw new AcpUnsupportedCapabilityError("agentCapabilities.auth.logout");
     }
     await this.requestAgent(M.logout, {});
@@ -341,7 +349,7 @@ export class AcpClient {
 
   async loadSession(options: LoadSessionOptions): Promise<AcpSession> {
     this.requireReady();
-    assertLoadSessionSupported(this.agentCapabilitiesValue);
+    assertLoadSessionSupported(this.#agentCapabilities);
     const prepared = this.prepareSessionOptions(options);
     this.discardClosedSession(options.sessionId);
 
@@ -351,6 +359,7 @@ export class AcpClient {
       parent: null,
       cwd: prepared.cwd,
       additionalDirectories: prepared.additionalDirectories ?? [],
+      replaying: true,
     });
     state.loading = true;
     state.lifecycle = "loading";
@@ -367,23 +376,21 @@ export class AcpClient {
         ...(prepared.systemPrompt ? { systemPrompt: prepared.systemPrompt } : {}),
         ...(prepared.configOptions ? { configOptions: [...prepared.configOptions] } : {}),
       });
-      session.finishLoading(response);
+      session.finishLoading(response, { emitEmptyReplayed: true });
       this.emitSession("ready", options.sessionId);
-      this.touchClient();
       return session;
     } catch (error) {
       const mapped = mapRequestError("session/load", error);
       this.removeSessionTree(options.sessionId);
       session.markFailed(mapped);
       this.emitSession("failed", options.sessionId);
-      this.touchClient();
       throw mapped;
     }
   }
 
   async resumeSession(options: ResumeSessionOptions): Promise<AcpSession> {
     this.requireReady();
-    assertResumeSessionSupported(this.agentCapabilitiesValue);
+    assertResumeSessionSupported(this.#agentCapabilities);
     const prepared = this.prepareSessionOptions(options);
     this.discardClosedSession(options.sessionId);
 
@@ -393,6 +400,7 @@ export class AcpClient {
       parent: null,
       cwd: prepared.cwd,
       additionalDirectories: prepared.additionalDirectories ?? [],
+      replaying: true,
     });
     state.loading = true;
     state.lifecycle = "loading";
@@ -409,23 +417,21 @@ export class AcpClient {
         ...(prepared.systemPrompt ? { systemPrompt: prepared.systemPrompt } : {}),
         ...(prepared.configOptions ? { configOptions: [...prepared.configOptions] } : {}),
       });
-      session.finishLoading(response);
+      session.finishLoading(response, { emitEmptyReplayed: false });
       this.emitSession("ready", options.sessionId);
-      this.touchClient();
       return session;
     } catch (error) {
       const mapped = mapRequestError("session/resume", error);
       this.removeSessionTree(options.sessionId);
       session.markFailed(mapped);
       this.emitSession("failed", options.sessionId);
-      this.touchClient();
       throw mapped;
     }
   }
 
   async listSessions(options?: ListSessionsOptions): Promise<acp.ListSessionsResponse> {
     this.requireReady();
-    assertListSessionsSupported(this.agentCapabilitiesValue);
+    assertListSessionsSupported(this.#agentCapabilities);
     if (options?.cwd !== undefined) {
       requireAbsolutePath(options.cwd, "cwd");
     }
@@ -437,7 +443,7 @@ export class AcpClient {
 
   async *listAllSessions(options?: { cwd?: string }): AsyncIterable<SessionInfo> {
     this.requireReady();
-    assertListSessionsSupported(this.agentCapabilitiesValue);
+    assertListSessionsSupported(this.#agentCapabilities);
     const seen = new Set<string>();
     let cursor: string | null = null;
 
@@ -462,7 +468,7 @@ export class AcpClient {
 
   async closeSession(sessionId: string): Promise<void> {
     this.requireReady();
-    assertCloseSessionSupported(this.agentCapabilitiesValue);
+    assertCloseSessionSupported(this.#agentCapabilities);
     const session = this.sessionMap.get(sessionId);
     if (session?.kind === "subagent") {
       throw new AcpReadOnlySessionError("close");
@@ -479,13 +485,12 @@ export class AcpClient {
       session.markClosed({ reason: "closed" });
       this.removeSessionTree(sessionId);
       this.emitSession("closed", sessionId);
-      this.touchClient();
     }
   }
 
   async deleteSession(sessionId: string): Promise<void> {
     this.requireReady();
-    assertDeleteSessionSupported(this.agentCapabilitiesValue);
+    assertDeleteSessionSupported(this.#agentCapabilities);
     const session = this.sessionMap.get(sessionId);
     if (session?.kind === "subagent") {
       throw new AcpReadOnlySessionError("delete");
@@ -502,7 +507,6 @@ export class AcpClient {
       session.markClosed({ reason: "deleted" });
       this.removeSessionTree(sessionId);
       this.emitSession("deleted", sessionId);
-      this.touchClient();
     }
   }
 
@@ -528,8 +532,14 @@ export class AcpClient {
   }
 
   /** @internal */
+  notifySessionSummaryChanged(): void {
+    this.touch();
+  }
+
+  /** @internal */
   applySubagentUpdate(parent: AcpSession, update: SubagentUpdate): void {
     let child = this.sessionMap.get(update.sessionId);
+    let createdChild = false;
     if (!child) {
       const childState = new SessionState({
         sessionId: update.sessionId,
@@ -537,13 +547,15 @@ export class AcpClient {
         parent: parent.state,
         cwd: parent.state.effectiveCwd(),
         additionalDirectories: parent.state.effectiveAdditionalDirectories(),
+        replaying: parent.state.replaying,
       });
       child = new AcpSession(this, childState);
       this.sessionMap.set(update.sessionId, child);
-      this.emitSession("created", update.sessionId);
+      createdChild = true;
     }
 
     let meta = parent.state.subagents.get(update.sessionId);
+    let parentChanged = false;
     if (!meta) {
       meta = {
         sessionId: update.sessionId,
@@ -555,35 +567,68 @@ export class AcpClient {
         state: null,
       };
       parent.state.subagents.set(update.sessionId, meta);
+      parentChanged = true;
     }
 
-    if (hasOwn(update, "title")) {
-      meta.title = update.title ?? null;
+    let childChanged = false;
+    let summaryTitleChanged = false;
+
+    if (update.title !== undefined && meta.title !== update.title) {
+      meta.title = update.title;
+      parentChanged = true;
+      if (child.state.title === null) {
+        summaryTitleChanged = true;
+      }
     }
-    if (hasOwn(update, "description")) {
-      meta.description = update.description ?? null;
+    if (update.description !== undefined && meta.description !== update.description) {
+      meta.description = update.description;
+      parentChanged = true;
     }
-    if (hasOwn(update, "capabilities")) {
-      meta.capabilities = update.capabilities ?? null;
+    if (update.capabilities !== undefined && meta.capabilities !== update.capabilities) {
+      const prevCanCancel = meta.capabilities?.cancel != null;
+      meta.capabilities = update.capabilities;
+      parentChanged = true;
+      if ((meta.capabilities?.cancel != null) !== prevCanCancel) {
+        childChanged = true;
+      }
     }
-    if (hasOwn(update, "state")) {
-      meta.state = update.state ?? null;
+    if (update.state !== undefined && meta.state !== update.state) {
+      meta.state = update.state;
+      parentChanged = true;
     }
-    if (hasOwn(update, "cwd")) {
-      meta.reportedCwd = update.cwd ?? null;
-      child.state.reportedCwd = update.cwd ?? null;
+    if (update.cwd !== undefined) {
+      if (meta.reportedCwd !== update.cwd) {
+        meta.reportedCwd = update.cwd;
+        parentChanged = true;
+      }
+      if (child.state.reportedCwd !== update.cwd) {
+        child.state.reportedCwd = update.cwd;
+        childChanged = true;
+      }
     }
-    if (hasOwn(update, "additionalDirectories")) {
-      meta.reportedAdditionalDirectories = update.additionalDirectories ? [...update.additionalDirectories] : null;
-      child.state.reportedAdditionalDirectories = update.additionalDirectories
-        ? [...update.additionalDirectories]
-        : null;
+    if (update.additionalDirectories !== undefined) {
+      const nextDirs = update.additionalDirectories;
+      if (!sameStringArrayOrNull(meta.reportedAdditionalDirectories, nextDirs)) {
+        meta.reportedAdditionalDirectories = nextDirs === null ? null : [...nextDirs];
+        parentChanged = true;
+      }
+      if (!sameStringArrayOrNull(child.state.reportedAdditionalDirectories, nextDirs)) {
+        child.state.reportedAdditionalDirectories = nextDirs === null ? null : [...nextDirs];
+        childChanged = true;
+      }
     }
 
-    child.state.touch();
-    child.invalidate();
-    parent.invalidate();
-    this.touchClient();
+    if (createdChild || summaryTitleChanged) {
+      this.touch();
+    }
+    if (parentChanged) {
+      parent.notifySnapshotUpdated();
+    }
+    if (createdChild) {
+      this.emitter.emit({ type: "session", action: "created", sessionId: update.sessionId });
+    } else if (childChanged) {
+      child.notifySnapshotUpdated();
+    }
   }
 
   /** @internal */
@@ -608,7 +653,6 @@ export class AcpClient {
   reportError(error: AcpError): void {
     this.logger.error(error.message, error);
     this.emitter.emit({ type: "error", error });
-    this.touchClient();
   }
 
   /** @internal */
@@ -617,7 +661,7 @@ export class AcpClient {
     if (this.profile?.name !== "unstable" || !this.experimental) {
       throw new AcpUnstableFeatureError("session/fork");
     }
-    assertForkSessionSupported(this.agentCapabilitiesValue);
+    assertForkSessionSupported(this.#agentCapabilities);
 
     const prepared = this.prepareSessionOptions({
       cwd: options.cwd,
@@ -649,13 +693,14 @@ export class AcpClient {
           stopWaitingOnCancel: true,
         }),
       UM.sessionFork,
+      { replayStaged: true },
     );
   }
 
   /** @internal */
   async getSessionStatusUnstable(sessionId: string): Promise<SessionStatus> {
     const ctx = this.requireUnstableContext(UM.sessionStatus);
-    assertSessionStatusSupported(this.agentCapabilitiesValue);
+    assertSessionStatusSupported(this.#agentCapabilities);
 
     try {
       const response = await ctx.request(UM.sessionStatus, { sessionId });
@@ -670,20 +715,18 @@ export class AcpClient {
   /** @internal */
   async getSessionOptionsUnstable(options: SessionOptionsQuery): Promise<SessionOptionsSnapshot> {
     const ctx = this.requireUnstableContext(UM.sessionOptions);
-    assertSessionOptionsSupported(this.agentCapabilitiesValue);
+    assertSessionOptionsSupported(this.#agentCapabilities);
 
     const cwd = requireAbsolutePath(options.cwd, "cwd");
     const additionalDirectories =
       options.additionalDirectories !== undefined
         ? requireAbsolutePaths(options.additionalDirectories, "additionalDirectories")
         : undefined;
-    assertAdditionalDirectoriesSupported(this.agentCapabilitiesValue, additionalDirectories);
-    const supportsAdditionalDirectories = Boolean(
-      this.agentCapabilitiesValue?.sessionCapabilities?.additionalDirectories,
-    );
+    assertAdditionalDirectoriesSupported(this.#agentCapabilities, additionalDirectories);
+    const supportsAdditionalDirectories = Boolean(this.#agentCapabilities?.sessionCapabilities?.additionalDirectories);
 
     if (options.sessionId != null) {
-      assertSessionOptionsSessionSupported(this.agentCapabilitiesValue);
+      assertSessionOptionsSessionSupported(this.#agentCapabilities);
       const session = this.sessionMap.get(options.sessionId);
       if (session?.kind === "subagent") {
         throw new AcpReadOnlySessionError("session/options");
@@ -710,7 +753,7 @@ export class AcpClient {
   /** @internal */
   async setSessionTitleUnstable(sessionId: string, title: string): Promise<string> {
     const ctx = this.requireUnstableContext(UM.sessionSetTitle);
-    assertSessionTitleSupported(this.agentCapabilitiesValue);
+    assertSessionTitleSupported(this.#agentCapabilities);
     if (title.trim().length === 0) {
       throw new AcpInvalidArgumentError("title must not be empty");
     }
@@ -765,8 +808,8 @@ export class AcpClient {
         maxStderrBytes: this.options.maxStderrBytes,
         logger: this.logger,
         onStderr: (chunk) => {
+          this.touch();
           this.emitter.emit({ type: "stderr", chunk });
-          this.touchClient();
         },
       });
       this.agentProcess = processHandle;
@@ -838,12 +881,11 @@ export class AcpClient {
       }
 
       this.initializeResponse = response;
-      this.agentInfoValue = response.agentInfo ?? null;
-      this.agentCapabilitiesValue = response.agentCapabilities ?? {};
-      this.authMethodsValue = [...(response.authMethods ?? [])];
+      this.#agentInfo = response.agentInfo ?? null;
+      this.#agentCapabilities = response.agentCapabilities ?? {};
+      this.#authMethods = [...(response.authMethods ?? [])];
       this.setClientState("ready");
       this.emitter.emit({ type: "initialized", response });
-      this.touchClient();
       return response;
     } catch (error) {
       if (this.disposed) {
@@ -864,7 +906,7 @@ export class AcpClient {
   }
 
   private async doDispose(): Promise<void> {
-    if (this.clientState === "disposed") {
+    if (this.#state === "disposed") {
       return;
     }
     this.setClientState("disposing");
@@ -890,14 +932,13 @@ export class AcpClient {
     this.pendingNewRequests.clear();
 
     this.setClientState("disposed");
-    this.touchClient();
   }
 
   private async restartInternal(force: boolean): Promise<InitializeResponse> {
     if (this.disposed) {
       throw new AcpDisposedError();
     }
-    if (this.clientState === "starting" || this.clientState === "restarting") {
+    if (this.#state === "starting" || this.#state === "restarting") {
       throw new AcpSessionBusyError("ACP client is already starting");
     }
     if (this.sessionMap.size > 0 && !force) {
@@ -922,14 +963,13 @@ export class AcpClient {
     this.agentProcess = null;
 
     this.initializeResponse = null;
-    this.agentInfoValue = null;
-    this.agentCapabilitiesValue = null;
-    this.authMethodsValue = [];
+    this.#agentInfo = null;
+    this.#agentCapabilities = null;
+    this.#authMethods = [];
     this.pendingUpdates.length = 0;
     this.pendingUpdateBytes = 0;
 
     this.setClientState("idle");
-    this.touchClient();
     return this.start();
   }
 
@@ -1169,7 +1209,9 @@ export class AcpClient {
     prepared: PreparedSessionOptions,
     request: (signal: AbortSignal) => Promise<NewSessionResponse>,
     method = "session/new",
+    options?: { replayStaged?: boolean },
   ): Promise<AcpSession> {
+    const replayStaged = options?.replayStaged === true;
     const pending: PendingNewRequest = { controller: new AbortController() };
     this.pendingNewRequests.add(pending);
 
@@ -1186,6 +1228,7 @@ export class AcpClient {
         parent: null,
         cwd: prepared.cwd,
         additionalDirectories: prepared.additionalDirectories ?? [],
+        replaying: replayStaged,
       });
       state.hasConfigOptions = response.configOptions != null;
       state.configOptions = normalizeConfigOptions(response.configOptions);
@@ -1193,13 +1236,17 @@ export class AcpClient {
       state.touch();
 
       const session = new AcpSession(this, state);
+      if (replayStaged) {
+        session.beginReplay();
+      }
       this.sessionMap.set(response.sessionId, session);
       this.emitSession("created", response.sessionId);
-      this.touchClient();
 
       this.drainStaged(response.sessionId);
+      if (replayStaged) {
+        session.finishReplay({ emitEmptyReplayed: true });
+      }
       this.emitSession("ready", response.sessionId);
-      this.touchClient();
       return session;
     } catch (error) {
       if (pending.controller.signal.aborted) {
@@ -1221,26 +1268,24 @@ export class AcpClient {
   private prepareSessionOptions(options: NewSessionOptions): PreparedSessionOptions {
     const cwd = requireAbsolutePath(options.cwd, "cwd");
     const mcpServers = options.mcpServers ?? [];
-    assertMcpServersSupported(this.agentCapabilitiesValue, mcpServers);
+    assertMcpServersSupported(this.#agentCapabilities, mcpServers);
 
     const additionalDirectories =
       options.additionalDirectories !== undefined
         ? requireAbsolutePaths(options.additionalDirectories, "additionalDirectories")
         : undefined;
-    assertAdditionalDirectoriesSupported(this.agentCapabilitiesValue, additionalDirectories);
-    const supportsAdditionalDirectories = Boolean(
-      this.agentCapabilitiesValue?.sessionCapabilities?.additionalDirectories,
-    );
+    assertAdditionalDirectoriesSupported(this.#agentCapabilities, additionalDirectories);
+    const supportsAdditionalDirectories = Boolean(this.#agentCapabilities?.sessionCapabilities?.additionalDirectories);
 
     validateSystemPrompt(options.systemPrompt);
-    assertSystemPromptSupported(this.agentCapabilitiesValue, options.systemPrompt);
+    assertSystemPromptSupported(this.#agentCapabilities, options.systemPrompt);
 
     const configOptions = options.configOptions !== undefined ? [...options.configOptions] : undefined;
     if (configOptions && configOptions.length > 0) {
       if (this.profile?.name !== "unstable") {
         throw new AcpUnstableFeatureError("sessionCapabilities.options");
       }
-      assertInitialConfigOptionsSupported(this.agentCapabilitiesValue);
+      assertInitialConfigOptionsSupported(this.#agentCapabilities);
     }
 
     return {
@@ -1295,7 +1340,7 @@ export class AcpClient {
     if (this.disposed) {
       throw new AcpDisposedError();
     }
-    if (this.clientState !== "ready" || !this.ctx) {
+    if (this.#state !== "ready" || !this.ctx) {
       throw new AcpNotStartedError();
     }
     return this.ctx;
@@ -1305,7 +1350,7 @@ export class AcpClient {
     if (this.disposed) {
       throw new AcpDisposedError();
     }
-    if (this.clientState !== "ready" || !this.ctx) {
+    if (this.#state !== "ready" || !this.ctx) {
       throw new AcpNotStartedError();
     }
   }
@@ -1328,12 +1373,7 @@ export class AcpClient {
   }
 
   private handleProcessExit(info: ProcessExitInfo): void {
-    if (
-      this.disposed ||
-      this.clientState === "disposing" ||
-      this.clientState === "disposed" ||
-      this.clientState === "restarting"
-    ) {
+    if (this.disposed || this.#state === "disposing" || this.#state === "disposed" || this.#state === "restarting") {
       return;
     }
 
@@ -1341,7 +1381,7 @@ export class AcpClient {
     const error = new AcpProcessExitedError(info.code, info.signal, info.stderr);
     this.processExitError = error;
 
-    if (this.clientState === "starting") {
+    if (this.#state === "starting") {
       try {
         this.connection?.close(error);
       } catch {
@@ -1350,7 +1390,7 @@ export class AcpClient {
       return;
     }
 
-    if (this.clientState !== "ready") {
+    if (this.#state !== "ready") {
       return;
     }
 
@@ -1375,20 +1415,19 @@ export class AcpClient {
       expected: info.expected,
       stderr: info.stderr,
     });
-    this.touchClient();
   }
 
   private handleConnectionClosed(): void {
     if (
       this.disposed ||
-      this.clientState === "disposing" ||
-      this.clientState === "disposed" ||
-      this.clientState === "restarting" ||
-      this.clientState === "starting"
+      this.#state === "disposing" ||
+      this.#state === "disposed" ||
+      this.#state === "restarting" ||
+      this.#state === "starting"
     ) {
       return;
     }
-    if (this.clientState !== "ready") {
+    if (this.#state !== "ready") {
       return;
     }
 
@@ -1403,21 +1442,21 @@ export class AcpClient {
   }
 
   private emitSession(action: "created" | "ready" | "closed" | "deleted" | "failed", sessionId: string): void {
+    this.touch();
     this.emitter.emit({ type: "session", action, sessionId });
-    this.touchClient();
   }
 
   private setClientState(state: ClientState): void {
-    if (this.clientState === state) {
+    if (this.#state === state) {
       return;
     }
-    this.clientState = state;
+    this.#state = state;
+    this.touch();
     this.emitter.emit({ type: "state", state });
-    this.touchClient();
   }
 
-  private touchClient(): void {
-    this.clientRevision += 1;
+  private touch(): void {
+    this.revision += 1;
     this.clientSnapshotCache = null;
   }
 }
@@ -1444,7 +1483,7 @@ function normalizeOptions(options: AcpClientOptions): NormalizedOptions {
       disposeMs: options.timeouts?.disposeMs ?? 5_000,
     },
     maxStderrBytes: options.maxStderrBytes ?? 64 * 1024,
-    maxPendingUpdates: options.maxPendingUpdates ?? 1024,
+    maxPendingUpdates: options.maxPendingUpdates ?? 10_000,
     maxPendingUpdateBytes: options.maxPendingUpdateBytes ?? 16 * 1024 * 1024,
     ...(options.maxMessageBytes !== undefined ? { maxMessageBytes: options.maxMessageBytes } : {}),
     logger: options.logger ?? {},
@@ -1471,5 +1510,6 @@ function normalizeSessionOptions(response: {
     modes,
     mode: deriveMode(hasConfigOptions, configOptions, modes),
     model: deriveModel(hasConfigOptions, configOptions),
+    thoughtLevel: deriveThoughtLevel(hasConfigOptions, configOptions),
   };
 }

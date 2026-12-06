@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
+import type { SessionContext } from "@opencode/plugin/promise/session";
 import { z } from "zod";
 import type { AgentConfig } from "../config.js";
 import type { AgentCatalogService, AgentProbeResult } from "./catalog.js";
@@ -280,9 +281,7 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
       }),
     );
 
-    const injectAvailableAgents = async (event: {
-      readonly tools: Record<string, { description: string }>;
-    }): Promise<void> => {
+    const injectAvailableAgents = async (event: SessionContext): Promise<void> => {
       const tool = event.tools.acp_delegate;
       if (tool === undefined) return;
       const agents = await deps.getAgents();

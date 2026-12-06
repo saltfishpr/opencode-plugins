@@ -36,6 +36,11 @@ interface PendingPermission {
   readonly cancelDeferred: Deferred<void>;
 }
 
+interface CancelledMessageEntry {
+  readonly timer: ReturnType<typeof setTimeout>;
+  readonly reason: string;
+}
+
 function sanitizeSegment(value: string): string {
   const normalized = value
     .trim()
@@ -82,10 +87,7 @@ function pickOption(
 export class PermissionBridge {
   private readonly byMessageId = new Map<string, PendingPermission>();
   private readonly byTaskId = new Map<string, Set<PendingPermission>>();
-  private readonly cancelledMessageIds = new Map<
-    string,
-    { readonly timer: ReturnType<typeof setTimeout>; readonly reason: string }
-  >();
+  private readonly cancelledMessageIds = new Map<string, CancelledMessageEntry>();
   private disposed = false;
 
   constructor(private readonly ctx: Plugin.Context) {}

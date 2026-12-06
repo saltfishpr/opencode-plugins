@@ -25,9 +25,9 @@ import {
   type TimelineSnapshotDto,
 } from "../rpc.js";
 import type { AcpClientPool } from "./client-pool.js";
-import { TimelinePublisher } from "./timeline-publisher.js";
 import type { PermissionBridge } from "./permission-bridge.js";
 import { toTaskSummary, type StoredTaskRecord, type TaskStore } from "./task-store.js";
+import { TimelinePublisher } from "./timeline-publisher.js";
 
 const MAX_TITLE_LENGTH = 60;
 const MAX_RESULT_CHARS = 16_000;
@@ -69,6 +69,11 @@ interface PendingSteer {
   agentConfig: AgentConfig;
 }
 
+interface LoadTimelineResult {
+  readonly timeline: TimelineSnapshotDto | null;
+  readonly error?: string;
+}
+
 interface RuntimeTask {
   record: StoredTaskRecord;
   epoch: string;
@@ -77,7 +82,7 @@ interface RuntimeTask {
   unregisterPermission?: () => void;
   timelineCache?: TimelineSnapshotDto;
   abortController?: AbortController;
-  loadPromise?: Promise<{ readonly timeline: TimelineSnapshotDto | null; readonly error?: string }>;
+  loadPromise?: Promise<LoadTimelineResult>;
   running: boolean;
   stopReason: StopReasonKind;
   pendingPermissions: number;
@@ -919,10 +924,7 @@ export class TaskManager {
       // so concurrent `getTaskTimeline` calls wait for full history restoration instead of returning [].
       let restoredSession: AcpSession | undefined;
       let restoreError: unknown;
-      const restorePromise: Promise<{
-        readonly timeline: TimelineSnapshotDto | null;
-        readonly error?: string;
-      }> = (async () => {
+      const restorePromise: Promise<LoadTimelineResult> = (async () => {
         try {
           const client = await this.deps.pool.acquireClient(agentConfig);
           const liveOnClient = client.getSession(acpSessionId);
@@ -1065,9 +1067,7 @@ export class TaskManager {
     }
   }
 
-  private async loadTimelineFromAgent(
-    task: RuntimeTask,
-  ): Promise<{ readonly timeline: TimelineSnapshotDto | null; readonly error?: string }> {
+  private async loadTimelineFromAgent(task: RuntimeTask): Promise<LoadTimelineResult> {
     const acpSessionId = task.record.acpSessionId;
     if (acpSessionId === null) {
       return { timeline: null, error: "This task did not establish an ACP session." };

@@ -24,6 +24,16 @@ const StoredTaskRecordSchema = z.object({
 
 export type StoredTaskRecord = z.infer<typeof StoredTaskRecordSchema>;
 
+export interface SessionTaskListResult {
+  readonly records: StoredTaskRecord[];
+  readonly normalizedAny: boolean;
+}
+
+interface NormalizedTaskResult {
+  readonly record: StoredTaskRecord;
+  readonly normalized: boolean;
+}
+
 export function toTaskSummary(record: StoredTaskRecord, pendingPermissions = 0): TaskSummary {
   return {
     id: record.id,
@@ -81,9 +91,7 @@ export class TaskStore {
     return records;
   }
 
-  async listBySessionWithMeta(
-    opencodeSessionId: string,
-  ): Promise<{ readonly records: StoredTaskRecord[]; readonly normalizedAny: boolean }> {
+  async listBySessionWithMeta(opencodeSessionId: string): Promise<SessionTaskListResult> {
     const prefix = sessionPrefix(opencodeSessionId);
     const records: StoredTaskRecord[] = [];
     let normalizedAny = false;
@@ -155,9 +163,7 @@ export class TaskStore {
     return keys.map(({ taskId }) => taskId);
   }
 
-  private async normalizeZombieRecord(
-    record: StoredTaskRecord,
-  ): Promise<{ readonly record: StoredTaskRecord; readonly normalized: boolean }> {
+  private async normalizeZombieRecord(record: StoredTaskRecord): Promise<NormalizedTaskResult> {
     if (!isTaskActive(record.status) || this.isTaskActiveInProcess(record.id)) {
       return { record, normalized: false };
     }

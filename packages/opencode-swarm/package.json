@@ -1,0 +1,33 @@
+{
+  "name": "@saltfishpr/opencode-swarm",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Multi-agent swarm orchestration with shared message board for OpenCode.",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saltfishpr/opencode-plugins.git",
+    "directory": "packages/opencode-swarm"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode/plugin": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

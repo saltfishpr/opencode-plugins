@@ -4,16 +4,17 @@
 
 ## 插件列表
 
-| 包名                                                                                | 功能                                                                        | 端            |
-| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------- |
-| [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把任务异步委派给外部 ACP Agent，在 Desktop 查看实时任务时间线并处理权限审批 | Desktop       |
-| [`@saltfishpr/opencode-auto-archive`](./packages/opencode-auto-archive)             | 按可配置的闲置天数自动归档会话，并提供 Desktop 配置页与手动归档入口         | Desktop       |
-| [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话左侧轮次导航条，支持提问预览、阅读进度高亮与键盘操作                    | Desktop       |
-| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话                          | Desktop       |
-| [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                 | Desktop       |
-| [`@saltfishpr/opencode-footer`](./packages/opencode-footer)                         | 在窗口底部显示服务器连接状态、工作区路径和 Git 分支                         | Desktop       |
-| [`@saltfishpr/opencode-tokenspeed`](./packages/opencode-tokenspeed)                 | 实时显示 LLM 输出速度与首 token 延迟（TTFT）                                | Desktop / TUI |
-| [`@saltfishpr/opencode-deepseek-websearch`](./packages/opencode-deepseek-websearch) | 为 DeepSeek 对话注入官方联网工具，并为其他模型提供 `websearch` 服务         | CLI / Desktop |
+| 包名                                                                                | 功能                                                                         | 端            |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------- |
+| [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把任务异步委派给外部 ACP Agent，在 Desktop 查看实时任务时间线并处理权限审批  | Desktop       |
+| [`@saltfishpr/opencode-auto-archive`](./packages/opencode-auto-archive)             | 按可配置的闲置天数自动归档会话，并提供 Desktop 配置页与手动归档入口          | Desktop       |
+| [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话左侧轮次导航条，支持提问预览、阅读进度高亮与键盘操作                     | Desktop       |
+| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话                           | Desktop       |
+| [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                  | Desktop       |
+| [`@saltfishpr/opencode-footer`](./packages/opencode-footer)                         | 在窗口底部显示服务器连接状态、工作区路径和 Git 分支                          | Desktop       |
+| [`@saltfishpr/opencode-tokenspeed`](./packages/opencode-tokenspeed)                 | 实时显示 LLM 输出速度与首 token 延迟（TTFT）                                 | Desktop / TUI |
+| [`@saltfishpr/opencode-deepseek-websearch`](./packages/opencode-deepseek-websearch) | 为 DeepSeek 对话注入官方联网工具，并为其他模型提供 `websearch` 服务          | CLI / Desktop |
+| [`@saltfishpr/opencode-swarm`](./packages/opencode-swarm)                           | 多 Agent Swarm 协同模式，支持共享消息板、`@mention` 唤醒与可选 Worktree 隔离 | CLI / Desktop |
 
 各插件的功能细节、配置项与常见问题见对应包的 README。
 

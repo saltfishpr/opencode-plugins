@@ -89,7 +89,13 @@
   margin: 0;
 }
 
-.acp-agents-heading > [data-component="button-v2"] {
+.acp-agents-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.acp-agents-heading-actions > [data-component="button-v2"] {
   height: 24px;
   padding-inline: 9px;
   border-radius: 4px;
@@ -109,10 +115,121 @@
   margin: 0;
 }
 
+.acp-agent-description {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .acp-agent-command {
   font-family: var(--font-family-mono);
   font-size: 12px;
   line-height: 16px;
+}
+
+.acp-agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 480;
+  white-space: nowrap;
+  color: var(--v2-text-text-muted);
+}
+
+.acp-agent-status[data-status="ok"] {
+  color: var(--v2-state-fg-success);
+}
+
+.acp-agent-status[data-status="error"] {
+  color: var(--v2-state-fg-danger);
+}
+
+.acp-agent-status[data-status="disabled"] {
+  color: var(--v2-text-text-faint);
+}
+
+.acp-agent-status-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.acp-agent-models-trigger {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.acp-agent-probe-error {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--v2-state-fg-danger);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+  outline: none;
+}
+
+.acp-agent-probe-error:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--v2-border-border-focus);
+}
+
+.acp-probe-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 280px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.acp-probe-tooltip-header {
+  font-weight: 530;
+  color: var(--v2-text-text-base);
+}
+
+.acp-probe-tooltip-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acp-probe-tooltip-item {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-probe-tooltip-default {
+  color: var(--v2-text-text-muted);
+}
+
+.acp-probe-tooltip-more {
+  color: var(--v2-text-text-muted);
+}
+
+.acp-probe-error-tooltip {
+  max-width: 360px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .acp-agent-actions,

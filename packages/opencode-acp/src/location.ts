@@ -1,10 +1,10 @@
 import type { Plugin } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
-import { delay } from "./async.js";
+import { delay, untilAbort } from "./async.js";
 import { logWarn } from "./log.js";
 import { AcpRpc } from "./rpc.js";
-import { AgentCatalogService } from "./runtime/catalog.js";
+import { AgentCatalogService, sanitizeProbeError } from "./runtime/catalog.js";
 import { AcpClientPool } from "./runtime/client-pool.js";
 import { PermissionBridge } from "./runtime/permission-bridge.js";
 import { TaskManager } from "./runtime/task-manager.js";
@@ -119,6 +119,46 @@ export class AcpLocation {
       listTasks: ({ sessionId }) => taskManager.listTasks(sessionId),
       getTaskTimeline: ({ sessionId, taskId }) => taskManager.getTaskTimeline(sessionId, taskId),
       stopTask: ({ sessionId, taskId }) => taskManager.stopTask(sessionId, taskId),
+      probeAgent: async ({ id, refresh }, callCtx) => {
+        const agent = await this.host.getAgent(this.ctx, id);
+        if (agent === undefined) {
+          return { status: "notFound", agentId: id };
+        }
+        if (!agent.enabled) {
+          return { status: "disabled", agentId: id };
+        }
+        if (callCtx.signal.aborted) {
+          throw callCtx.signal.reason ?? new Error("RPC call aborted");
+        }
+
+        const abortWait = untilAbort(callCtx.signal);
+        try {
+          const result = await Promise.race([
+            catalog.probe(agent, { refresh, includeThinkingLevels: false, useErrorCache: true }),
+            abortWait.promise.then(() => {
+              throw callCtx.signal.reason ?? new Error("RPC call aborted");
+            }),
+          ]);
+          if (result.error !== undefined) {
+            return {
+              status: "error",
+              agentId: agent.id,
+              probedAt: result.probedAt,
+              error: sanitizeProbeError(result.error, agent),
+            };
+          }
+          return {
+            status: "ok",
+            agentId: agent.id,
+            probedAt: result.probedAt,
+            models: result.models.map((m) => ({ id: m.id, name: m.name })),
+            defaultModel: result.defaultModel,
+            agentInfo: result.agentInfo,
+          };
+        } finally {
+          abortWait.dispose();
+        }
+      },
     });
     taskManager.setEventEmitter(this.registration.events);
 

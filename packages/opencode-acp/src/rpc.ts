@@ -453,6 +453,50 @@ const StopTaskOutputSchema = z.strictObject({
 });
 export type StopTaskResult = z.infer<typeof StopTaskOutputSchema>;
 
+export const ProbedModelSummarySchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+});
+export type ProbedModelSummary = z.infer<typeof ProbedModelSummarySchema>;
+
+export const AgentInfoSummarySchema = z.strictObject({
+  name: z.string(),
+  version: z.string(),
+  title: z.string().nullable(),
+});
+export type AgentInfoSummary = z.infer<typeof AgentInfoSummarySchema>;
+
+export const ProbeAgentInputSchema = z.strictObject({
+  id: z.string(),
+  refresh: z.boolean().optional(),
+});
+
+export const ProbeAgentOutputSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("ok"),
+    agentId: z.string(),
+    probedAt: z.number(),
+    models: z.array(ProbedModelSummarySchema),
+    defaultModel: z.string().nullable(),
+    agentInfo: AgentInfoSummarySchema.nullable(),
+  }),
+  z.strictObject({
+    status: z.literal("error"),
+    agentId: z.string(),
+    probedAt: z.number(),
+    error: z.string(),
+  }),
+  z.strictObject({
+    status: z.literal("disabled"),
+    agentId: z.string(),
+  }),
+  z.strictObject({
+    status: z.literal("notFound"),
+    agentId: z.string(),
+  }),
+]);
+export type ProbeAgentResult = z.infer<typeof ProbeAgentOutputSchema>;
+
 export const PRESETS = [
   { id: "agy", name: "Antigravity", command: "agy", args: ["acp", "--process-per-session"], env: {} },
 ] as const satisfies readonly AgentInput[];
@@ -493,6 +537,10 @@ export const AcpRpc = Rpc.define({
     stopTask: {
       input: z.strictObject({ sessionId: z.string(), taskId: z.string() }),
       output: StopTaskOutputSchema,
+    },
+    probeAgent: {
+      input: ProbeAgentInputSchema,
+      output: ProbeAgentOutputSchema,
     },
   },
 });

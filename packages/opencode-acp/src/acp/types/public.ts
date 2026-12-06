@@ -448,6 +448,7 @@ export interface NewSessionOptions {
   additionalDirectories?: string[];
   systemPrompt?: SystemPrompt;
   configOptions?: readonly InitialSessionConfigOption[];
+  timeoutMs?: number;
 }
 
 export interface LoadSessionOptions extends NewSessionOptions {

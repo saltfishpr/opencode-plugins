@@ -8,21 +8,76 @@ import {
   createResource,
   createSignal,
   onCleanup,
+  untrack,
   type JSX,
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { LOG_LEVELS } from "../../log.js";
-import { AcpRpc, PRESETS, type AgentInput, type AgentView, type MutationResult, type SettingsView } from "../../rpc.js";
+import {
+  AcpRpc,
+  PRESETS,
+  type AgentInput,
+  type AgentView,
+  type MutationResult,
+  type ProbeAgentResult,
+  type SettingsView,
+} from "../../rpc.js";
 import { definition } from "../definition.js";
 import { retryUnavailable } from "../shared/location.js";
 import { ServerSwitcher } from "../shared/server-switcher.js";
 import { AgentForm } from "./agent-form.js";
-import { AgentRow } from "./agent-row.js";
+import { AgentRow, type AgentProbeUiState } from "./agent-row.js";
 import { chooseServer, resolveServerID } from "./server-selection.js";
+
+const MAX_CONCURRENT_PROBES = 3;
+const RPC_PROBE_TIMEOUT_MS = 55_000;
 
 type Connection = { id: string; client: ServerRef["client"] };
 type LoadError = "unavailable" | "updatePlugin" | "loadFailed";
 type LoadResult = { connection: Connection; settings: SettingsView } | { connection: Connection; error: LoadError };
+
+function agentConfigKey(agent: AgentView): string {
+  return JSON.stringify([agent.command, agent.args, agent.envKeys]);
+}
+
+function createProbeLimiter(limit: number) {
+  let running = 0;
+  const queue: Array<() => void> = [];
+
+  const release = () => {
+    running--;
+    while (running < limit && queue.length > 0) {
+      const next = queue.shift();
+      if (next) {
+        running++;
+        next();
+      }
+    }
+  };
+
+  const acquire = (signal: AbortSignal): Promise<() => void> => {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    if (running < limit) {
+      running++;
+      return Promise.resolve(release);
+    }
+    return new Promise<() => void>((resolve, reject) => {
+      const onAbort = () => {
+        const idx = queue.indexOf(grant);
+        if (idx !== -1) queue.splice(idx, 1);
+        reject(signal.reason);
+      };
+      const grant = () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(release);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      queue.push(grant);
+    });
+  };
+
+  return { acquire };
+}
 
 function SettingsList(props: { children: JSX.Element }) {
   return (
@@ -78,6 +133,186 @@ export function Settings() {
     }, 5000);
     onCleanup(() => clearInterval(timer));
   });
+
+  const [probes, setProbes] = createStore<Record<string, AgentProbeUiState | undefined>>({});
+  const [probeSupported, setProbeSupported] = createSignal(true);
+  const activeProbes = new Map<string, { controller: AbortController; seq: number }>();
+  const lastProbedConfig = new Map<string, string>();
+  const probeLimiter = createProbeLimiter(MAX_CONCURRENT_PROBES);
+  let probeSeq = 0;
+
+  function abortAllProbes() {
+    for (const entry of activeProbes.values()) entry.controller.abort();
+    activeProbes.clear();
+  }
+
+  function resetProbes() {
+    abortAllProbes();
+    lastProbedConfig.clear();
+    for (const key of untrack(() => Object.keys(probes))) setProbes(key, undefined);
+  }
+
+  createEffect(() => {
+    connection();
+    resetProbes();
+    setProbeSupported(true);
+    onCleanup(() => {
+      abortAllProbes();
+    });
+  });
+
+  const probeTrigger = createMemo(
+    () => {
+      const conn = connection();
+      const current = settings();
+      if (!conn || !current) return undefined;
+      return { connection: conn, revision: current.revision };
+    },
+    undefined,
+    { equals: (a, b) => a?.connection === b?.connection && a?.revision === b?.revision },
+  );
+
+  async function probeOne(
+    id: string,
+    refresh: boolean,
+    options?: { showProbing?: boolean; targetConn?: Connection; configKey?: string },
+  ) {
+    const targetConn = options?.targetConn ?? connection();
+    if (!targetConn || !probeSupported()) return;
+
+    activeProbes.get(id)?.controller.abort();
+    const agentController = new AbortController();
+    const mySeq = ++probeSeq;
+    activeProbes.set(id, { controller: agentController, seq: mySeq });
+
+    if (refresh || options?.showProbing) {
+      setProbes(id, { status: "probing" });
+    }
+
+    let release: (() => void) | undefined;
+    try {
+      release = await probeLimiter.acquire(agentController.signal);
+      if (agentController.signal.aborted) return;
+
+      const timeoutSignal = AbortSignal.timeout(RPC_PROBE_TIMEOUT_MS);
+      const signal = AbortSignal.any([agentController.signal, timeoutSignal]);
+
+      let outcome: ProbeAgentResult;
+      try {
+        outcome = await retryUnavailable(
+          () => targetConn.client.rpc(AcpRpc).probeAgent({ id, refresh }, { signal }),
+          signal,
+        );
+      } catch (error) {
+        if (agentController.signal.aborted || activeProbes.get(id)?.seq !== mySeq || connection() !== targetConn) {
+          return;
+        }
+        const type = typeof error === "object" && error !== null && "type" in error ? error.type : undefined;
+        if (type === "rpc.method_not_found") {
+          setProbeSupported(false);
+          resetProbes();
+          return;
+        }
+        const isTimeout = timeoutSignal.aborted || (error instanceof Error && error.name === "TimeoutError");
+        setProbes(id, {
+          status: "error",
+          error: ctx.t(isTimeout ? "probe.timeout" : "probe.rpcFailed"),
+        });
+        return;
+      }
+
+      if (agentController.signal.aborted || activeProbes.get(id)?.seq !== mySeq || connection() !== targetConn) {
+        return;
+      }
+
+      const configKey =
+        options?.configKey ??
+        (() => {
+          const current = untrack(() => settings()?.agents.find((agent) => agent.id === id));
+          return current ? agentConfigKey(current) : undefined;
+        })();
+      if (configKey !== undefined) lastProbedConfig.set(id, configKey);
+
+      switch (outcome.status) {
+        case "ok":
+          setProbes(id, {
+            status: "ok",
+            probedAt: outcome.probedAt,
+            models: outcome.models,
+            defaultModel: outcome.defaultModel,
+            agentInfo: outcome.agentInfo,
+          });
+          break;
+        case "error":
+          setProbes(id, {
+            status: "error",
+            error: outcome.error,
+            probedAt: outcome.probedAt,
+          });
+          break;
+        case "disabled":
+        case "notFound":
+          setProbes(id, undefined);
+          lastProbedConfig.delete(id);
+          break;
+      }
+    } catch {
+      // Aborted while waiting for a concurrency slot.
+    } finally {
+      release?.();
+      if (activeProbes.get(id)?.seq === mySeq) {
+        activeProbes.delete(id);
+      }
+    }
+  }
+
+  createEffect(() => {
+    const trigger = probeTrigger();
+    if (!trigger || !probeSupported()) return;
+
+    const currentAgents = untrack(() => settings()?.agents ?? []);
+    const enabledAgents = new Map<string, AgentView>();
+    for (const agent of currentAgents) {
+      if (agent.enabled) enabledAgents.set(agent.id, agent);
+    }
+
+    for (const id of untrack(() => Object.keys(probes))) {
+      if (!enabledAgents.has(id)) {
+        activeProbes.get(id)?.controller.abort();
+        activeProbes.delete(id);
+        lastProbedConfig.delete(id);
+        setProbes(id, undefined);
+      }
+    }
+
+    for (const agent of enabledAgents.values()) {
+      const existing = untrack(() => probes[agent.id]);
+      const configKey = agentConfigKey(agent);
+      const prevConfig = lastProbedConfig.get(agent.id);
+      const showProbing = existing === undefined || existing.status === "error" || prevConfig !== configKey;
+      void probeOne(agent.id, false, {
+        showProbing,
+        targetConn: trigger.connection,
+        configKey,
+      });
+    }
+  });
+
+  const hasEnabledAgents = () => agents.some((agent) => agent.enabled);
+  const allEnabledProbing = () => {
+    const enabled = agents.filter((agent) => agent.enabled);
+    return enabled.length > 0 && enabled.every((agent) => probes[agent.id]?.status === "probing");
+  };
+
+  function reprobeAll() {
+    const conn = connection();
+    if (!conn || !probeSupported()) return;
+    for (const agent of agents) {
+      if (agent.enabled) {
+        void probeOne(agent.id, true, { targetConn: conn, configKey: agentConfigKey(agent) });
+      }
+    }
+  }
 
   const [pending, setPending] = createSignal<string>();
   const [actionError, setActionError] = createSignal<{ id: string; text: string }>();
@@ -136,7 +371,16 @@ export function Settings() {
         preset={preset}
         agent={agent}
         close={dialog.close}
-        save={(input) => run(id, (rpc) => rpc.saveAgent({ revision, create: agent === undefined, agent: input }))}
+        save={(input) =>
+          run(id, async (rpc) => {
+            const outcome = await rpc.saveAgent({ revision, create: agent === undefined, agent: input });
+            if (outcome.status === "ok") {
+              lastProbedConfig.delete(input.id);
+              setProbes(input.id, undefined);
+            }
+            return outcome;
+          })
+        }
       />
     ));
   }
@@ -172,35 +416,48 @@ export function Settings() {
       <section class="settings-section acp-agents" aria-label={ctx.t("agents")}>
         <div class="acp-agents-heading">
           <h3 class="settings-section-title">{ctx.t("agents")}</h3>
-          <ctx.ui.Menu
-            trigger="button"
-            icon="plus"
-            label={ctx.t("add")}
-            disabled={settings() === undefined || pending() !== undefined}
-            items={[
-              ...PRESETS.map((preset) => {
-                const added = settings()?.agents.some(({ id }) => id === preset.id) === true;
-                return {
-                  label: added ? `${preset.name} · ${ctx.t("added")}` : preset.name,
-                  disabled: added,
+          <div class="acp-agents-heading-actions">
+            <Show when={settings() !== undefined && probeSupported() && hasEnabledAgents()}>
+              <ctx.ui.Button
+                variant="ghost-muted"
+                size="small"
+                icon="refresh"
+                disabled={!hasEnabledAgents() || pending() !== undefined || allEnabledProbing()}
+                onClick={() => reprobeAll()}
+              >
+                {ctx.t("probe.recheckAll")}
+              </ctx.ui.Button>
+            </Show>
+            <ctx.ui.Menu
+              trigger="button"
+              icon="plus"
+              label={ctx.t("add")}
+              disabled={settings() === undefined || pending() !== undefined}
+              items={[
+                ...PRESETS.map((preset) => {
+                  const added = settings()?.agents.some(({ id }) => id === preset.id) === true;
+                  return {
+                    label: added ? `${preset.name} · ${ctx.t("added")}` : preset.name,
+                    disabled: added,
+                    onSelect() {
+                      const server = selected();
+                      const current = settings();
+                      if (server !== undefined && current !== undefined) openForm(server, current.revision, preset);
+                    },
+                  };
+                }),
+                { type: "separator" },
+                {
+                  label: ctx.t("custom"),
                   onSelect() {
                     const server = selected();
                     const current = settings();
-                    if (server !== undefined && current !== undefined) openForm(server, current.revision, preset);
+                    if (server !== undefined && current !== undefined) openForm(server, current.revision);
                   },
-                };
-              }),
-              { type: "separator" },
-              {
-                label: ctx.t("custom"),
-                onSelect() {
-                  const server = selected();
-                  const current = settings();
-                  if (server !== undefined && current !== undefined) openForm(server, current.revision);
                 },
-              },
-            ]}
-          />
+              ]}
+            />
+          </div>
         </div>
         <Show
           when={settings()}
@@ -229,6 +486,8 @@ export function Settings() {
                   <AgentRow
                     agent={agent}
                     pending={pending() !== undefined}
+                    probe={probes[agent.id]}
+                    probeSupported={probeSupported()}
                     onEdit={() => {
                       const server = selected();
                       if (server !== undefined)
@@ -249,6 +508,7 @@ export function Settings() {
                       const server = selected();
                       if (server !== undefined) void removeAgent(server, agent, current().revision);
                     }}
+                    onReprobe={() => void probeOne(agent.id, true)}
                   />
                 )}
               </For>

@@ -342,7 +342,10 @@ export class AcpClient {
           ...(prepared.systemPrompt ? { systemPrompt: prepared.systemPrompt } : {}),
           ...(prepared.configOptions ? { configOptions: [...prepared.configOptions] } : {}),
         },
-        { signal },
+        {
+          signal,
+          ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        },
       ),
     );
   }

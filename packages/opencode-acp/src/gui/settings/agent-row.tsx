@@ -53,17 +53,16 @@ export function AgentRow(props: {
 
   const menuItems = () => [
     { label: ctx.t("edit"), onSelect: props.onEdit },
-    { label: ctx.t(props.agent.enabled ? "disable" : "enable"), onSelect: props.onToggle },
     ...(props.probeSupported
       ? [
           {
-            label: ctx.t("probe.recheck"),
-            icon: "refresh" as const,
+            label: ctx.t("probe.refresh"),
             disabled: !props.agent.enabled || props.probe?.status === "probing",
             onSelect: props.onReprobe,
           },
         ]
       : []),
+    { label: ctx.t(props.agent.enabled ? "disable" : "enable"), onSelect: props.onToggle },
     { type: "separator" as const },
     { label: ctx.t("remove"), onSelect: props.onRemove },
   ];

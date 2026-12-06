@@ -1,5 +1,5 @@
 import { usePlugin, type IconName, type MountedSession } from "@opencode/plugin/gui";
-import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
+import { For, Index, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import type {
   ContentBlockDto,
   DiffDto,
@@ -230,23 +230,23 @@ function AgentMessageItem(props: { item: TimelineAgentMessageItemDto }) {
 
   return (
     <div class="acp-tl-agent">
-      <For each={segments()}>
+      <Index each={segments()}>
         {(segment) => (
           <Show
-            when={segment.kind === "text"}
+            when={segment().kind === "text"}
             fallback={
               <div class="acp-tl-block-row">
-                <ContentBlockChip block={(segment as Extract<ContentSegment, { kind: "block" }>).block} />
+                <ContentBlockChip block={(segment() as Extract<ContentSegment, { kind: "block" }>).block} />
               </div>
             }
           >
             <ctx.ui.Markdown
-              text={(segment as Extract<ContentSegment, { kind: "text" }>).text}
+              text={(segment() as Extract<ContentSegment, { kind: "text" }>).text}
               class="acp-tl-markdown"
             />
           </Show>
         )}
-      </For>
+      </Index>
     </div>
   );
 }
@@ -678,23 +678,23 @@ function SessionMessageItem(props: { item: TimelineSessionMessageItemDto }) {
         </Show>
       </div>
       <div class="acp-tl-session-msg-body">
-        <For each={segments()}>
+        <Index each={segments()}>
           {(segment) => (
             <Show
-              when={segment.kind === "text"}
+              when={segment().kind === "text"}
               fallback={
                 <div class="acp-tl-block-row">
-                  <ContentBlockChip block={(segment as Extract<ContentSegment, { kind: "block" }>).block} />
+                  <ContentBlockChip block={(segment() as Extract<ContentSegment, { kind: "block" }>).block} />
                 </div>
               }
             >
               <ctx.ui.Markdown
-                text={(segment as Extract<ContentSegment, { kind: "text" }>).text}
+                text={(segment() as Extract<ContentSegment, { kind: "text" }>).text}
                 class="acp-tl-markdown"
               />
             </Show>
           )}
-        </For>
+        </Index>
       </div>
     </div>
   );

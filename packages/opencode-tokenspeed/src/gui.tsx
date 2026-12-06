@@ -83,7 +83,7 @@ export default Plugin.define({
                     </span>
                   }
                 >
-                  <ctx.ui.Button icon="waveform" variant="ghost-muted" class="tokenspeed-button" size="small">
+                  <ctx.ui.Button icon="speed-test" variant="ghost-muted" class="tokenspeed-button" size="small">
                     <span
                       style={{
                         display: "inline-block",

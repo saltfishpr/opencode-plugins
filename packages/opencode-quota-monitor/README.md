@@ -13,7 +13,7 @@
 
 前置条件：
 
-- OpenCode Desktop：最低 2.4.0，已验证 2.4.1 / 2.4.x（仅支持 Desktop；GUI 插件 API 仍为 experimental）。
+- OpenCode Desktop：最低 2.4.5（仅支持 Desktop）。
 - 源码构建需 Node `>=22.12.0` 与 pnpm 11。
 
 通过 CLI 安装：
@@ -86,7 +86,7 @@ flowchart LR
 | 现象                         | 解决方法                                                                                        |
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | 插件没有加载                 | 确认已安装到全局配置而非仅项目配置，并在 **Settings › Extensions › Plugins** 确认插件已启用     |
-| 版本不兼容                   | 确认 OpenCode Desktop 为已验证的 2.4.x 版本（基于 2.4.1 构建）；GUI 插件 API 为 experimental    |
+| 版本不兼容                   | 确认 OpenCode Desktop 为 2.4.5 及以上                                                           |
 | 看不到额度或余额组件         | 确认当前 provider 和登录方式在支持列表中（如 OpenAI 新版 token-sharing、普通 API key 暂不支持） |
 | 悬停提示「读取失败」或需重试 | 检查 OpenCode Server 所在环境的网络连通性与当前账号授权状态，点击组件按钮立即重试               |
 

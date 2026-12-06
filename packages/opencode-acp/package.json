@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
-    "@ai-sdk/provider": "3.0.8",
+    "@ai-sdk/provider": "3.0.19",
     "@opencode/plugin": "catalog:",
     "zod": "catalog:"
   },

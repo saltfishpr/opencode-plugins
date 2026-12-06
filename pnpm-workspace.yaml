@@ -2,8 +2,8 @@ packages:
   - packages/*
 
 catalog:
-  "@opencode/client": 2.4.2
-  "@opencode/plugin": 2.4.2
+  "@opencode/client": 2.4.5
+  "@opencode/plugin": 2.4.5
   "@opentui/core": 0.8.4
   "@opentui/solid": 0.8.4
   "@types/node": 22.20.7

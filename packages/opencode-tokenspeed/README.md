@@ -19,7 +19,7 @@ TTFT 1.2s ↯ 42 tok/s
 
 前置条件：
 
-- OpenCode Desktop / CLI：最低 2.2.5，已验证 2.4.x（Desktop 2.2.5 无 `session.step.first-token` 事件，TTFT 取首个内容增量；Desktop GUI API 仍为 experimental）。
+- OpenCode Desktop：最低 2.4.5。
 - 源码构建需 Node `>=22.12.0` 与 pnpm 11；TUI 依赖宿主提供的 `@opentui/core >=0.8.0`、`@opentui/solid >=0.8.0` 与 `solid-js >=1.9.0`。
 
 通过 CLI 安装：
@@ -70,7 +70,7 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 | 现象                        | 解决方法                                                                                                                     |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | 插件没有加载 / 看不到指示器 | 确认已安装到全局配置并在会话执行中观察（idle 时自动隐藏）；Desktop 请检查 **Settings › Extensions › Plugins** 是否启用       |
-| 版本不兼容                  | 确认 OpenCode 为已验证的 2.4.x 版本（最低支持 2.2.5）；Desktop GUI API 为 experimental，跨版本需更新插件                     |
+| 版本不兼容                  | Desktop 需 2.4.5 及以上；升级 Desktop 后同步更新插件                                                                         |
 | 速度显示为 `- tok/s`        | 该会话首轮第一个 step 尚未结束、还没有可测算的 token 数时才会出现；step 结束后即显示该 step 的精确速度，有流式输出时立即更新 |
 
 调试方法：Desktop 端可打开开发者工具查看控制台日志；TUI 端可查看 OpenCode CLI 运行日志以确认插件加载状态。

@@ -18,7 +18,7 @@
 
 前置条件：
 
-- OpenCode Desktop：最低 2.3.0，已验证 2.4.x（仅支持 Desktop，不包含 TUI；GUI 插件 API 仍为 experimental）。
+- OpenCode Desktop：最低 2.3.0，已验证 2.4.x（仅支持 Desktop，不包含 TUI）。
 - 源码构建需 Node `>=22.12.0` 与 pnpm 11。
 
 通过 CLI 安装：
@@ -96,7 +96,7 @@ opencode plugin add @saltfishpr/opencode-footer@latest
 | 现象                          | 解决方法                                                                                                             |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | 插件没有加载 / 看不到页脚     | 确认安装在全局配置而非项目配置，确认当前处于已有会话页（非首页/新建会话页），且未在 **Settings › 页脚** 关闭全部三段 |
-| 版本不兼容                    | 确认 OpenCode Desktop 版本不低于 2.3.0（已验证 2.4.x）；GUI 插件 API 为 experimental，升级后需使用匹配版本           |
+| 版本不兼容                    | 确认 OpenCode Desktop 版本不低于 2.3.0（已验证 2.4.x）；升级 Desktop 后同步更新插件                                  |
 | 外部切换 Git 分支后页脚未更新 | 切换一次会话即可触发重新同步 VCS 分支状态                                                                            |
 
 调试方法：打开 OpenCode Desktop 开发者工具查看控制台日志，或在 **Settings › Extensions › Plugins** 检查插件加载与启用状态。

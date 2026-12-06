@@ -17,7 +17,7 @@
 
 前置条件：
 
-- OpenCode Desktop：已验证 2.3.0 与 2.4.x（仅支持 Desktop；GUI 插件 API 仍为 experimental）。
+- OpenCode Desktop：已验证 2.3.0 与 2.4.x（仅支持 Desktop）。
 - 源码构建需 Node `>=22.12.0` 与 pnpm 11。
 
 通过 CLI 安装：
@@ -77,7 +77,7 @@ opencode plugin add @saltfishpr/opencode-navigation-rail@latest
 | 现象                        | 解决方法                                                                                                       |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | 插件没有加载 / 看不到导航条 | 确认已安装到全局配置且在 **Settings › Extensions › Plugins** 已启用；确认正文列宽度 ≥ 720 px 且有效提问 ≥ 7 条 |
-| 版本不兼容                  | 确认 OpenCode Desktop 为已验证的 2.3.0 或 2.4.x 版本；GUI 插件 API 为 experimental，跨版本可能需要更新插件     |
+| 版本不兼容                  | 确认 OpenCode Desktop 为已验证的 2.3.0 或 2.4.x 版本；升级 Desktop 后同步更新插件                              |
 | 历史提问加载失败            | 点击导航条底部的「重试」继续读取，或检查目标 OpenCode Server 连接状态                                          |
 
 调试方法：打开 OpenCode Desktop 开发者工具查看控制台日志，排查加载错误或组件异常。

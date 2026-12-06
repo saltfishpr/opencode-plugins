@@ -190,24 +190,7 @@ export default Plugin.define({
                     "white-space": "nowrap",
                   }}
                 >
-                  <Show
-                    when={visibleWindow()}
-                    keyed
-                    fallback={
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        aria-hidden="true"
-                      >
-                        <rect x="2" y="4" width="12" height="10" rx="2" />
-                        <path d="M2 6V4a2 2 0 0 1 2-2h7M14 8h-4v3h4" />
-                      </svg>
-                    }
-                  >
+                  <Show when={visibleWindow()} keyed fallback={<ctx.ui.Icon name="credit-card" />}>
                     {(item) => (
                       <svg
                         width="16"

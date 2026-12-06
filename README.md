@@ -18,7 +18,7 @@
 
 ## 安装
 
-> 桌面端插件依赖 OpenCode Desktop 的 GUI 插件 API，该 API 仍为 experimental。升级 OpenCode 后如果插件界面失效，把插件更新到最新版即可。
+> 升级 OpenCode 后如果插件界面失效，把插件更新到最新版即可。
 
 ### 安装单个插件
 

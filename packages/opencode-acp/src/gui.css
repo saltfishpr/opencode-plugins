@@ -800,6 +800,9 @@
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
+  /* The host shell disables selection; text users can copy opts back in. */
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .acp-tl-agent {
@@ -1314,6 +1317,8 @@ button.acp-tl-file-reference {
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* Plan & Session Message Cards */
@@ -1406,6 +1411,8 @@ button.acp-tl-file-reference {
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .acp-tl-plan-md,

@@ -69,6 +69,54 @@ export function validateSystemPrompt(systemPrompt: SystemPrompt | undefined): vo
   }
 }
 
+type TextContentBlock = Extract<ContentBlock, { type: "text" }>;
+
+function hasTextBlockMetadata(block: TextContentBlock): boolean {
+  return block.annotations != null || block._meta != null;
+}
+
+/**
+ * 将增量内容块追加到可变内容列表：仅当新块与末尾块均为无 annotations、无 _meta 的纯文本块时原地合并，
+ * 否则按到达顺序追加为独立块。返回本次增量纯文本（非文本块返回 null）。
+ */
+export function appendContentBlock(target: ContentBlock[], block: ContentBlock): string | null {
+  if (block.type !== "text") {
+    target.push(block);
+    return null;
+  }
+
+  if (!hasTextBlockMetadata(block)) {
+    const last = target[target.length - 1];
+    if (last !== undefined && last.type === "text" && !hasTextBlockMetadata(last)) {
+      last.text += block.text;
+    } else {
+      // 拷贝为内部自持对象，避免后续原地拼接篡改调用方或事件中透出的 block 引用。
+      target.push({ type: "text", text: block.text });
+    }
+    return block.text;
+  }
+
+  target.push(block);
+  return block.text;
+}
+
+/**
+ * 克隆内容块数组并对所有文本块做浅拷贝，防止后续流式原地拼接污染已发布的不可变快照。
+ */
+export function cloneContentBlocks(blocks: readonly ContentBlock[]): ContentBlock[] {
+  return blocks.map((block) => (block.type === "text" ? { ...block } : block));
+}
+
+export function extractContentText(blocks: readonly ContentBlock[]): string {
+  let text = "";
+  for (const block of blocks) {
+    if (block.type === "text") {
+      text += block.text;
+    }
+  }
+  return text;
+}
+
 export const content = {
   text(text: string): ContentBlock {
     return { type: "text", text };

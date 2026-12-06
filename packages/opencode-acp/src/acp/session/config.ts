@@ -91,8 +91,18 @@ export function findSelectOptionByCategory(
   options: readonly ConfigOption[],
   category: string,
 ): Extract<ConfigOption, { type: "select" }> | undefined {
-  const option = findConfigOptionByCategory(options, category);
-  return option?.type === "select" ? option : undefined;
+  const byCategory = options.find(
+    (option): option is Extract<ConfigOption, { type: "select" }> =>
+      option.type === "select" && option.category === category,
+  );
+  if (byCategory) {
+    return byCategory;
+  }
+  // 兼容省略 category 仅以标准语义名作为 id 的 Agent，绝不覆盖显式声明了其他 category 的选项。
+  return options.find(
+    (option): option is Extract<ConfigOption, { type: "select" }> =>
+      option.type === "select" && option.category === null && option.id === category,
+  );
 }
 
 export function deriveMode(
@@ -111,4 +121,11 @@ export function deriveModel(hasConfigOptions: boolean, configOptions: readonly C
     return null;
   }
   return findSelectOptionByCategory(configOptions, "model")?.currentValue ?? null;
+}
+
+export function deriveThoughtLevel(hasConfigOptions: boolean, configOptions: readonly ConfigOption[]): string | null {
+  if (!hasConfigOptions) {
+    return null;
+  }
+  return findSelectOptionByCategory(configOptions, "thought_level")?.currentValue ?? null;
 }

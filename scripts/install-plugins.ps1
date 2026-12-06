@@ -130,7 +130,10 @@ try {
   function Invoke-Pnpm {
     param([Parameter(Mandatory)][string[]]$Arguments)
     $command = @($pnpmCommand + $Arguments)
-    $rest = if ($command.Count -gt 1) { $command[1..($command.Count - 1)] } else { @() }
+    # The enclosing @() must wrap the whole if expression: a statement's output
+    # enumerates its collection, so @() inside a branch still yields a scalar
+    # for a single-element range, and `@rest` would splat that string by character.
+    $rest = @(if ($command.Count -gt 1) { $command[1..($command.Count - 1)] } else { @() })
     & $command[0] @rest
     if ($LASTEXITCODE -ne 0) {
       throw "pnpm 执行失败（退出码 $LASTEXITCODE）: $($Arguments -join ' ')"

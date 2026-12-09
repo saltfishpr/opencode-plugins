@@ -15,6 +15,7 @@ import {
   type AcpClient,
   type AcpSession,
   type TimelineSnapshot,
+  type UsageSnapshot,
 } from "../acp/index.js";
 import type { AgentConfig } from "../config.js";
 import { logDebug, logWarn } from "../log.js";
@@ -26,6 +27,7 @@ import {
   type StopTaskResult,
   type TaskSummary,
   type TimelineSnapshotDto,
+  type UsageSummary,
 } from "../rpc.js";
 import type { AcpClientPool } from "./client-pool.js";
 import type { PermissionBridge } from "./permission-bridge.js";
@@ -82,6 +84,7 @@ interface RuntimeTask {
   epoch: string;
   activeSession?: AcpSession;
   timelinePublisher?: TimelinePublisher;
+  unregisterUsage?: () => void;
   unregisterPermission?: () => void;
   timelineCache?: TimelineSnapshotDto;
   abortController?: AbortController;
@@ -114,6 +117,30 @@ function deriveTaskTitle(prompt: string): string {
 
 function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function toUsageSummary(usage: UsageSnapshot | null): UsageSummary | null {
+  if (usage === null) {
+    return null;
+  }
+  return {
+    used: usage.used,
+    size: usage.size,
+    cost: usage.cost ? { amount: usage.cost.amount, currency: usage.cost.currency } : null,
+  };
+}
+
+function usageEquals(current: UsageSummary | null | undefined, next: UsageSummary | null): boolean {
+  if (current == null || next == null) {
+    return current == null && next == null;
+  }
+  if (current.used !== next.used || current.size !== next.size) {
+    return false;
+  }
+  if (current.cost === null || next.cost === null) {
+    return current.cost === next.cost;
+  }
+  return current.cost.amount === next.cost.amount && current.cost.currency === next.cost.currency;
 }
 
 function isSessionNotFoundError(error: unknown): boolean {
@@ -1203,6 +1230,25 @@ export class TaskManager {
 
     task.timelineCache = toTimelineSnapshot(task.record.id, epoch, session.getTimeline(), loadedFromAgent);
 
+    // ACP reports session-level usage through `usage_update`; mirror it into the task record so
+    // `listTasks` and `taskUpdated` carry the latest context usage.
+    // A null snapshot means the agent has not reported usage for this session object yet, so keep
+    // the last known value instead of clearing it (e.g. after `session/load` without a replay).
+    const syncUsage = (): void => {
+      const usage = toUsageSummary(session.getSnapshot().usage);
+      if (usage === null || usageEquals(task.record.usage, usage)) {
+        return;
+      }
+      task.record = { ...task.record, usage };
+      this.emitTaskUpdated(task);
+    };
+    syncUsage();
+    task.unregisterUsage = session.subscribe((event) => {
+      if (event.type === "snapshot") {
+        syncUsage();
+      }
+    });
+
     void session.closed.then(() => {
       if (task.activeSession !== session) return;
       task.timelinePublisher?.flush();
@@ -1219,6 +1265,8 @@ export class TaskManager {
   private detachSession(task: RuntimeTask, options: { readonly closeRemote: boolean }): void {
     const session = task.activeSession;
     task.activeSession = undefined;
+    task.unregisterUsage?.();
+    task.unregisterUsage = undefined;
     task.timelinePublisher?.dispose();
     task.timelinePublisher = undefined;
     task.unregisterPermission?.();

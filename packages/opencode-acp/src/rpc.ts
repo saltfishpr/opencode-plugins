@@ -17,6 +17,15 @@ export function isTaskActive(status: TaskStatus): boolean {
   return status === "running" || status === "waiting_permission";
 }
 
+export const UsageSummarySchema = z
+  .strictObject({
+    used: z.number().int().min(0),
+    size: z.number().int().min(0),
+    cost: z.strictObject({ amount: z.number(), currency: z.string() }).nullable(),
+  })
+  .readonly();
+export type UsageSummary = z.infer<typeof UsageSummarySchema>;
+
 export const TaskSummarySchema = z.strictObject({
   id: z.string(),
   opencodeSessionId: z.string(),
@@ -29,6 +38,8 @@ export const TaskSummarySchema = z.strictObject({
   status: TaskStatusSchema,
   pendingPermissions: z.number().int().min(0),
   error: z.string().nullable(),
+  // Optional so records written by older plugin versions and responses from older servers stay readable.
+  usage: UsageSummarySchema.nullish(),
   createdAt: z.number(),
   updatedAt: z.number(),
   startedAt: z.number().optional(),

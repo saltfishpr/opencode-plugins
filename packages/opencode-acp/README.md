@@ -9,6 +9,7 @@
 - **原生审批**：ACP Agent 发起的 `session/request_permission` 会桥接到 OpenCode 原生权限审批；停止任务时会取消挂起的权限请求。
 - **ACP Settings 页**：在 Desktop 中按服务器管理 ACP Agent（预设或自定义）、环境变量与日志级别。
 - **任务可视化**：输入框上方的 Composer Pill 显示运行中的任务数；右侧 Session Panel 提供任务列表与实时时间线。
+- **任务用量**：任务详情页展示该 ACP 会话的上下文用量（已用 / 窗口大小），悬停可查看完整数值与累计成本。
 
 ## 安装
 

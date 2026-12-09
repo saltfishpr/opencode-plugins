@@ -11,6 +11,7 @@ import {
   type TimelinePatchEvent,
   type TimelinePatchOp,
   type TimelineSnapshotDto,
+  type UsageSummary,
 } from "../../rpc.js";
 import type { GuiContext } from "../definition.js";
 import { retryUnavailable } from "../shared/location.js";
@@ -67,6 +68,22 @@ export function formatRelativeTime(timestamp: number, now: number, ctx: GuiConte
   if (hours < 24) return ctx.t("tasks.time.hoursAgo", { count: hours });
   const days = Math.floor(hours / 24);
   return ctx.t("tasks.time.daysAgo", { count: days });
+}
+
+function compactNumber(value: number): string {
+  return value >= 100 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
+}
+
+export function formatTokenCount(value: number): string {
+  // Promote units before rounding would render the next unit's boundary as "1000k".
+  if (value >= 999_500) return `${compactNumber(value / 1_000_000)}M`;
+  if (value >= 1_000) return `${compactNumber(value / 1_000)}k`;
+  return String(value);
+}
+
+export function formatTaskUsage(usage: UsageSummary): string {
+  const used = formatTokenCount(usage.used);
+  return usage.size > 0 ? `${used} / ${formatTokenCount(usage.size)}` : used;
 }
 
 export function formatTaskElapsed(startedAt: number, now: number, ctx: GuiContext): string {

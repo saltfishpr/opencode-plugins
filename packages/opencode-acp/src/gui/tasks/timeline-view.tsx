@@ -1,9 +1,15 @@
 import { usePlugin, type MountedSession } from "@opencode/plugin/gui";
 import { For, Show, createMemo, createRenderEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { isTaskActive, type TaskSummary, type TimelineItemDto } from "../../rpc.js";
+import { isTaskActive, type TaskSummary, type TimelineItemDto, type UsageSummary } from "../../rpc.js";
 import type { definition } from "../definition.js";
-import { createTaskTimelineController, formatTaskStatus, formatTaskTitle, type AcpTaskStore } from "./task-store.js";
+import {
+  createTaskTimelineController,
+  formatTaskStatus,
+  formatTaskTitle,
+  formatTaskUsage,
+  type AcpTaskStore,
+} from "./task-store.js";
 import { TimelineItemView } from "./timeline-items.js";
 
 const BOTTOM_THRESHOLD_PX = 24;
@@ -35,6 +41,19 @@ export function TaskTimelineView(props: {
   onBack: () => void;
 }) {
   const ctx = usePlugin<typeof definition>();
+
+  const usageTooltip = (usage: UsageSummary): string => {
+    const used = usage.used.toLocaleString();
+    const parts = [
+      usage.size > 0
+        ? ctx.t("tasks.usage.tooltip", { used, size: usage.size.toLocaleString() })
+        : ctx.t("tasks.usage.tooltipNoSize", { used }),
+    ];
+    if (usage.cost !== null) {
+      parts.push(ctx.t("tasks.usage.cost", { amount: usage.cost.amount, currency: usage.cost.currency }));
+    }
+    return parts.join(" · ");
+  };
 
   let scrollEl: ScrollableElement | undefined;
   let contentEl: ScrollableElement | undefined;
@@ -255,6 +274,17 @@ export function TaskTimelineView(props: {
                     {ctx.plural("tasks.waitingPermissions", current().pendingPermissions)}
                   </span>
                 </>
+              </Show>
+              <Show when={current().usage}>
+                {(usage: () => UsageSummary) => (
+                  <span class="acp-detail-meta-usage">
+                    <ctx.ui.Tooltip value={usageTooltip(usage())} placement="bottom">
+                      <span class="acp-detail-meta-usage-value" dir="auto">
+                        {formatTaskUsage(usage())}
+                      </span>
+                    </ctx.ui.Tooltip>
+                  </span>
+                )}
               </Show>
             </div>
           )}

@@ -741,6 +741,22 @@
   font-weight: 480;
 }
 
+.acp-detail-meta-usage {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+.acp-detail-meta-usage-value {
+  font-family: var(--v2-font-family-code);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-text-faint);
+  white-space: nowrap;
+}
+
 .acp-timeline-body {
   position: relative;
   flex: 1 1 auto;

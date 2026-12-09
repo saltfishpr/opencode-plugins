@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { z } from "zod";
 import { logWarn } from "../log.js";
-import { isTaskActive, TaskStatusSchema, type TaskSummary } from "../rpc.js";
+import { isTaskActive, TaskStatusSchema, UsageSummarySchema, type TaskSummary } from "../rpc.js";
 
 const TASK_KEY_PREFIX = "acp/task/";
 const SCAN_PAGE_SIZE = 500;
@@ -18,6 +18,8 @@ const StoredTaskRecordSchema = z.object({
   thinkingLevel: z.string().nullable(),
   status: TaskStatusSchema,
   error: z.string().nullable(),
+  // Optional: records persisted before task usage was tracked must stay readable.
+  usage: UsageSummarySchema.optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
   startedAt: z.number().optional(),
@@ -48,6 +50,7 @@ export function toTaskSummary(record: StoredTaskRecord, pendingPermissions = 0):
     status: record.status,
     pendingPermissions: isTaskActive(record.status) ? pendingPermissions : 0,
     error: record.error,
+    usage: record.usage ?? null,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     startedAt: record.startedAt ?? record.createdAt,
@@ -135,6 +138,7 @@ export class TaskStore {
         thinkingLevel: record.thinkingLevel,
         status: record.status,
         error: record.error,
+        ...(record.usage === undefined ? {} : { usage: record.usage }),
         createdAt: record.createdAt,
         updatedAt: record.updatedAt,
         ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),

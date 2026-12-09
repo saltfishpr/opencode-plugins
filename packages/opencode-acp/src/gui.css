@@ -870,6 +870,18 @@
   line-height: var(--line-height-base);
 }
 
+.acp-deferred-markdown {
+  position: relative;
+}
+
+.acp-deferred-markdown > [inert] {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  overflow: clip;
+  visibility: hidden;
+}
+
 .acp-tl-block-row {
   display: flex;
   flex-wrap: wrap;

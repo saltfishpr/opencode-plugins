@@ -14,6 +14,7 @@ import type {
   TimelineUserMessageItemDto,
 } from "../../rpc.js";
 import type { definition, GuiContext } from "../definition.js";
+import { DeferredMarkdown } from "./deferred-markdown.js";
 
 type ContentSegment =
   { kind: "text"; text: string } | { kind: "block"; block: Exclude<ContentBlockDto, { type: "text" }> };
@@ -225,7 +226,6 @@ function UserMessageItem(props: { item: TimelineUserMessageItemDto }) {
 }
 
 function AgentMessageItem(props: { item: TimelineAgentMessageItemDto }) {
-  const ctx = usePlugin<typeof definition>();
   const segments = createMemo(() => groupContentBlocks(props.item.content, props.item.text));
 
   return (
@@ -240,10 +240,7 @@ function AgentMessageItem(props: { item: TimelineAgentMessageItemDto }) {
               </div>
             }
           >
-            <ctx.ui.Markdown
-              text={(segment() as Extract<ContentSegment, { kind: "text" }>).text}
-              class="acp-tl-markdown"
-            />
+            <DeferredMarkdown text={(segment() as Extract<ContentSegment, { kind: "text" }>).text} />
           </Show>
         )}
       </Index>

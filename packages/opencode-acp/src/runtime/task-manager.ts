@@ -1,6 +1,9 @@
 import type { Plugin } from "@opencode/plugin";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AcpAuthRequiredError,
   AcpCancelledError,
@@ -165,7 +168,7 @@ function escapeXmlAttr(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function extractTurnAssistantText(snapshot: TimelineSnapshot, turn: number, taskId: string): string {
+function extractTurnAssistantText(snapshot: TimelineSnapshot, turn: number): string {
   const parts: string[] = [];
   for (const item of snapshot.items) {
     if (item.type === "agent_message" && item.turn >= turn) {
@@ -175,11 +178,38 @@ function extractTurnAssistantText(snapshot: TimelineSnapshot, turn: number, task
       }
     }
   }
-  const combined = parts.join("\n\n");
-  if (combined.length <= MAX_RESULT_CHARS) {
-    return combined;
+  return parts.join("\n\n");
+}
+
+async function saveOversizedResult(taskId: string, text: string): Promise<string | null> {
+  const directory = join(tmpdir(), "opencode-acp");
+  const path = join(directory, `acp-${taskId}-${randomUUID()}.md`);
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await writeFile(path, text, { mode: 0o600 });
+    return path;
+  } catch (error) {
+    logWarn("acp", `could not save oversized result for task "${taskId}" to a temporary file: ${formatError(error)}`);
+    return null;
   }
-  return `${combined.slice(0, MAX_RESULT_CHARS)}\n\n[Output truncated at ${MAX_RESULT_CHARS} of ${combined.length} characters. Send a follow-up via acp_delegate({ task_id: "${taskId}", prompt }) if you need specific omitted details, or let the user inspect the full timeline in the UI.]`;
+}
+
+/**
+ * Keeps normal results inline; oversized results are left in a temporary file so the
+ * synthetic notification stays small while the full text remains readable on the server.
+ */
+async function formatResultBody(taskId: string, outputText: string): Promise<string> {
+  if (outputText.length <= MAX_RESULT_CHARS) {
+    return outputText;
+  }
+
+  const preview = outputText.slice(0, MAX_RESULT_CHARS);
+  const totalBytes = Buffer.byteLength(outputText, "utf8");
+  const path = await saveOversizedResult(taskId, outputText);
+  if (path === null) {
+    return `${preview}\n\n[Output truncated: ${MAX_RESULT_CHARS} of ${outputText.length} characters (full size ${totalBytes} bytes). The full output could not be saved to a temporary file on the OpenCode Server.]`;
+  }
+  return `${preview}\n\n[Output truncated: ${MAX_RESULT_CHARS} of ${outputText.length} characters (full size ${totalBytes} bytes). Full UTF-8 output saved on the OpenCode Server to: ${path} — the OS may clean up this temporary file.]`;
 }
 
 function sanitizeInstructionTitle(title: string): string {
@@ -238,7 +268,7 @@ function formatAcpTasksInstructionEntry(tasks: readonly TaskSummary[]): string |
 function buildBackgroundResultMessage(
   record: StoredTaskRecord,
   status: "completed" | "failed" | "cancelled",
-  outputText: string,
+  bodyText: string,
   errorText: string | null,
   wasManualStop: boolean,
 ): { readonly description: string; readonly text: string } {
@@ -266,8 +296,8 @@ function buildBackgroundResultMessage(
       `<title>${record.title}</title>`,
       `<error>${errorText ?? "ACP task failed."}</error>`,
     ];
-    if (outputText.length > 0) {
-      lines.push("<partial_result>", outputText, "</partial_result>");
+    if (bodyText.length > 0) {
+      lines.push("<partial_result>", bodyText, "</partial_result>");
     }
     lines.push("</background-result>");
     return {
@@ -276,7 +306,7 @@ function buildBackgroundResultMessage(
     };
   }
 
-  const body = outputText.length > 0 ? outputText : "(No text response was produced by the ACP agent.)";
+  const body = bodyText.length > 0 ? bodyText : "(No text response was produced by the ACP agent.)";
   return {
     description: `ACP task "${record.title}" (${record.agentName}) completed`,
     text: [
@@ -818,7 +848,7 @@ export class TaskManager {
                 } else {
                   outcomeStatus = "completed";
                 }
-                outputText = extractTurnAssistantText(session.getTimeline(), startTurnNumber, task.record.id);
+                outputText = extractTurnAssistantText(session.getTimeline(), startTurnNumber);
               }
             }
           }
@@ -834,7 +864,7 @@ export class TaskManager {
           }
           const session = this.getUsableSession(task);
           if (session !== undefined) {
-            outputText = extractTurnAssistantText(session.getTimeline(), startTurnNumber, task.record.id);
+            outputText = extractTurnAssistantText(session.getTimeline(), startTurnNumber);
           }
         }
 
@@ -1301,7 +1331,13 @@ export class TaskManager {
       return;
     }
 
-    const message = buildBackgroundResultMessage(task.record, status, outputText, errorText, isManualStop);
+    const message = buildBackgroundResultMessage(
+      task.record,
+      status,
+      status === "cancelled" ? "" : await formatResultBody(task.record.id, outputText),
+      errorText,
+      isManualStop,
+    );
 
     try {
       await this.deps.ctx.session.synthetic({

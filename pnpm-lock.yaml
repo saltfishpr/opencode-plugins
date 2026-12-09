@@ -7,11 +7,11 @@ settings:
 catalogs:
   default:
     '@opencode/client':
-      specifier: 2.4.6
-      version: 2.4.6
+      specifier: 2.5.0
+      version: 2.5.0
     '@opencode/plugin':
-      specifier: 2.4.6
-      version: 2.4.6
+      specifier: 2.5.0
+      version: 2.5.0
     '@opentui/core':
       specifier: 0.8.4
       version: 0.8.4
@@ -61,7 +61,7 @@ importers:
         version: 3.0.19
       '@opencode/plugin':
         specifier: 'catalog:'
-        version: 2.4.6(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+        version: 2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -71,7 +71,7 @@ importers:
         version: 0.13.13(solid-js@1.9.20)
       '@opencode/client':
         specifier: 'catalog:'
-        version: 2.4.6(effect@4.1.0)(solid-js@1.9.20)
+        version: 2.5.0(effect@4.1.0)(solid-js@1.9.20)
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
@@ -92,7 +92,7 @@ importers:
     dependencies:
       '@opencode/plugin':
         specifier: 'catalog:'
-        version: 2.4.6(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+        version: 2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -108,7 +108,7 @@ importers:
     dependencies:
       '@opencode/plugin':
         specifier: 'catalog:'
-        version: 2.4.6(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+        version: 2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
       effect:
         specifier: 'catalog:'
         version: 4.1.0
@@ -133,11 +133,11 @@ importers:
     dependencies:
       '@opencode/plugin':
         specifier: 'catalog:'
-        version: 2.4.6(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+        version: 2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
     devDependencies:
       '@opencode/client':
         specifier: 'catalog:'
-        version: 2.4.6(effect@4.1.0)(solid-js@1.9.20)
+        version: 2.5.0(effect@4.1.0)(solid-js@1.9.20)
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
@@ -158,14 +158,14 @@ importers:
     dependencies:
       '@opencode/plugin':
         specifier: 'catalog:'
-        version: 2.4.6(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+        version: 2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
       effect:
         specifier: 'catalog:'
         version: 4.1.0
     devDependencies:
       '@opencode/client':
         specifier: 'catalog:'
-        version: 2.4.6(effect@4.1.0)(solid-js@1.9.20)
+        version: 2.5.0(effect@4.1.0)(solid-js@1.9.20)
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
@@ -186,7 +186,7 @@ importers:
     dependencies:
       '@opencode/plugin':
         specifier: 'catalog:'
-        version: 2.4.6(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+        version: 2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
       effect:
         specifier: 'catalog:'
         version: 4.1.0
@@ -214,7 +214,7 @@ importers:
     dependencies:
       '@opencode/plugin':
         specifier: 'catalog:'
-        version: 2.4.6(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+        version: 2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
     devDependencies:
       '@opentui/core':
         specifier: 'catalog:'
@@ -849,11 +849,11 @@ packages:
     resolution: {integrity: sha512-mGUWr1uMnf0le2TwfOZY4SFxZGXGfm4Jtay/nwAa2FLNAKXUoUwaGwBMNH36UHPtinWfTSJ3nqFQr0091CxVGg==}
     engines: {node: ^20.17.0 || >=22.9.0}
 
-  '@opencode/ai@2.4.6':
-    resolution: {integrity: sha512-z8J7FTWaT/rgLMrByro0cHzOty5Vbtvc+Y9U6UbWi46f8eA4emEBl4p7Hd9Ou4Wl19YbqrBKNfUeXstXi9tvEA==}
+  '@opencode/ai@2.5.0':
+    resolution: {integrity: sha512-JjWYR7ORrejhU/IsbnpnI4UepUDGrBylkUTCgUlo4Q2SZfhwrdc1zNqLWGCv+UZMAjVCVuGIOesGJ7yq6ieAAA==}
 
-  '@opencode/client@2.4.6':
-    resolution: {integrity: sha512-MNpNdiSHRPC21TZRH8OJZUA4GCBXD4gob2cQcqRIzIWB7dSefUT8Nhs/bKJxGqdnQhQNnkdpco/S61+1Wv074g==}
+  '@opencode/client@2.5.0':
+    resolution: {integrity: sha512-RGpifZKa9fSbpOTHI5L29SacVdEHwrifT8EZrACiqdYsdCBCEb0DzCOjOdLg4/ndWTqxRTmPb7xXPVS9Vy3kyA==}
     peerDependencies:
       effect: 4.1.0
       solid-js: '>=1.9.0'
@@ -863,10 +863,10 @@ packages:
       solid-js:
         optional: true
 
-  '@opencode/plugin@2.4.6':
-    resolution: {integrity: sha512-jOwSD0LluQPURyMmiBhWUbRFOoo0x9aX+eDncfObeCyPpPOaOXgxA7qFOe1nsoFlzd6Ug/laYmXVqRZ3x0V2vg==}
+  '@opencode/plugin@2.5.0':
+    resolution: {integrity: sha512-wU8OO4hwgK5KzGvE4jSmWZTsuIpjTN8QrD5GnU+U6l7OyGGG7jMrwUj9upY7riCsXKwQ09SZpi3OVdlmW0CmAg==}
     peerDependencies:
-      '@opencode/theme': 2.4.6
+      '@opencode/theme': 2.5.0
       '@opentui/core': '>=0.8.0'
       '@opentui/solid': '>=0.8.0'
       electron: '*'
@@ -889,14 +889,14 @@ packages:
       vite-plugin-solid:
         optional: true
 
-  '@opencode/protocol@2.4.6':
-    resolution: {integrity: sha512-o+z4ni6H9qN/lJtdDtuJIHyE1xuohVju0uW8Fp34liAOc1kj1TO0nUpgFo82qy+ugx40eBmA8W3UVuV5fu7h3A==}
+  '@opencode/protocol@2.5.0':
+    resolution: {integrity: sha512-3YEzaeK+hK/bluRYUk/MZruyEeMuTS6UHhRiwiyeFZv/PPDRSmyAa1GQnnW8FPrDWSjRCSPeiz4zljHKN+eRxA==}
 
-  '@opencode/schema@2.4.6':
-    resolution: {integrity: sha512-FmkW8XxovSyCf8bbtJWPCGc20cEb29T+hM0E1Fgmf1HjQWDoC87PWDFgCSA+w8Q6+/tbNVgagB+l0RjgEzTMTg==}
+  '@opencode/schema@2.5.0':
+    resolution: {integrity: sha512-njFZv8bWXgCVbl/IQTmUxJwxX0eawlrWe8BD7pKfolp2tU56ieeyGrCnlDh8lrmRGWknH8BYzcnzgbnGG9JcTQ==}
 
-  '@opencode/util@2.4.6':
-    resolution: {integrity: sha512-iAtZE0uUzmyKcH7caLp6ezx0QZQ+Uq58GJF6D4cS4RKfkLJd2Ku37NdCx3VriVV1uddh7MQM4CglUqXklS3awQ==}
+  '@opencode/util@2.5.0':
+    resolution: {integrity: sha512-5EARoJnpIsLqmahXR/176+Wccmavwbl1HFiYPYlbDC4YM1MVRyrYs4CZalDdHnX5ttenYFPwKbvL3SZHcH6ppA==}
 
   '@opentelemetry/api@1.9.0':
     resolution: {integrity: sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg==}
@@ -3142,10 +3142,10 @@ snapshots:
       node-gyp: 12.4.0
       proc-log: 6.1.0
 
-  '@opencode/ai@2.4.6':
+  '@opencode/ai@2.5.0':
     dependencies:
       '@aws-sdk/credential-providers': 3.1057.0
-      '@opencode/schema': 2.4.6
+      '@opencode/schema': 2.5.0
       '@smithy/eventstream-codec': 4.2.14
       '@smithy/util-utf8': 4.2.2
       aws4fetch: 1.0.20
@@ -3154,22 +3154,22 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@opencode/client@2.4.6(effect@4.1.0)(solid-js@1.9.20)':
+  '@opencode/client@2.5.0(effect@4.1.0)(solid-js@1.9.20)':
     dependencies:
-      '@opencode/protocol': 2.4.6
-      '@opencode/schema': 2.4.6
+      '@opencode/protocol': 2.5.0
+      '@opencode/schema': 2.5.0
     optionalDependencies:
       effect: 4.1.0
       solid-js: 1.9.20
 
-  '@opencode/plugin@2.4.6(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))':
+  '@opencode/plugin@2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))':
     dependencies:
       '@ai-sdk/provider': 3.0.19
-      '@opencode/ai': 2.4.6
-      '@opencode/client': 2.4.6(effect@4.1.0)(solid-js@1.9.20)
-      '@opencode/protocol': 2.4.6
-      '@opencode/schema': 2.4.6
-      '@opencode/util': 2.4.6(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@opencode/ai': 2.5.0
+      '@opencode/client': 2.5.0(effect@4.1.0)(solid-js@1.9.20)
+      '@opencode/protocol': 2.5.0
+      '@opencode/schema': 2.5.0
+      '@opencode/util': 2.5.0(redis@6.4.0(@opentelemetry/api@1.9.0))
       effect: 4.1.0
     optionalDependencies:
       '@opentui/core': 0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10)
@@ -3183,17 +3183,17 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@opencode/protocol@2.4.6':
+  '@opencode/protocol@2.5.0':
     dependencies:
-      '@opencode/schema': 2.4.6
+      '@opencode/schema': 2.5.0
       effect: 4.1.0
 
-  '@opencode/schema@2.4.6':
+  '@opencode/schema@2.5.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       effect: 4.1.0
 
-  '@opencode/util@2.4.6(redis@6.4.0(@opentelemetry/api@1.9.0))':
+  '@opencode/util@2.5.0(redis@6.4.0(@opentelemetry/api@1.9.0))':
     dependencies:
       '@effect/platform-node': 4.1.0(effect@4.1.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
       '@effect/platform-node-shared': 4.1.0(effect@4.1.0)

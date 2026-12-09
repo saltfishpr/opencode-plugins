@@ -2,8 +2,8 @@ packages:
   - packages/*
 
 catalog:
-  "@opencode/client": 2.4.6
-  "@opencode/plugin": 2.4.6
+  "@opencode/client": 2.5.0
+  "@opencode/plugin": 2.5.0
   "@opentui/core": 0.8.4
   "@opentui/solid": 0.8.4
   "@types/node": 22.20.7
@@ -19,12 +19,12 @@ allowBuilds:
 
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
-  - "@opencode/ai@2.4.6"
-  - "@opencode/client@2.4.6"
-  - "@opencode/plugin@2.4.6"
-  - "@opencode/protocol@2.4.6"
-  - "@opencode/schema@2.4.6"
-  - "@opencode/util@2.4.6"
+  - "@opencode/ai@2.5.0"
+  - "@opencode/client@2.5.0"
+  - "@opencode/plugin@2.5.0"
+  - "@opencode/protocol@2.5.0"
+  - "@opencode/schema@2.5.0"
+  - "@opencode/util@2.5.0"
   - "@types/estree@1.0.11"
   - "@types/node@22.20.7"
 minimumReleaseAgeExcludePrune: true

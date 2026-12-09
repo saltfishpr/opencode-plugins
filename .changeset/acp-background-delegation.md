@@ -2,9 +2,10 @@
 "@saltfishpr/opencode-acp": minor
 ---
 
-Rebuild the ACP plugin on the ACP Client SDK, replacing the legacy provider integration with background agent delegation and a dedicated Desktop task workflow.
+Delegate tasks from an OpenCode session to external ACP agents in the background, and follow their progress in Desktop. The plugin uses the ACP Client SDK.
 
-- Add the `acp_agents` tool (static configuration listing with on-demand cached model and thinking level probing) and the `acp_delegate` tool (non-blocking background execution, `task_id` follow-ups, queued result delivery on completion/failure, and silent enqueue when manually stopped).
+- Use `acp_agents` to list configured agents and probe available models and thinking levels on demand, with cached results.
+- Use `acp_delegate` to start a background task. Pass its `task_id` to follow up or redirect a running task. Results return to the originating session. Stopping a task manually records the cancellation without starting a new turn.
 - Bridge external ACP `session/request_permission` requests to OpenCode's native permission prompts with per-request isolation and automatic cancellation when tasks stop or sessions are deleted.
 - Rebuild the Desktop ACP Settings page with multi-server switching, agent presets, masked environment variables, and log level controls.
-- Add a `ComposerPill` for running tasks, an "ACP tasks" entry directly below "Open file" in the side panel's New Tab view, and a single-tab in-place task list and live-first timeline view powered by incremental SSE patches and on-demand `session/load` history recovery after server restarts.
+- View or stop active tasks from the composer pill. Open **ACP tasks** in the side panel to switch between the task list and the live timeline in one tab. After a server restart, the panel can load past timelines from agents that support `session/load`.

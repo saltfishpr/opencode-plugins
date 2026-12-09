@@ -1,12 +1,12 @@
 # OpenCode Plugins
 
-给 [OpenCode](https://opencode.ai) 用的插件集合：轮次导航、项目会话、额度监控、输出速度、外部 ACP agent 接入等。每个插件独立安装，按需选用。
+给 [OpenCode](https://opencode.ai) 用的插件集合：轮次导航、项目会话、额度监控、输出速度、ACP 后台任务委派等。每个插件独立安装，按需选用。
 
 ## 插件列表
 
 | 包名                                                                                | 功能                                                                        | 端            |
 | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------- |
-| [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把外部 ACP agent 接入为 OpenCode provider，支持流式回复、工具卡片与权限审批 | Desktop       |
+| [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把任务异步委派给外部 ACP Agent，在 Desktop 查看实时任务时间线并处理权限审批 | Desktop       |
 | [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话左侧轮次导航条，支持提问预览、阅读进度高亮与键盘操作                    | Desktop       |
 | [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话                          | Desktop       |
 | [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                 | Desktop       |
@@ -91,7 +91,7 @@ pnpm --filter @saltfishpr/opencode-tokenspeed dev      # 监听构建 Desktop �
 pnpm --filter @saltfishpr/opencode-tokenspeed build
 ```
 
-本地调试 Desktop 插件时，把包目录的绝对路径加入全局 `~/.config/opencode/opencode.json(c)` 的 `plugins` 数组，并移除同名的 npm 包条目，避免同时加载两份。具体调试与重载方式见 [`packages/opencode-acp/DEVELOPMENT.md`](./packages/opencode-acp/DEVELOPMENT.md)。
+本地调试 Desktop 插件时，把包目录的绝对路径加入全局 `~/.config/opencode/opencode.json(c)` 的 `plugins` 数组，并移除同名的 npm 包条目，避免同时加载两份。
 
 ## License
 

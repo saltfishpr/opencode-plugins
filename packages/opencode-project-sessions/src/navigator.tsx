@@ -9,7 +9,12 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   const ctx = props.ctx;
   const ui = ctx.ui;
   const prefs = ctx.stores.navigation;
-  const data = createNavigatorData(ctx, props.cache);
+  const currentSession = createMemo(() => {
+    const session = ctx.sessions.current();
+    if (session) return { server: session.server.id, id: session.server.data.session.root(session.id) || session.id };
+  });
+  const data = createNavigatorData(ctx, props.cache, currentSession);
+  const incomplete = () => data.failed() || data.backfillFailed();
   const [query, setQuery] = createSignal("");
   const [searchExpanded, setSearchExpanded] = createSignal<Record<string, boolean>>({});
   const [scope, setScope] = createSignal<"all" | "current" | "removed">(prefs.value.scope);
@@ -48,10 +53,8 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
     Object.keys(ctx.stores.removedProjects.value).filter((key) => ctx.stores.removedProjects.value[key]),
   );
   const currentKey = () => {
-    const session = ctx.sessions.current();
-    if (!session) return;
-    const id = session.server.data.session.root(session.id) || session.id;
-    return `${session.server.id}\0${id}`;
+    const session = currentSession();
+    if (session) return `${session.server}\0${session.id}`;
   };
   const currentProject = createMemo(() => {
     const key = currentKey();
@@ -115,16 +118,18 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
         projectOrder.get(a.key)! - projectOrder.get(b.key)!,
     );
   });
-  const beginBrowsing = () => {
+  const freezeOrder = () => {
+    if (orderFrozen()) return;
     ordered();
-    browsing = true;
     setOrderFrozen(true);
   };
+  const beginBrowsing = () => {
+    browsing = true;
+    restored = true;
+    freezeOrder();
+  };
   createEffect(() => {
-    if (orderFrozen() || data.loading()) return;
-    // Capture the final initial order before freezing it for live updates.
-    ordered();
-    setOrderFrozen(true);
+    if (!data.loading()) freezeOrder();
   });
   const groups = createMemo(() =>
     ordered().flatMap((group) => {
@@ -160,9 +165,12 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
     });
   };
   const rememberScroll = () => {
-    if (searching() || !restored || effectiveScope() === "removed") return;
+    if (searching() || !browsing || effectiveScope() === "removed") return;
+    const key = scrollKey();
+    const position = list.scrollTop;
+    if ((prefs.value.scroll[key] ?? 0) === position) return;
     prefs.update((draft) => {
-      draft.scroll[scrollKey()] = list.scrollTop;
+      draft.scroll[key] = position;
     });
   };
 
@@ -181,31 +189,44 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   });
 
   createEffect(() => {
-    if (restored || data.loading()) return;
-    if (!browsing) {
-      const key = currentProject();
-      if (key) toggle(key, true);
+    if (restored || searching() || effectiveScope() === "removed") return;
+    const session = currentSession();
+    const key = currentKey();
+    const displayed = groups();
+    const group = key && displayed.find((item) => item.entries.some((entry) => entry.key === key));
+    if (group && !expanded(group.key)) {
+      toggle(group.key, true);
+      return;
     }
-    groups();
+    if (!group && session && data.loadingSession(session.server, session.id)) return;
+    if (!session && !displayed.length && data.initialLoading()) return;
+
+    const savedKey = scrollKey();
+    const savedScroll = prefs.value.scroll[savedKey] ?? 0;
+    const partial = data.loading() || incomplete();
+    // Expanding a project or showing more rows can make a saved offset reachable.
+    if (!group) displayed.forEach((item) => expanded(item.key) && visible(item));
     queueMicrotask(() => {
-      if (controller.signal.aborted || restored) return;
-      restored = true;
-      if (browsing || searching()) return;
-      const target = [...list.querySelectorAll<HTMLButtonElement>("[data-session-key]")].find(
-        (item) => item.dataset.sessionKey === currentKey(),
-      );
-      if (target) {
+      if (controller.signal.aborted || restored || key !== currentKey() || savedKey !== scrollKey()) return;
+      if (group) {
+        const target = [...list.querySelectorAll<HTMLButtonElement>("[data-session-key]")].find(
+          (item) => item.dataset.sessionKey === key,
+        );
+        if (!target) return;
+        restored = true;
         setFocused(target.dataset.nav!);
         target.scrollIntoView({ block: "nearest" });
-      } else {
-        list.scrollTop = prefs.value.scroll[scrollKey()] ?? 0;
+        return;
       }
+      const maxScroll = Math.max(0, list.scrollHeight - list.clientHeight);
+      if (savedScroll > maxScroll && partial) return;
+      list.scrollTop = Math.min(savedScroll, maxScroll);
+      restored = true;
     });
   });
 
   const changeQuery = (value: string) => {
     beginBrowsing();
-    rememberScroll();
     setQuery(value);
     setSearchExpanded({});
     queueMicrotask(() => {
@@ -215,7 +236,6 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   };
   const changeScope = (value: "all" | "current" | "removed") => {
     beginBrowsing();
-    rememberScroll();
     setScope(value);
     setSearchExpanded({});
     if (value !== "removed")
@@ -508,10 +528,12 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
               </Show>
             </div>
           </div>
-          <Show when={data.failed()}>
+          <Show when={incomplete()}>
             <div class="ps-warning" role="status">
               <ui.Icon name="circle-exclamation" />
-              <span>{ctx.t(allGroups().length ? "unavailable" : "failed")}</span>
+              <span>
+                {ctx.t(data.backfillFailed() ? "backfillFailed" : allGroups().length ? "unavailable" : "failed")}
+              </span>
               <ui.Button variant="ghost-muted" onClick={data.refresh}>
                 {ctx.t("retry")}
               </ui.Button>
@@ -534,14 +556,14 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
           ref={list}
           class="ps-list"
           data-scrollable
-          aria-busy={data.loading()}
-          onPointerMove={beginBrowsing}
+          aria-busy={data.initialLoading() && allGroups().length === 0}
+          onPointerMove={freezeOrder}
           onFocusIn={beginBrowsing}
           onWheel={beginBrowsing}
           onScroll={rememberScroll}
         >
           <Show
-            when={allGroups().length || effectiveScope() === "removed" || !data.loading()}
+            when={allGroups().length || effectiveScope() === "removed" || !data.initialLoading()}
             fallback={
               <div class="ps-skeleton" role="status" aria-label={ctx.t("loading")}>
                 <For each={[0, 1, 2, 3]}>
@@ -615,8 +637,8 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
             <Show when={!groups().length && !data.loading()}>
               <div class="ps-empty" role="status">
                 <ui.Icon name={searching() ? "magnifying-glass" : "folder"} size="large" />
-                <span>{ctx.t(searching() ? "noResults" : "empty")}</span>
-                <Show when={!searching()}>
+                <span>{ctx.t(incomplete() ? "incomplete" : searching() ? "noResults" : "empty")}</span>
+                <Show when={!searching() && !incomplete()}>
                   <span class="ps-description">{ctx.t("emptyDescription")}</span>
                 </Show>
                 <Show when={searching()}>
@@ -629,7 +651,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
             <Show when={data.loading()}>
               <div class="ps-loading" role="status">
                 <ui.Loader size="small" />
-                {ctx.t("loading")}
+                {ctx.t(data.backfilling() && !data.initialLoading() ? "loadingMore" : "loading")}
               </div>
             </Show>
           </Show>

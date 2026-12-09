@@ -15,7 +15,7 @@
 
 前置条件：
 
-- OpenCode：2.4.x（基于 `@opencode/plugin@2.4.5`）
+- OpenCode：2.4.x
 - 源码开发/类型检查需 Node `>=22.12.0` 与 pnpm 11
 
 通过 CLI 安装：

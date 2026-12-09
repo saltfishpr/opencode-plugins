@@ -14,7 +14,7 @@
 
 前置条件：
 
-- OpenCode Desktop：最低 2.4.5（OpenCode SDK 2.4.5，仅支持 Desktop）。
+- OpenCode Desktop：最低 2.4.5（仅支持 Desktop）。
 - 运行 ACP Agent 的服务器上已安装对应的可执行程序（如 `agy`）。
 - 源码构建需 Node `>=22.12.0` 与 pnpm 11。
 

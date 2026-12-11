@@ -1,6 +1,7 @@
 {
   "name": "@saltfishpr/opencode-auto-archive",
   "version": "0.0.0",
+  "private": true,
   "type": "module",
   "description": "Archive idle OpenCode sessions automatically after a configurable idle period.",
   "license": "MIT",

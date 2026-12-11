@@ -49,8 +49,14 @@ export function Settings() {
     },
   );
 
+  // `latest` suspends the host's Suspense boundary before the first result, which blanks the settings screen on mount.
+  // Read it only once the resource has resolved; polling keeps `refreshing`, so loaded content stays in place.
   // Drop a result whose connection is no longer selected, so switching servers never shows the previous one's settings.
-  const result = () => (resource.latest?.connection === connection() ? resource.latest : undefined);
+  const result = () => {
+    const state = resource.state;
+    if (state !== "ready" && state !== "refreshing") return undefined;
+    return resource.latest?.connection === connection() ? resource.latest : undefined;
+  };
   const view = () => {
     const current = result();
     return current !== undefined && "settings" in current ? current.settings : undefined;
@@ -99,14 +105,15 @@ export function Settings() {
   }
 
   const showCustom = () => {
-    if (customEditing()) return true;
     const current = view();
-    return current !== undefined && !current.presets.includes(current.idleDays);
+    if (current === undefined) return false;
+    return customEditing() || !current.presets.includes(current.idleDays);
   };
 
   const selectValue = () => {
     const current = view();
-    if (current === undefined || showCustom()) return "custom";
+    if (current === undefined) return undefined;
+    if (showCustom()) return "custom";
     return String(current.idleDays);
   };
 
@@ -241,112 +248,98 @@ export function Settings() {
         </Show>
       }
     >
-      <Show
-        when={view()}
-        fallback={
-          <ctx.ui.SettingsSection>
-            <ctx.ui.SettingsRow title={statusMessage() ?? ctx.t("loading")} />
-          </ctx.ui.SettingsSection>
-        }
-      >
-        {(current: () => SettingsView) => (
-          <>
-            <ctx.ui.SettingsSection title={ctx.t("rules")}>
-              <ctx.ui.SettingsRow
-                id="auto-archive-enabled"
-                title={ctx.t("enabled")}
-                description={ctx.t("enabled.description")}
-              >
-                <ctx.ui.Switch
-                  label={ctx.t("enabled")}
-                  hideLabel
-                  checked={current().enabled}
-                  disabled={pending() !== undefined}
-                  onChange={(checked) => void save({ enabled: checked }, "enabled")}
-                />
-              </ctx.ui.SettingsRow>
-              <ctx.ui.SettingsRow
-                id="auto-archive-idle-days"
-                title={ctx.t("idleDays")}
-                description={ctx.t("idleDays.description")}
-              >
-                <ctx.ui.Select
-                  label={ctx.t("idleDays")}
-                  options={selectOptions()}
-                  value={selectValue()}
-                  disabled={pending() !== undefined}
-                  onChange={(value) => {
-                    if (value === "custom") {
-                      setCustomEditing(true);
-                      if (!daysDirty()) setDaysDraft(String(current().idleDays));
-                      return;
-                    }
-                    setCustomEditing(false);
-                    setDaysDirty(false);
-                    void save({ idleDays: Number(value) }, "idleDays");
-                  }}
-                />
-              </ctx.ui.SettingsRow>
-              <Show when={showCustom()}>
-                <ctx.ui.SettingsRow
-                  title={ctx.t("customDays")}
-                  description={ctx.t("customDays.description", {
-                    min: String(current().minIdleDays),
-                    max: String(current().maxIdleDays),
-                  })}
-                >
-                  <div class="auto-archive-controls">
-                    <ctx.ui.TextInput
-                      class="auto-archive-days"
-                      label={ctx.t("customDays")}
-                      value={daysDraft()}
-                      disabled={pending() !== undefined}
-                      onInput={(value) => {
-                        setDaysDirty(true);
-                        setDaysDraft(value);
-                      }}
-                      onSubmit={() => saveCustomDays()}
-                    />
-                    <ctx.ui.Button
-                      size="small"
-                      disabled={pending() !== undefined}
-                      busy={pending() === "idleDays"}
-                      onClick={() => saveCustomDays()}
-                    >
-                      {ctx.t("save")}
-                    </ctx.ui.Button>
-                  </div>
-                </ctx.ui.SettingsRow>
-              </Show>
-            </ctx.ui.SettingsSection>
-
-            <ctx.ui.SettingsSection
-              title={ctx.t("status")}
-              footer={
-                <Show when={actionError()}>{(text: () => string) => <p class="auto-archive-error">{text()}</p>}</Show>
+      <ctx.ui.SettingsSection title={ctx.t("rules")}>
+        <ctx.ui.SettingsRow
+          id="auto-archive-enabled"
+          title={ctx.t("enabled")}
+          description={ctx.t("enabled.description")}
+        >
+          <ctx.ui.Switch
+            label={ctx.t("enabled")}
+            hideLabel
+            checked={view()?.enabled ?? false}
+            disabled={view() === undefined || pending() !== undefined}
+            onChange={(checked) => void save({ enabled: checked }, "enabled")}
+          />
+        </ctx.ui.SettingsRow>
+        <ctx.ui.SettingsRow
+          id="auto-archive-idle-days"
+          title={ctx.t("idleDays")}
+          description={ctx.t("idleDays.description")}
+        >
+          <ctx.ui.Select
+            label={ctx.t("idleDays")}
+            options={selectOptions()}
+            value={selectValue()}
+            placeholder="…"
+            disabled={view() === undefined || pending() !== undefined}
+            onChange={(value) => {
+              const current = view();
+              if (current === undefined) return;
+              if (value === "custom") {
+                setCustomEditing(true);
+                if (!daysDirty()) setDaysDraft(String(current.idleDays));
+                return;
               }
+              setCustomEditing(false);
+              setDaysDirty(false);
+              void save({ idleDays: Number(value) }, "idleDays");
+            }}
+          />
+        </ctx.ui.SettingsRow>
+        <Show when={showCustom() ? view() : undefined}>
+          {(current: () => SettingsView) => (
+            <ctx.ui.SettingsRow
+              title={ctx.t("customDays")}
+              description={ctx.t("customDays.description", {
+                min: String(current().minIdleDays),
+                max: String(current().maxIdleDays),
+              })}
             >
-              <ctx.ui.SettingsRow title={statusText()} description={lastRunText()} />
-              <ctx.ui.SettingsRow
-                id="auto-archive-run-now"
-                title={ctx.t("runNow")}
-                description={ctx.t("runNow.description")}
-              >
-                <ctx.ui.Button
-                  variant="neutral"
-                  size="small"
-                  icon="archive"
+              <div class="auto-archive-controls">
+                <ctx.ui.TextInput
+                  class="auto-archive-days"
+                  label={ctx.t("customDays")}
+                  value={daysDraft()}
                   disabled={pending() !== undefined}
-                  busy={pending() === "runNow"}
-                  onClick={() => void archiveNow()}
+                  onInput={(value) => {
+                    setDaysDirty(true);
+                    setDaysDraft(value);
+                  }}
+                  onSubmit={() => saveCustomDays()}
+                />
+                <ctx.ui.Button
+                  size="small"
+                  disabled={pending() !== undefined}
+                  busy={pending() === "idleDays"}
+                  onClick={() => saveCustomDays()}
                 >
-                  {ctx.t("runNow")}
+                  {ctx.t("save")}
                 </ctx.ui.Button>
-              </ctx.ui.SettingsRow>
-            </ctx.ui.SettingsSection>
-          </>
-        )}
-      </Show>
+              </div>
+            </ctx.ui.SettingsRow>
+          )}
+        </Show>
+      </ctx.ui.SettingsSection>
+
+      <ctx.ui.SettingsSection
+        title={ctx.t("status")}
+        footer={<Show when={actionError()}>{(text: () => string) => <p class="auto-archive-error">{text()}</p>}</Show>}
+      >
+        <ctx.ui.SettingsRow title={statusMessage() ?? statusText()} description={lastRunText()} />
+        <ctx.ui.SettingsRow id="auto-archive-run-now" title={ctx.t("runNow")} description={ctx.t("runNow.description")}>
+          <ctx.ui.Button
+            variant="neutral"
+            size="small"
+            icon="archive"
+            disabled={view() === undefined || pending() !== undefined}
+            busy={pending() === "runNow"}
+            onClick={() => void archiveNow()}
+          >
+            {ctx.t("runNow")}
+          </ctx.ui.Button>
+        </ctx.ui.SettingsRow>
+      </ctx.ui.SettingsSection>
     </ctx.ui.SettingsLayout>
   );
 }

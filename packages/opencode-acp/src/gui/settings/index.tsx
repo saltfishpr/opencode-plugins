@@ -116,8 +116,14 @@ export function Settings() {
       }
     },
   );
+  // `latest` suspends the host's Suspense boundary before the first result, which blanks the settings screen on mount.
+  // Read it only once the resource has resolved; polling keeps `refreshing`, so loaded content stays in place.
   // Drop a result whose connection is no longer selected, so switching servers never shows the previous one's settings.
-  const result = () => (resource.latest?.connection === connection() ? resource.latest : undefined);
+  const result = () => {
+    const state = resource.state;
+    if (state !== "ready" && state !== "refreshing") return undefined;
+    return resource.latest?.connection === connection() ? resource.latest : undefined;
+  };
   const settings = () => {
     const current = result();
     return current && "settings" in current ? current.settings : undefined;
@@ -417,12 +423,14 @@ export function Settings() {
         <div class="acp-agents-heading">
           <h3 class="settings-section-title">{ctx.t("agents")}</h3>
           <div class="acp-agents-heading-actions">
-            <Show when={settings() !== undefined && probeSupported() && hasEnabledAgents()}>
+            <Show when={probeSupported()}>
               <ctx.ui.Button
                 variant="ghost-muted"
                 size="small"
                 icon="refresh"
-                disabled={!hasEnabledAgents() || pending() !== undefined || allEnabledProbing()}
+                disabled={
+                  settings() === undefined || !hasEnabledAgents() || pending() !== undefined || allEnabledProbing()
+                }
                 onClick={() => reprobeAll()}
               >
                 {ctx.t("probe.recheckAll")}
@@ -459,10 +467,10 @@ export function Settings() {
             />
           </div>
         </div>
-        <Show
-          when={settings()}
-          fallback={
-            <SettingsList>
+        <SettingsList>
+          <Show
+            when={settings()}
+            fallback={
               <div class="acp-agents-message" role="status">
                 <Show
                   when={statusMessage()}
@@ -473,14 +481,12 @@ export function Settings() {
                     </>
                   }
                 >
-                  {(text: () => string) => text()}
+                  {(text: () => string) => <span>{text()}</span>}
                 </Show>
               </div>
-            </SettingsList>
-          }
-        >
-          {(current: () => SettingsView) => (
-            <SettingsList>
+            }
+          >
+            {(current: () => SettingsView) => (
               <For each={agents} fallback={<div class="acp-agents-message">{ctx.t("empty")}</div>}>
                 {(agent) => (
                   <AgentRow
@@ -512,9 +518,9 @@ export function Settings() {
                   />
                 )}
               </For>
-            </SettingsList>
-          )}
-        </Show>
+            )}
+          </Show>
+        </SettingsList>
         <Show when={actionError()?.id === selectedID() ? actionError()?.text : undefined}>
           {(text: () => string) => (
             <span class="acp-error" role="alert">
@@ -523,25 +529,23 @@ export function Settings() {
           )}
         </Show>
       </section>
-      <Show when={settings()}>
-        {(current: () => SettingsView) => (
-          <ctx.ui.SettingsSection>
-            <ctx.ui.SettingsRow id="acp-log" title={ctx.t("logLevel")}>
-              <ctx.ui.Select
-                label={ctx.t("logLevel")}
-                value={current().logLevel}
-                options={LOG_LEVELS.map((level) => ({ label: ctx.t(`logLevel.${level}`), value: level }))}
-                disabled={pending() !== undefined}
-                onChange={(logLevel) => {
-                  const id = selectedID();
-                  if (id !== undefined)
-                    void act(id, (rpc) => rpc.setLogLevel({ revision: current().revision, logLevel }));
-                }}
-              />
-            </ctx.ui.SettingsRow>
-          </ctx.ui.SettingsSection>
-        )}
-      </Show>
+      <ctx.ui.SettingsSection>
+        <ctx.ui.SettingsRow id="acp-log" title={ctx.t("logLevel")}>
+          <ctx.ui.Select
+            label={ctx.t("logLevel")}
+            value={settings()?.logLevel}
+            options={LOG_LEVELS.map((level) => ({ label: ctx.t(`logLevel.${level}`), value: level }))}
+            placeholder="…"
+            disabled={settings() === undefined || pending() !== undefined}
+            onChange={(logLevel) => {
+              const id = selectedID();
+              const current = settings();
+              if (id !== undefined && current !== undefined)
+                void act(id, (rpc) => rpc.setLogLevel({ revision: current.revision, logLevel }));
+            }}
+          />
+        </ctx.ui.SettingsRow>
+      </ctx.ui.SettingsSection>
     </ctx.ui.SettingsLayout>
   );
 }

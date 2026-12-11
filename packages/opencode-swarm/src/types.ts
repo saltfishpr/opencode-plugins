@@ -4,7 +4,7 @@ export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number];
 export const SWARM_INSTRUCTION_KEY = "swarm/roster";
 export const SWARM_STORAGE_PREFIX = "swarm/v1/";
 
-export type MemberRole = "coordinator" | "worker";
+export type MemberRole = "coordinator" | "worker" | "verifier" | "monitor" | "narrator";
 export type WorkerState = "working" | "waiting" | "stopped" | "killed";
 export type WorkspaceMode = "inherit" | "worktree";
 
@@ -45,16 +45,36 @@ export interface MemberRecord {
   readonly workspace: WorkspaceMode;
   worktree?: WorkerWorktree;
   lastReadSeq: number;
+  readThroughSeq?: number;
+  joinedAtSeq?: number;
+  readSeqs?: number[];
+  readRanges?: [number, number][];
+  lastPostAt?: number;
+  postCount?: number;
   lastWakeSeq: number;
   parked?: ParkState;
   lastPostSeq?: number;
   lastError?: string;
   pendingPermissions: PendingPermission[];
+  paused?: boolean;
   readonly createdAt: number;
   updatedAt: number;
 }
 
 export type BoardMessageKind = "message" | "brief" | "system";
+export type DeliveryState = "pending" | "sending" | "accepted" | "failed" | "uncertain";
+export interface DeliveryRecord {
+  seq: number;
+  target: string;
+  syntheticID: string;
+  state: DeliveryState;
+  attempts: number;
+  updatedAt: number;
+  createdAt?: number;
+  lastError?: string;
+  inboxEvent?: string;
+  inboxSeq?: number;
+}
 
 export interface BoardMessage {
   readonly seq: number;
@@ -63,6 +83,8 @@ export interface BoardMessage {
   readonly time: string;
   readonly kind: BoardMessageKind;
   readonly mentions: readonly string[];
+  readonly createdAt?: number;
+  readonly tags?: readonly string[];
 }
 
 export interface SwarmRecord {
@@ -78,6 +100,29 @@ export interface SwarmRecord {
   head: number;
   readonly members: Record<string, MemberRecord>;
   readonly messages: BoardMessage[];
+  deliveries?: DeliveryRecord[];
+  round?: { id: string; startSeq: number; startedAt?: number; status: "open" | "closed" };
+  monitor?: MonitorState;
+  incidents?: IncidentRecord[];
+}
+
+export interface MonitorState {
+  mode: "disabled" | "active" | "dormant" | "closed";
+  memberName?: string;
+  lastTickAt?: number;
+  resumedAt?: number;
+}
+
+export interface IncidentRecord {
+  roundID: string;
+  cause:
+    "unaddressed_result" | "unanswered_mention" | "chain_wait" | "coordinator_stuck" | "quota" | "error" | "permission";
+  target: string;
+  evidence: string;
+  detail: string;
+  key: string;
+  alertCount: number;
+  lastAlertAt: number;
 }
 
 const WORKER_NAME_REGEX = /^[a-z0-9][a-z0-9_-]{0,23}$/;
@@ -163,9 +208,51 @@ export function formatTimestamp(epochMs: number): string {
   return new Date(epochMs).toISOString().replace("T", " ").slice(0, 19);
 }
 
+export function isMonitorResume(text: string): boolean {
+  return /^@monitor\s+resume$/i.test(text.trim());
+}
+
 export function messageMatchesMember(message: BoardMessage, memberName: string): boolean {
-  if (message.agent === memberName) {
+  if (message.agent === memberName || (message.kind === "message" && isMonitorResume(message.text))) {
     return false;
   }
+  // The first addressee receives the brief; names in its instructions are future handoffs.
+  if (message.kind === "brief") return message.mentions[0] === memberName;
   return message.mentions.includes("all") || message.mentions.includes(memberName);
+}
+
+export function isUnread(member: MemberRecord, message: BoardMessage): boolean {
+  return (
+    message.agent !== member.name &&
+    message.seq > (member.readThroughSeq ?? member.lastReadSeq) &&
+    !member.readSeqs?.includes(message.seq) &&
+    !member.readRanges?.some(([start, end]) => start <= message.seq && message.seq <= end)
+  );
+}
+
+export function acknowledge(member: MemberRecord, messages: readonly BoardMessage[], selected: BoardMessage[]) {
+  if (!selected.some((message) => message.seq > member.lastReadSeq)) return false;
+  const exact = new Set([...(member.readSeqs ?? []), ...selected.map((message) => message.seq)]);
+  let through = member.readThroughSeq ?? member.lastReadSeq;
+  const ranges: [number, number][] = [];
+  for (const message of messages) {
+    if (message.seq <= through) continue;
+    if (!exact.has(message.seq) && isUnread(member, message)) continue;
+    if (through + 1 === message.seq) through++;
+    else {
+      const last = ranges.at(-1);
+      if (last && last[1] + 1 === message.seq) last[1] = message.seq;
+      else ranges.push([message.seq, message.seq]);
+    }
+  }
+  member.readThroughSeq = member.lastReadSeq = through;
+  const singles: number[] = [];
+  member.readRanges = ranges.filter(([start, end]) => {
+    if (start !== end || singles.length >= 512) return true;
+    singles.push(start);
+    return false;
+  });
+  member.readSeqs = singles;
+  member.updatedAt = Date.now();
+  return true;
 }

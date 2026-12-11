@@ -14,9 +14,9 @@ const ModelSpecSchema = z.union([
 
 const SwarmToolInputSchema = z.object({
   action: z
-    .enum(["title", "add", "status", "models", "agents", "model", "interrupt", "kill"])
+    .enum(["title", "add", "status", "models", "agents", "model", "interrupt", "kill", "resume"])
     .describe(
-      "Swarm management action: status, models, agents, add (spawn worker), model (switch model), interrupt, kill, or title (coordinator only).",
+      "Swarm management action: status, models, agents, add (spawn member), model (switch model), interrupt, kill, title or resume (monitor).",
     ),
   title: z.string().optional().describe("Short swarm title, for action 'title'."),
   name: z
@@ -26,6 +26,10 @@ const SwarmToolInputSchema = z.object({
       "Worker roster name (lowercase a-z/0-9, up to 24 chars of a-z, 0-9, -, _; not all/coordinator/coordinator-*), for add, model, interrupt, or kill.",
     ),
   brief: z.string().optional().describe("Worker's public assignment posted on the board, for action 'add'."),
+  role: z
+    .enum(["worker", "verifier", "monitor", "narrator"])
+    .optional()
+    .describe("Protocol role for add (default worker). Independent of roster name."),
   model: ModelSpecSchema.optional().describe(
     'Optional model override as "providerID/modelID" (or "providerID/modelID:variant") or { providerID, id, variant? }, for add or model.',
   ),
@@ -46,6 +50,7 @@ const PostMessageInputSchema = z.object({
 });
 
 const ReadBoardInputSchema = z.object({
+  status: z.boolean().optional().describe("Include member diagnostics and pending handoffs."),
   since: z.number().int().min(0).optional().describe("Return the oldest messages posted after this sequence number."),
   seqs: z
     .array(z.number().int().min(1))
@@ -59,7 +64,7 @@ const SwarmWaitInputSchema = z.object({
     .number()
     .int()
     .min(0)
-    .describe("Highest board sequence number you have already read. Pass 0 to wait for the whole board."),
+    .describe("Wait after this board sequence. Use readThroughSeq to avoid skipping unread messages."),
   mentions_only: z
     .boolean()
     .optional()
@@ -85,6 +90,8 @@ export async function registerSwarmToolsAndCommands(
         input: SwarmToolInputSchema,
         execute: async (input, toolCtx) => {
           switch (input.action) {
+            case "resume":
+              return jsonResult(await runtime.resumeMonitor(ctx, toolCtx.sessionID));
             case "title": {
               if (!input.title) {
                 throw new Error('Action "title" requires `title`.');
@@ -108,6 +115,7 @@ export async function registerSwarmToolsAndCommands(
                 await runtime.addWorker(ctx, toolCtx.sessionID, {
                   name: input.name,
                   brief: input.brief,
+                  role: input.role,
                   ...(input.model !== undefined ? { model: input.model } : {}),
                   ...(input.agent !== undefined ? { agent: input.agent } : {}),
                   ...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
@@ -155,6 +163,7 @@ export async function registerSwarmToolsAndCommands(
           return jsonResult(
             await runtime.readBoard(ctx, toolCtx.sessionID, {
               ...(input.since !== undefined ? { since: input.since } : {}),
+              status: input.status,
               ...(input.seqs !== undefined ? { seqs: input.seqs } : {}),
               ...(input.limit !== undefined ? { limit: input.limit } : {}),
             }),

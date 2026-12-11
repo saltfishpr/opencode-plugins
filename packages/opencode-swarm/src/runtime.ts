@@ -1,18 +1,26 @@
 import type { Plugin } from "@opencode/plugin";
 import type { SessionContext, SessionIdle } from "@opencode/plugin/promise/session";
 import { buildCoordinatorSystemPrompt, buildWorkerSystemPrompt, formatRosterInstructionEntry } from "./prompts.js";
+import { TelemetryStore, telemetryEvents, type HostEvent } from "./telemetry.js";
+import { classify, nextAlert, waitingForUser, ESCALATE_MS, DORMANT_MS } from "./monitor.js";
 import { SwarmStore } from "./store.js";
 import {
   SWARM_INSTRUCTION_KEY,
   SWARM_TOOL_NAMES,
   formatModel,
+  acknowledge,
+  isMonitorResume,
+  isUnread,
   formatTimestamp,
   messageMatchesMember,
   parseMentions,
   parseModelInput,
   validateWorkerName,
   type BoardMessage,
+  type DeliveryRecord,
+  type IncidentRecord,
   type MemberRecord,
+  type MemberRole,
   type ModelSpec,
   type SwarmRecord,
   type WorkerWorktree,
@@ -22,7 +30,7 @@ import {
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 const STALL_CHECK_INTERVAL_MS = 30_000;
-const STALL_IDLE_THRESHOLD_MS = 90_000;
+
 const DEFAULT_READ_LIMIT = 20;
 
 interface SessionLookup {
@@ -36,6 +44,7 @@ interface CachedSessionState {
 }
 
 export interface AddWorkerInput {
+  readonly role?: Exclude<MemberRole, "coordinator">;
   readonly name: string;
   readonly brief: string;
   readonly model?: string | ModelSpec;
@@ -47,6 +56,7 @@ export interface ReadBoardInput {
   readonly since?: number;
   readonly seqs?: readonly number[];
   readonly limit?: number;
+  readonly status?: boolean;
 }
 
 export interface WaitBoardInput {
@@ -55,11 +65,8 @@ export interface WaitBoardInput {
 }
 
 function isSessionNotFoundError(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-  const msg = error.message.toLowerCase();
-  return msg.includes("not found") || msg.includes("404") || msg.includes("does not exist");
+  if (!error || typeof error !== "object" || !("_tag" in error)) return false;
+  return error._tag === "SessionNotFoundError" || error._tag === "Session.NotFoundError";
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -91,24 +98,57 @@ function toModelSpec(
 }
 
 function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error && typeof error === "object" && "message" in error && typeof error.message === "string")
+    return error.message;
+  return String(error);
 }
+
+function messageTags(text: string) {
+  const tag = /^(?:@[\w-]+[,:]?\s+)*\[(checkpoint|done|stall)\]/i.exec(text.trimStart())?.[1]?.toLowerCase();
+  return tag ? [tag] : [];
+}
+
+function acceptDelivery(target: MemberRecord, record: DeliveryRecord) {
+  record.state = "accepted";
+  target.lastWakeSeq = Math.max(target.lastWakeSeq, record.seq);
+  if (target.parked && target.parked.parkedAt <= (record.createdAt ?? 0) && target.parked.since < record.seq)
+    target.parked = undefined;
+  if (record.lastError && target.lastError === `Board #${record.seq}: ${record.lastError}`)
+    target.lastError = undefined;
+}
+
+class SupersededAlert extends Error {}
 
 /**
  * Process-wide swarm runtime shared across OpenCode locations (including isolated
  * worktree directories) with ref-counted lifecycle and a single host event stream.
  */
 export class SwarmRuntime {
+  private readonly telemetry = new TelemetryStore();
   private readonly store = new SwarmStore();
   private readonly swarms = new Map<string, SwarmRecord>();
   private readonly sessionIndex = new Map<string, SessionLookup>();
   private readonly sessionCache = new Map<string, CachedSessionState>();
   private readonly locations = new Set<Plugin.Context>();
+  private readonly partial = new Set<string>();
+  private readonly historyGaps = new Set<string>();
+  private reconciling = false;
+  private readonly eventIDs = new Set<string>();
+  private readonly progress = new Map<string, { at: number; seq: number }>();
+  private readonly permissionSnapshotAt = new Map<string, number>();
   private lifecycleQueue: Promise<void> = Promise.resolve();
   private eventLoopCtx?: Plugin.Context;
   private eventLoopAbort?: AbortController;
   private eventLoopPromise?: Promise<void>;
-  private stallTimer?: ReturnType<typeof setInterval>;
+  private stallTimer?: ReturnType<typeof setTimeout>;
+  private monitorTickRunning = false;
+  private readonly backgroundWrites = new Set<Promise<void>>();
+  private track(operation: Promise<void>) {
+    this.backgroundWrites.add(operation);
+    void operation
+      .catch((error) => console.warn(`[opencode-swarm] Background operation failed: ${formatError(error)}`))
+      .finally(() => this.backgroundWrites.delete(operation));
+  }
 
   acquire(ctx: Plugin.Context): Promise<void> {
     return this.enqueueLifecycle(async () => {
@@ -118,14 +158,16 @@ export class SwarmRuntime {
         return;
       }
 
-      await this.restorePersistedSwarms(ctx);
-      this.startEventLoop(ctx);
-      this.stallTimer = setInterval(() => {
-        void this.checkStalledSwarms().catch((error: unknown) => {
-          console.warn(`[opencode-swarm] Stall check failed: ${formatError(error)}`);
-        });
-      }, STALL_CHECK_INTERVAL_MS);
-      this.stallTimer.unref?.();
+      const loaded = Promise.resolve().then(() => this.restorePersistedSwarms(ctx));
+      this.startEventLoop(ctx, loaded);
+      try {
+        await loaded;
+      } catch (error) {
+        await this.stopEventLoop();
+        this.locations.delete(ctx);
+        throw error;
+      }
+      this.scheduleMonitor();
     });
   }
 
@@ -136,13 +178,20 @@ export class SwarmRuntime {
       if (this.locations.size === 0) {
         await this.stopEventLoop();
         if (this.stallTimer !== undefined) {
-          clearInterval(this.stallTimer);
+          clearTimeout(this.stallTimer);
           this.stallTimer = undefined;
         }
+        await Promise.allSettled(this.backgroundWrites);
         await this.store.flush();
         this.swarms.clear();
         this.sessionIndex.clear();
         this.sessionCache.clear();
+        this.telemetry.clear();
+        this.partial.clear();
+        this.historyGaps.clear();
+        this.eventIDs.clear();
+        this.progress.clear();
+        this.permissionSnapshotAt.clear();
         return;
       }
 
@@ -150,6 +199,7 @@ export class SwarmRuntime {
         await this.stopEventLoop();
         const nextCtx = this.getAnyContext();
         if (nextCtx) {
+          for (const id of this.swarms.keys()) this.historyGaps.add(id);
           this.startEventLoop(nextCtx);
         }
       }
@@ -171,6 +221,16 @@ export class SwarmRuntime {
         );
       }
       if (initialTask && initialTask.trim().length > 0) {
+        await this.store.commit(ctx, existing.swarm, () => {
+          const startedAt = Date.now();
+          return (record) => {
+            if (record.round?.status !== "closed") return;
+            record.round = { id: `r${record.head + 1}`, status: "open", startSeq: record.head + 1, startedAt };
+            record.monitor = { mode: "disabled" };
+            this.refreshMonitor(record, true);
+          };
+        });
+        this.scheduleMonitor();
         await ctx.session.synthetic({
           sessionID: coordinatorSessionID,
           text: `[swarm] Swarm mode is active. Task:\n\n${initialTask.trim()}`,
@@ -183,6 +243,7 @@ export class SwarmRuntime {
     }
 
     const session = await ctx.session.get({ sessionID: coordinatorSessionID });
+    if (this.lookup(coordinatorSessionID)) return this.activateSwarm(ctx, coordinatorSessionID, initialTask, delivery);
     const cached = this.sessionCache.get(coordinatorSessionID);
     const now = Date.now();
     const model = toModelSpec(session.model) ?? cached?.model;
@@ -198,6 +259,9 @@ export class SwarmRuntime {
       ...(model ? { model } : {}),
       ...(agent ? { agent } : {}),
       workspace: "inherit",
+      joinedAtSeq: 0,
+      readThroughSeq: 0,
+      postCount: 0,
       lastReadSeq: 0,
       lastWakeSeq: 0,
       pendingPermissions: [],
@@ -215,6 +279,8 @@ export class SwarmRuntime {
       updatedAt: now,
       lastBoardActivityAt: now,
       head: 0,
+      round: { id: "r1", status: "open", startSeq: 1, startedAt: now },
+      monitor: { mode: "disabled" },
       members: { coordinator },
       messages: [],
     };
@@ -258,31 +324,151 @@ export class SwarmRuntime {
   }
 
   getStatus(callerSessionID: string) {
-    const { swarm, member } = this.requireMember(callerSessionID);
-    const members = Object.values(swarm.members).map((entry) => ({
-      name: entry.name,
-      role: entry.role,
-      owner: entry.owner,
-      sessionID: entry.sessionID,
-      state: entry.state,
-      model: formatModel(entry.model),
-      ...(entry.agent ? { agent: entry.agent } : {}),
-      workspace: entry.workspace,
-      ...(entry.worktree ? { worktree: entry.worktree } : {}),
-      lastReadSeq: entry.lastReadSeq,
-      ...(entry.lastPostSeq !== undefined ? { lastPostSeq: entry.lastPostSeq } : {}),
-      ...(entry.parked ? { parked: entry.parked } : {}),
-      ...(entry.lastError ? { lastError: entry.lastError } : {}),
-      pendingPermissions: entry.pendingPermissions,
-    }));
+    return this.diagnose(callerSessionID).status;
+  }
 
-    return {
+  private memberState(member: MemberRecord) {
+    const telemetry = this.telemetry.get(member.sessionID);
+    if (member.state !== "killed" && (telemetry?.backgroundCount || telemetry?.tools.size || telemetry?.retry))
+      return "working";
+    return member.state;
+  }
+
+  private diagnose(callerSessionID: string) {
+    const { swarm, member } = this.requireMember(callerSessionID);
+    const now = Date.now();
+    const roster = Object.values(swarm.members);
+    const unknownBackground = roster.some((member) => {
+      const telemetry = this.telemetry.get(member.sessionID);
+      return telemetry?.backgroundSnapshotMissing && telemetry.backgroundCount > 0;
+    });
+    const observability = this.reconciling
+      ? "reconciling"
+      : this.partial.has(swarm.id) || unknownBackground
+        ? "partial"
+        : "live";
+    const round = swarm.round ?? { id: "r1", startSeq: 1, status: "open" as const };
+    const newestFirst = [...swarm.messages].reverse();
+    const members = roster.map((entry) => {
+      const telemetry = this.telemetry.get(entry.sessionID);
+      const backgroundCount = telemetry?.backgroundCount ?? 0;
+      const state = this.memberState(entry);
+      const addressed = newestFirst.find(
+        (message) =>
+          message.kind !== "system" &&
+          swarm.members[message.agent]?.role !== "monitor" &&
+          message.seq >= round.startSeq &&
+          message.seq >= (entry.joinedAtSeq ?? 0) &&
+          message.seq > (entry.lastPostSeq ?? 0) &&
+          messageMatchesMember(message, entry.name),
+      );
+      const intent =
+        addressed && swarm.deliveries?.find((item) => item.seq === addressed.seq && item.target === entry.name);
+      const pendingAction =
+        addressed && state !== "killed" && round.status === "open"
+          ? {
+              kind: "mention",
+              target: entry.name,
+              seq: addressed.seq,
+              delivery: intent?.state ?? null,
+              read: addressed.seq === entry.joinedAtSeq ? null : !isUnread(entry, addressed),
+              progressObserved: (telemetry?.lastProgressAt ?? 0) > (addressed.createdAt ?? Infinity),
+            }
+          : null;
+      const stuck = null as { reason: string; since: number; evidenceSeq: number } | null;
+      return {
+        name: entry.name,
+        role: entry.role,
+        owner: entry.owner,
+        sessionID: entry.sessionID,
+        state,
+        paused: entry.paused ?? false,
+        model: formatModel(entry.model),
+        group: null,
+        ...(entry.agent ? { agent: entry.agent } : {}),
+        workspace: entry.workspace,
+        ...(entry.worktree ? { worktree: entry.worktree } : {}),
+        lastReadSeq: entry.lastReadSeq,
+        readThroughSeq: entry.readThroughSeq ?? entry.lastReadSeq,
+        joinedAtSeq: entry.joinedAtSeq ?? 0,
+        unread: swarm.messages.filter((message) => isUnread(entry, message)).length,
+        lastDeliveredSeq:
+          swarm.deliveries?.reduce(
+            (seq, item) => (item.target === entry.name && item.state === "accepted" ? Math.max(seq, item.seq) : seq),
+            0,
+          ) ?? 0,
+        posts: entry.postCount ?? 0,
+        lastPostSeq: entry.lastPostSeq,
+        lastPostAt: entry.lastPostAt ?? null,
+        parked: entry.parked,
+        lastError: entry.lastError,
+        pendingPermissions: entry.pendingPermissions,
+        stepsObserved: telemetry?.stepsObserved ?? 0,
+        activity: telemetry?.activity ?? null,
+        activityKind: telemetry?.activityKind ?? null,
+        activityAgeSec: telemetry?.activityUpdatedAt
+          ? Math.max(0, Math.floor((now - telemetry.activityUpdatedAt) / 1000))
+          : null,
+        activityUpdatedAt: telemetry?.activityUpdatedAt ?? 0,
+        backgroundCount,
+        stuck,
+        failure: telemetry?.failure ?? null,
+        retry: telemetry?.retry ?? null,
+        usage: telemetry?.usage ?? null,
+        pendingAction,
+        historyPartial: this.historyGaps.has(swarm.id) || !!telemetry?.partial,
+      };
+    });
+    const summary = {
+      taskWorkers: members.filter((entry) => entry.role === "worker" && entry.state !== "killed").length,
+      working: 0,
+      waiting: 0,
+      stopped: 0,
+      killed: 0,
+      waitingForUser: waitingForUser(swarm),
+      stalled: false,
+      idleSinceMs: Math.max(
+        0,
+        now -
+          Math.max(round.startedAt ?? 0, swarm.lastBoardActivityAt, ...members.map((entry) => entry.activityUpdatedAt)),
+      ),
+      observability,
+    };
+    for (const member of members) summary[member.state]++;
+    const status = {
       swarmID: swarm.id,
       title: swarm.title ?? null,
       you: member.name,
       head: swarm.head,
+      round,
+      summary,
+      incidents: swarm.incidents ?? [],
+      monitor: swarm.monitor ?? { mode: "disabled" },
+      open_board: null,
+      deliveries: swarm.deliveries ?? [],
       members,
     };
+    const candidates = classify(swarm, status);
+    summary.stalled =
+      candidates.length > 0 ||
+      (observability === "live" &&
+        round.status === "open" &&
+        members.some(
+          (entry) =>
+            entry.state !== "killed" &&
+            (entry.pendingPermissions.length > 0 || (entry.failure && entry.failure.at >= (round.startedAt ?? 0))),
+        ));
+    for (const alert of candidates) {
+      if (!/^#\d+$/.test(alert.evidence)) continue;
+      const actor = members.find((entry) => entry.name === alert.target);
+      if (actor && !actor.stuck)
+        actor.stuck = {
+          reason: alert.cause,
+          since: now - summary.idleSinceMs,
+          evidenceSeq: Number(alert.evidence.slice(1)),
+        };
+    }
+    return { status, candidates };
   }
 
   async listModels(ctx: Plugin.Context) {
@@ -382,7 +568,7 @@ export class SwarmRuntime {
     const now = Date.now();
     const workerRecord: MemberRecord = {
       name,
-      role: "worker",
+      role: input.role ?? "worker",
       sessionID: workerSession.id,
       owner: caller.name,
       state: "working",
@@ -390,6 +576,9 @@ export class SwarmRuntime {
       ...(resolvedAgent ? { agent: resolvedAgent } : {}),
       workspace,
       ...(worktree ? { worktree } : {}),
+      joinedAtSeq: 0,
+      readThroughSeq: 0,
+      postCount: 0,
       lastReadSeq: 0,
       lastWakeSeq: 0,
       pendingPermissions: [],
@@ -397,48 +586,26 @@ export class SwarmRuntime {
       updatedAt: now,
     };
 
-    swarm.members[name] = workerRecord;
-    this.sessionIndex.set(workerSession.id, { swarmID: swarm.id, memberName: name });
-
-    const briefMessage = this.appendMessage(swarm, caller.name, `@${name} ${brief}`, "brief");
-    caller.lastReadSeq = Math.max(caller.lastReadSeq, briefMessage.seq);
-    caller.lastPostSeq = briefMessage.seq;
-    workerRecord.lastWakeSeq = briefMessage.seq;
-
-    await this.store.save(ctx, swarm);
-    await this.syncRosterInstructions(ctx, swarm);
-
-    const workspaceNote = worktree
-      ? worktree.branch
-        ? `\nWorkspace: isolated worktree at \`${worktree.directory}\` (branch \`${worktree.branch}\`).`
-        : `\nWorkspace: isolated worktree at \`${worktree.directory}\`.`
-      : `\nWorkspace: shared directory \`${swarm.directory}\`.`;
-
-    const initialPrompt = [
-      `You have just started as worker \`${name}\` (added by \`@${caller.name}\`).`,
-      `Your assignment is recorded on the shared board as #${briefMessage.seq}:${workspaceNote}`,
-      "",
-      brief,
-    ].join("\n");
-
-    try {
-      await ctx.session.synthetic({
-        sessionID: workerSession.id,
-        text: initialPrompt,
-        description: `Swarm brief #${briefMessage.seq}`,
-        delivery: "steer",
-        resume: true,
-        metadata: {
-          type: "swarm_brief",
-          swarmID: swarm.id,
-          seq: briefMessage.seq,
-        },
-      });
-    } catch (error) {
-      workerRecord.state = "stopped";
-      workerRecord.lastError = `Failed to start worker: ${formatError(error)}`;
-      await this.store.save(ctx, swarm);
+    const { message: briefMessage, deliveries } = await this.commitMessage(
+      ctx,
+      swarm,
+      caller.name,
+      `@${name} ${brief}`,
+      "brief",
+      workerRecord,
+    ).catch(async (error) => {
+      await ctx.session.remove({ sessionID: workerRecord.sessionID });
+      if (worktree)
+        await ctx.worktree.remove({ projectID: worktree.projectID, directory: worktree.directory, force: true });
       throw error;
+    });
+    await this.syncRosterInstructions(ctx, swarm);
+    await this.sendDelivery(ctx, swarm, briefMessage, deliveries[0]!);
+    if (deliveries[0]?.state === "failed") {
+      workerRecord.state = "stopped";
+      await this.store.save(ctx, swarm);
+      await this.tickMonitor(ctx, swarm);
+      throw new Error(deliveries[0].lastError);
     }
 
     return {
@@ -446,6 +613,7 @@ export class SwarmRuntime {
       sessionID: workerSession.id,
       owner: caller.name,
       state: workerRecord.state,
+      role: workerRecord.role,
       model: formatModel(workerRecord.model),
       ...(workerRecord.agent ? { agent: workerRecord.agent } : {}),
       workspace,
@@ -471,7 +639,7 @@ export class SwarmRuntime {
     if (target.state === "killed") {
       throw new Error(`Cannot switch model for killed worker "${target.name}".`);
     }
-    if (target.state === "working" && target.sessionID !== callerSessionID) {
+    if (this.memberState(target) === "working" && target.sessionID !== callerSessionID) {
       throw new Error(`Worker "${target.name}" is currently working. Wait until it is idle or interrupt it first.`);
     }
 
@@ -514,6 +682,7 @@ export class SwarmRuntime {
       resume: false,
     });
     if (result.interrupted) {
+      target.paused = true;
       target.state = "waiting";
       target.updatedAt = Date.now();
       await this.store.save(ctx, swarm);
@@ -568,10 +737,12 @@ export class SwarmRuntime {
 
     const removedWorktree = target.worktree;
     target.state = "killed";
+    this.refreshMonitor(swarm, false);
+    this.scheduleMonitor();
     target.parked = undefined;
     target.pendingPermissions = [];
     target.updatedAt = Date.now();
-    this.sessionIndex.delete(target.sessionID);
+    this.forgetSession(target.sessionID);
 
     await this.store.save(ctx, swarm);
     await this.syncRosterInstructions(ctx, swarm);
@@ -597,42 +768,29 @@ export class SwarmRuntime {
       throw new Error("Message text cannot be empty.");
     }
 
-    const message = this.appendMessage(swarm, caller.name, cleaned, "message");
-    caller.lastReadSeq = Math.max(caller.lastReadSeq, message.seq);
-    caller.lastPostSeq = message.seq;
-    caller.parked = undefined;
-    caller.updatedAt = Date.now();
-
-    const targets = this.selectWakeTargets(swarm, caller.name, message);
-    const woken: string[] = [];
-    const failedWakes: string[] = [];
-
-    for (const target of targets) {
-      const ok = await this.wakeMember(ctx, swarm, target, [message]);
-      if (ok) {
-        woken.push(target.name);
-      } else {
-        failedWakes.push(target.name);
-      }
-    }
-
-    await this.store.save(ctx, swarm);
-    await this.syncRosterInstructions(ctx, swarm);
-
+    const { message, deliveries } = await this.commitMessage(ctx, swarm, caller.name, cleaned, "message");
+    this.track(this.dispatch(ctx, swarm, message, deliveries));
     return {
-      status: "posted" as const,
+      status: "posted",
       seq: message.seq,
       mentions: message.mentions,
-      woken,
-      ...(failedWakes.length > 0 ? { failedWakes } : {}),
+      tags: message.tags,
+      deliveries: deliveries.map(({ target, state }) => ({ target, state })),
     };
+  }
+
+  private async dispatch(ctx: Plugin.Context, swarm: SwarmRecord, message: BoardMessage, deliveries: DeliveryRecord[]) {
+    for (const delivery of deliveries) await this.sendDelivery(ctx, swarm, message, delivery);
+    await this.syncRosterInstructions(ctx, swarm);
+    if (message.kind !== "system" && deliveries.some((item) => item.state === "failed"))
+      await this.tickMonitor(ctx, swarm);
   }
 
   async readBoard(ctx: Plugin.Context, callerSessionID: string, input: ReadBoardInput) {
     const { swarm, member: caller } = this.requireMember(callerSessionID);
 
     let selected: BoardMessage[];
-    if (input.seqs && input.seqs.length > 0) {
+    if (input.seqs) {
       const wanted = new Set(input.seqs);
       selected = swarm.messages.filter((msg) => wanted.has(msg.seq));
     } else {
@@ -644,16 +802,21 @@ export class SwarmRuntime {
       }
     }
 
-    const maxSeq = selected.reduce((acc, msg) => Math.max(acc, msg.seq), caller.lastReadSeq);
-    if (maxSeq > caller.lastReadSeq) {
-      caller.lastReadSeq = maxSeq;
-      caller.updatedAt = Date.now();
-      await this.store.save(ctx, swarm);
+    if (
+      selected.some(
+        (message) => isUnread(caller, message) || (message.agent === caller.name && message.seq > caller.lastReadSeq),
+      )
+    ) {
+      await this.store.commit(ctx, swarm, () => (record) => {
+        acknowledge(record.members[caller.name], record.messages, selected);
+      });
     }
 
     return {
       head: swarm.head,
       messages: selected,
+      ...(input.status ? { statusTable: this.getStatus(callerSessionID).members } : {}),
+      readThroughSeq: caller.lastReadSeq,
     };
   }
 
@@ -662,39 +825,33 @@ export class SwarmRuntime {
     const mentionsOnly = input.mentionsOnly ?? true;
     const since = Math.max(0, Math.floor(input.since));
 
-    const unread = swarm.messages.filter((msg) => {
-      if (msg.seq <= since) {
-        return false;
-      }
-      if (msg.agent === caller.name) {
-        return false;
-      }
-      return mentionsOnly ? messageMatchesMember(msg, caller.name) : true;
+    // Serialize parking with target selection: a concurrent post either returns here or owns a wake.
+    let unread!: BoardMessage[];
+    await this.store.commit(ctx, swarm, () => {
+      unread = swarm.messages.filter(
+        (msg) => msg.seq > since && isUnread(caller, msg) && (!mentionsOnly || messageMatchesMember(msg, caller.name)),
+      );
+      const parkedAt = Date.now();
+      return (record) => {
+        const member = record.members[caller.name];
+        if (unread.length) {
+          acknowledge(member, record.messages, unread);
+          member.lastWakeSeq = Math.max(member.lastWakeSeq, unread.at(-1)!.seq);
+          member.parked = undefined;
+        } else member.parked = { since, mentionsOnly, parkedAt };
+        member.updatedAt = parkedAt;
+      };
     });
 
     if (unread.length > 0) {
-      const maxSeq = unread.reduce((acc, msg) => Math.max(acc, msg.seq), caller.lastReadSeq);
-      caller.lastReadSeq = maxSeq;
-      caller.lastWakeSeq = Math.max(caller.lastWakeSeq, maxSeq);
-      caller.parked = undefined;
-      caller.updatedAt = Date.now();
-      await this.store.save(ctx, swarm);
-
       return {
         status: "messages" as const,
         head: swarm.head,
         messages: unread,
+        readThroughSeq: caller.lastReadSeq,
       };
     }
 
-    caller.lastReadSeq = Math.max(caller.lastReadSeq, since);
-    caller.parked = {
-      since,
-      mentionsOnly,
-      parkedAt: Date.now(),
-    };
-    caller.updatedAt = Date.now();
-    await this.store.save(ctx, swarm);
     await this.syncRosterInstructions(ctx, swarm);
 
     return {
@@ -747,21 +904,14 @@ export class SwarmRuntime {
       return;
     }
 
-    const cursor = Math.max(member.lastReadSeq, member.lastWakeSeq);
-    const mentionsOnly = member.parked?.mentionsOnly ?? true;
-    const missed = swarm.messages.filter((msg) => {
-      if (msg.seq <= cursor || msg.agent === member.name) {
-        return false;
-      }
-      return mentionsOnly ? messageMatchesMember(msg, member.name) : true;
-    });
-
-    if (missed.length === 0) {
-      return;
+    this.telemetry.background(event);
+    if (this.reconciling || this.partial.has(swarm.id)) return;
+    // A committed intent owns the wake; idle hooks must not replay failed or uncertain commands.
+    for (const delivery of swarm.deliveries ?? []) {
+      if (delivery.target !== member.name || delivery.state !== "pending") continue;
+      const message = swarm.messages.find((item) => item.seq === delivery.seq);
+      if (message) await this.sendDelivery(ctx, swarm, message, delivery);
     }
-
-    await this.wakeMember(ctx, swarm, member, missed);
-    await this.store.save(ctx, swarm);
   }
 
   /** Hook handler for `ctx.session.hook("fork")`. */
@@ -783,11 +933,11 @@ export class SwarmRuntime {
     return first.done ? undefined : first.value;
   }
 
-  private startEventLoop(ctx: Plugin.Context): void {
+  private startEventLoop(ctx: Plugin.Context, loaded = Promise.resolve()): void {
     const controller = new AbortController();
     this.eventLoopCtx = ctx;
     this.eventLoopAbort = controller;
-    this.eventLoopPromise = this.runEventLoop(ctx, controller.signal);
+    this.eventLoopPromise = this.runEventLoop(ctx, controller.signal, loaded);
   }
 
   private async stopEventLoop(): Promise<void> {
@@ -796,6 +946,23 @@ export class SwarmRuntime {
     this.eventLoopAbort = undefined;
     this.eventLoopPromise = undefined;
     this.eventLoopCtx = undefined;
+  }
+
+  private forgetSession(sessionID: string) {
+    this.telemetry.clear(sessionID);
+    this.progress.delete(sessionID);
+    this.permissionSnapshotAt.delete(sessionID);
+    this.sessionCache.delete(sessionID);
+    this.sessionIndex.delete(sessionID);
+  }
+
+  private async removeSwarm(ctx: Plugin.Context, swarm: SwarmRecord) {
+    await this.store.remove(ctx, swarm);
+    for (const member of Object.values(swarm.members)) this.forgetSession(member.sessionID);
+    this.swarms.delete(swarm.id);
+    this.partial.delete(swarm.id);
+    this.historyGaps.delete(swarm.id);
+    this.scheduleMonitor();
   }
 
   private lookup(sessionID: string): { swarm: SwarmRecord; member: MemberRecord } | undefined {
@@ -902,26 +1069,94 @@ export class SwarmRuntime {
     return session?.agent;
   }
 
-  private appendMessage(swarm: SwarmRecord, agent: string, text: string, kind: BoardMessage["kind"]): BoardMessage {
-    const now = Date.now();
-    const seq = swarm.head + 1;
-    const message: BoardMessage = {
-      seq,
-      agent,
-      text,
-      time: formatTimestamp(now),
-      kind,
-      mentions: parseMentions(text),
-    };
-    swarm.head = seq;
-    swarm.messages.push(message);
-    swarm.updatedAt = now;
-    swarm.lastBoardActivityAt = now;
-    swarm.lastStallNotifiedAt = undefined;
-    return message;
+  private async commitMessage(
+    ctx: Plugin.Context,
+    swarm: SwarmRecord,
+    agent: string,
+    text: string,
+    kind: BoardMessage["kind"],
+    join?: MemberRecord,
+    notice?: { recipient: string; incident: IncidentRecord },
+  ) {
+    let message!: BoardMessage;
+    let deliveries!: DeliveryRecord[];
+    await this.store.commit(ctx, swarm, () => {
+      if (join && swarm.members[join.name]) throw new Error(`Member already exists: ${join.name}`);
+      const now = Date.now();
+      if (notice) {
+        const current = nextAlert(swarm, this.diagnose(swarm.coordinatorSessionID).candidates, now);
+        if (current?.incident.key !== notice.incident.key || current.incident.alertCount !== notice.incident.alertCount)
+          throw new SupersededAlert();
+      }
+      const seq = swarm.head + 1;
+      message = {
+        seq,
+        agent,
+        text,
+        time: formatTimestamp(now),
+        createdAt: now,
+        kind,
+        tags: messageTags(text),
+        mentions: notice ? [notice.recipient] : parseMentions(text),
+      };
+      const targets = notice
+        ? [swarm.members[notice.recipient]]
+        : join
+          ? [join]
+          : this.selectWakeTargets(swarm, agent, message);
+      deliveries = targets.map((target) => ({
+        seq,
+        target: target.name,
+        syntheticID: `msg_swarm_${swarm.id}_${seq}_${target.name}`,
+        state: "pending",
+        attempts: 0,
+        createdAt: now,
+        updatedAt: now,
+      }));
+      return (record) => {
+        record.head = seq;
+        record.messages.push(message);
+        (record.deliveries ??= []).push(...deliveries);
+        record.updatedAt = now;
+        if (notice) {
+          record.incidents = [
+            ...(record.incidents ?? []).filter((item) => item.key !== notice.incident.key),
+            notice.incident,
+          ];
+          return;
+        }
+        if (record.members[agent]?.role !== "monitor") record.lastBoardActivityAt = now;
+        record.round ??= { id: "r1", startSeq: 1, status: "open", startedAt: record.createdAt };
+        if (agent === "coordinator" && kind === "message" && message.tags?.includes("done") && !message.mentions.length)
+          record.round.status = "closed";
+        for (const target of targets) if (record.members[target.name]) record.members[target.name].paused = false;
+        if (join) {
+          join.joinedAtSeq = join.readThroughSeq = join.lastReadSeq = seq;
+          record.members[join.name] = join;
+          if (record === swarm) this.sessionIndex.set(join.sessionID, { swarmID: swarm.id, memberName: join.name });
+        }
+        const author = record.members[agent];
+        if (author) {
+          author.postCount = (author.postCount ?? 0) + 1;
+          author.lastPostAt = now;
+          author.lastPostSeq = seq;
+          author.parked = undefined;
+          author.updatedAt = now;
+        }
+        const resume = kind === "message" && isMonitorResume(text);
+        if (resume && record.round.status === "open") (record.monitor ??= { mode: "active" }).resumedAt = now;
+        this.refreshMonitor(
+          record,
+          !!join || resume || (author?.role !== "monitor" && (message.mentions.length > 0 || !!message.tags?.length)),
+        );
+      };
+    });
+    this.scheduleMonitor();
+    return { message, deliveries };
   }
 
   private selectWakeTargets(swarm: SwarmRecord, senderName: string, message: BoardMessage): MemberRecord[] {
+    if (message.kind === "message" && isMonitorResume(message.text)) return [];
     const targets: MemberRecord[] = [];
     for (const member of Object.values(swarm.members)) {
       if (member.name === senderName || member.state === "killed") {
@@ -937,52 +1172,59 @@ export class SwarmRuntime {
     return targets;
   }
 
-  private async wakeMember(
-    ctx: Plugin.Context,
-    swarm: SwarmRecord,
-    target: MemberRecord,
-    messages: readonly BoardMessage[],
-  ): Promise<boolean> {
-    const latest = messages[messages.length - 1];
-    if (!latest) {
-      return false;
+  private async sendDelivery(ctx: Plugin.Context, swarm: SwarmRecord, message: BoardMessage, record: DeliveryRecord) {
+    const target = swarm.members[record.target];
+    if (record.state !== "pending") return;
+    if (
+      !target ||
+      target.state === "killed" ||
+      (message.kind === "system" && (swarm.round?.status === "closed" || message.seq < (swarm.round?.startSeq ?? 1)))
+    ) {
+      record.state = "failed";
+      record.lastError = "Target or round is no longer active";
+      record.updatedAt = Date.now();
+      await this.store.save(ctx, swarm);
+      return;
     }
-
-    const summary = messages.map((msg) => `#${msg.seq} (${msg.agent} @ ${msg.time}):\n${msg.text}`).join("\n\n");
-
-    const text = `[swarm] New board message(s) for @${target.name} (board head #${swarm.head}):\n\n${summary}\n\nUse \`read_board({ since: ${target.lastReadSeq} })\` if you need earlier context.`;
-    const delivery: "steer" | "queue" = target.role === "coordinator" && target.state === "working" ? "queue" : "steer";
-
+    record.state = "sending";
+    record.attempts++;
+    record.updatedAt = Date.now();
     try {
-      await ctx.session.synthetic({
+      await this.store.save(ctx, swarm);
+    } catch (error) {
+      record.state = "pending";
+      record.attempts--;
+      record.lastError = formatError(error);
+      throw error;
+    }
+    try {
+      const receipt = await ctx.session.synthetic({
         sessionID: target.sessionID,
-        text,
-        description: `Swarm board #${latest.seq} from ${latest.agent}`,
-        delivery,
+        id: record.syntheticID,
+        text: `[swarm] Board #${message.seq} from ${message.agent}:\n${message.text}`,
+        description: `Swarm ${message.kind} #${message.seq}`,
+        delivery: message.kind !== "brief" && this.memberState(target) === "working" ? "queue" : "steer",
         resume: true,
         metadata: {
-          type: "swarm_board_wakeup",
+          type: message.kind === "brief" ? "swarm_brief" : "swarm_board_wakeup",
           swarmID: swarm.id,
-          seq: latest.seq,
+          seq: message.seq,
         },
       });
-      target.lastWakeSeq = Math.max(target.lastWakeSeq, latest.seq);
-      target.parked = undefined;
-      if (target.state === "stopped") {
-        target.state = "working";
-      }
-      target.updatedAt = Date.now();
-      return true;
+      if (receipt.id !== record.syntheticID || receipt.sessionID !== target.sessionID) {
+        if (!record.inboxEvent) record.state = "uncertain";
+        record.lastError = "Synthetic receipt does not match the committed target and ID";
+      } else if (!record.inboxEvent) acceptDelivery(target, record);
     } catch (error) {
-      if (isSessionNotFoundError(error)) {
-        target.state = "stopped";
-        target.lastError = "Worker session no longer exists.";
-      } else {
-        target.lastError = `Failed to wake member: ${formatError(error)}`;
+      const errorMessage = formatError(error);
+      if (!record.inboxEvent) {
+        record.state = "failed";
+        target.lastError = `Board #${record.seq}: ${errorMessage}`;
       }
-      target.updatedAt = Date.now();
-      return false;
+      if (record.inboxEvent !== "session.inbox.cancelled") record.lastError = errorMessage;
     }
+    record.updatedAt = Date.now();
+    await this.store.save(ctx, swarm);
   }
 
   private async syncRosterInstructions(ctx: Plugin.Context, swarm: SwarmRecord): Promise<void> {
@@ -1007,73 +1249,160 @@ export class SwarmRuntime {
   }
 
   private async restorePersistedSwarms(ctx: Plugin.Context): Promise<void> {
-    const persisted = await this.store.loadAll(ctx).catch((error: unknown) => {
-      console.warn(`[opencode-swarm] Could not load persisted swarms: ${formatError(error)}`);
-      return [] as SwarmRecord[];
-    });
-
-    for (const swarm of persisted) {
-      const coordinatorExists = await ctx.session
-        .get({ sessionID: swarm.coordinatorSessionID })
-        .then(() => true)
-        .catch(() => false);
-      if (!coordinatorExists) {
-        await this.store.remove(ctx, swarm.coordinatorSessionID).catch(() => {});
-        continue;
+    for (const swarm of await this.store.loadAll(ctx)) {
+      this.historyGaps.add(swarm.id);
+      for (const [index, post] of swarm.messages.entries()) {
+        if (!post.tags || post.createdAt === undefined)
+          swarm.messages[index] = {
+            ...post,
+            tags: post.tags ?? messageTags(post.text),
+            createdAt: post.createdAt ?? Date.parse(post.time.replace(" ", "T") + "Z"),
+          };
       }
-
+      if (!swarm.round) {
+        const lastClose = [...swarm.messages]
+          .reverse()
+          .find(
+            (post) =>
+              post.kind === "message" &&
+              post.agent === "coordinator" &&
+              post.tags?.includes("done") &&
+              !post.mentions.length,
+          );
+        const nextBrief = lastClose && swarm.messages.find((post) => post.seq > lastClose.seq && post.kind === "brief");
+        swarm.round = {
+          id: nextBrief ? `r${nextBrief.seq}` : "r1",
+          startSeq: nextBrief?.seq ?? 1,
+          startedAt: nextBrief?.createdAt ?? swarm.createdAt,
+          status: lastClose && !nextBrief ? "closed" : "open",
+        };
+      }
+      for (const item of swarm.deliveries ?? []) if (item.state === "sending") item.state = "uncertain";
       for (const member of Object.values(swarm.members)) {
-        if (member.state === "killed") {
-          continue;
-        }
-        if (member.role === "coordinator") {
-          member.state = "waiting";
-          member.pendingPermissions = [];
-          this.sessionIndex.set(member.sessionID, { swarmID: swarm.id, memberName: member.name });
-          continue;
-        }
-
-        const workerExists = await ctx.session
-          .get({ sessionID: member.sessionID })
-          .then(() => true)
-          .catch(() => false);
-        member.state = "stopped";
-        member.pendingPermissions = [];
-        if (workerExists) {
-          this.sessionIndex.set(member.sessionID, { swarmID: swarm.id, memberName: member.name });
-        } else {
-          member.lastError = "Session not found after restart.";
-        }
+        member.readThroughSeq ??= member.lastReadSeq;
+        member.joinedAtSeq ??= 0;
+        member.postCount ??= swarm.messages.filter((message) => message.agent === member.name).length;
+        member.lastPostAt ??= swarm.messages.find((message) => message.seq === member.lastPostSeq)?.createdAt;
       }
-
+      this.refreshMonitor(swarm, false);
       this.swarms.set(swarm.id, swarm);
-      await this.store.save(ctx, swarm).catch(() => {});
+      for (const member of Object.values(swarm.members))
+        if (member.state !== "killed")
+          this.sessionIndex.set(member.sessionID, { swarmID: swarm.id, memberName: member.name });
+      await this.store.save(ctx, swarm);
     }
   }
 
-  private async runEventLoop(ctx: Plugin.Context, signal: AbortSignal): Promise<void> {
+  private async reconcile(ctx: Plugin.Context, swarm: SwarmRecord, signal: AbortSignal) {
+    let incomplete = false;
+    for (const member of Object.values(swarm.members)) {
+      if (member.state === "killed" || signal.aborted) continue;
+      const sessionID = member.sessionID;
+      const options = () => ({ signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+      try {
+        const session = await ctx.session.get({ sessionID }, options());
+        const last = this.progress.get(sessionID);
+        this.progress.set(sessionID, {
+          at: Math.max(last?.at ?? 0, session.time.busy ?? 0, session.time.idle ?? 0),
+          seq: last?.seq ?? -1,
+        });
+        member.model = toModelSpec(session.model);
+        member.agent = session.agent;
+        if ((session.time.busy ?? 0) > (session.time.idle ?? 0)) member.state = "working";
+        else {
+          await ctx.session.wait({ sessionID }, options());
+          member.state = "waiting";
+          this.telemetry.reconcileIdle(sessionID, session.time.busy ?? 0);
+        }
+      } catch (error) {
+        if (isSessionNotFoundError(error)) {
+          if (member.role === "coordinator") {
+            await this.removeSwarm(ctx, swarm);
+            return;
+          }
+          member.state = "killed";
+          this.forgetSession(sessionID);
+          continue;
+        }
+        incomplete = true;
+      }
+      try {
+        const queriedAt = Date.now();
+        const pending = await ctx.permission.list({ sessionID }, options());
+        this.permissionSnapshotAt.set(sessionID, queriedAt);
+        member.pendingPermissions = pending.map(({ id, action, resources, message }) => ({
+          id,
+          action,
+          resources,
+          message,
+          askedAt: member.pendingPermissions.find((item) => item.id === id)?.askedAt ?? Date.now(),
+        }));
+      } catch {
+        incomplete = true;
+      }
+    }
+    if (incomplete) this.partial.add(swarm.id);
+    else this.partial.delete(swarm.id);
+    this.refreshMonitor(swarm, false);
+    await this.store.save(ctx, swarm);
+  }
+
+  private async runEventLoop(ctx: Plugin.Context, signal: AbortSignal, loaded: Promise<void>): Promise<void> {
     let backoffMs = INITIAL_RECONNECT_DELAY_MS;
 
     while (!signal.aborted) {
+      this.reconciling = true;
+      const connection = new AbortController();
       try {
         const stream = ctx.event.subscribe({
           types: [
-            "session.status",
-            "session.idle",
-            "session.execution.failed",
+            "session.inbox.enqueued",
+            "session.inbox.delivered",
+            "session.inbox.delivery.changed",
+            "session.inbox.cancelled",
+            ...telemetryEvents,
             "session.deleted",
             "permission.asked",
             "permission.replied",
           ],
-          signal,
+          signal: AbortSignal.any([signal, connection.signal]),
         });
-
-        for await (const event of stream) {
-          if (signal.aborted) {
-            return;
+        let buffer: HostEvent[] | undefined = [];
+        let disconnected = false;
+        const consume = (async () => {
+          for await (const event of stream) {
+            if (signal.aborted) return;
+            backoffMs = INITIAL_RECONNECT_DELAY_MS;
+            if (buffer) buffer.push(event);
+            else await this.handleHostEvent(ctx, event);
           }
-          backoffMs = INITIAL_RECONNECT_DELAY_MS;
-          await this.handleHostEvent(ctx, event);
+        })().finally(() => {
+          disconnected = true;
+          this.reconciling = true;
+        });
+        void consume.catch(() => {});
+        try {
+          await loaded;
+          for (const swarm of this.swarms.values()) await this.reconcile(ctx, swarm, signal);
+          for (const event of buffer) if (!signal.aborted) await this.handleHostEvent(ctx, event);
+          buffer = undefined;
+          if (!signal.aborted && !disconnected) {
+            this.reconciling = false;
+            for (const swarm of this.swarms.values()) {
+              if (this.partial.has(swarm.id)) continue;
+              for (const item of swarm.deliveries ?? []) {
+                if (item.state !== "pending") continue;
+                const message = swarm.messages.find((post) => post.seq === item.seq);
+                if (message) await this.sendDelivery(ctx, swarm, message, item);
+              }
+              await this.tickMonitor(ctx, swarm);
+            }
+            this.scheduleMonitor();
+          }
+          await consume;
+        } finally {
+          connection.abort();
+          await consume.catch(() => {});
         }
       } catch (error) {
         if (signal.aborted) {
@@ -1085,23 +1414,27 @@ export class SwarmRuntime {
       if (signal.aborted) {
         return;
       }
+      this.reconciling = true;
+      for (const id of this.swarms.keys()) this.historyGaps.add(id);
       await delay(backoffMs, signal);
       backoffMs = Math.min(backoffMs * 2, MAX_RECONNECT_DELAY_MS);
     }
   }
 
-  private async handleHostEvent(
-    ctx: Plugin.Context,
-    event: {
-      readonly type: string;
-      readonly data: Record<string, unknown>;
-    },
-  ): Promise<void> {
-    const sessionID = typeof event.data.sessionID === "string" ? event.data.sessionID : undefined;
+  private async handleHostEvent(ctx: Plugin.Context, event: HostEvent): Promise<void> {
+    const sessionID = "sessionID" in event.data ? event.data.sessionID : undefined;
     if (!sessionID) {
       return;
     }
 
+    if (
+      event.type === "session.shell.ended" ||
+      event.type === "session.execution.succeeded" ||
+      event.type === "session.execution.failed" ||
+      event.type === "session.execution.interrupted"
+    ) {
+      this.telemetry.finishDescendant(event);
+    }
     const entry = this.lookup(sessionID);
     if (!entry) {
       return;
@@ -1112,7 +1445,65 @@ export class SwarmRuntime {
       return;
     }
 
+    if (this.eventIDs.has(event.id)) return;
+    this.eventIDs.add(event.id);
+    while (this.eventIDs.size > 8192) this.eventIDs.delete(this.eventIDs.values().next().value!);
+    if (/^session\.(execution|step|tool|reasoning|idle|status|shell|retry)\b/.test(event.type)) {
+      const durable = "durable" in event ? event.durable : undefined;
+      const last = this.progress.get(sessionID);
+      if (last && (event.created < last.at || (durable && durable.seq <= last.seq))) {
+        this.historyGaps.add(swarm.id);
+        return;
+      }
+      this.progress.set(sessionID, { at: event.created, seq: durable?.seq ?? last?.seq ?? -1 });
+    }
+    this.telemetry.observe(event);
     switch (event.type) {
+      case "session.step.started":
+        member.state = "working";
+        member.lastError = undefined;
+        break;
+      case "session.model.selected":
+        member.model = toModelSpec(event.data.model);
+        break;
+      case "session.agent.selected":
+        member.agent = event.data.agent;
+        break;
+      case "session.execution.started": {
+        const cleared = member.paused || member.lastError !== undefined;
+        member.paused = false;
+        member.state = "working";
+        member.lastError = undefined;
+        if (cleared) await this.store.save(ctx, swarm);
+        break;
+      }
+      case "session.execution.succeeded":
+      case "session.execution.interrupted":
+        member.state = "waiting";
+        if (event.type === "session.execution.interrupted" && event.data.reason === "user") {
+          member.paused = true;
+          await this.store.save(ctx, swarm);
+        }
+        break;
+      case "session.inbox.enqueued":
+      case "session.inbox.delivered":
+      case "session.inbox.delivery.changed":
+      case "session.inbox.cancelled": {
+        const record = swarm.deliveries?.find(
+          (item) => item.target === member.name && item.syntheticID === event.data.inboxID,
+        );
+        if (!record || (event.durable && (record.inboxSeq ?? -1) >= event.durable.seq)) break;
+        record.inboxEvent = event.type;
+        record.inboxSeq = event.durable?.seq;
+        if (event.type === "session.inbox.cancelled") {
+          record.state = "failed";
+          record.lastError = "Inbox item cancelled";
+        } else acceptDelivery(member, record);
+        record.updatedAt = Date.now();
+        await this.store.save(ctx, swarm);
+        if (event.type === "session.inbox.cancelled") await this.tickMonitor(ctx, swarm);
+        break;
+      }
       case "session.status": {
         const status = event.data.status as { type?: string } | undefined;
         const nextState = status?.type === "busy" || status?.type === "retry" ? "working" : "waiting";
@@ -1147,21 +1538,16 @@ export class SwarmRuntime {
         await this.store.save(ctx, swarm);
         await this.syncRosterInstructions(ctx, swarm);
 
-        if (member.role === "worker") {
-          await this.notifyCoordinator(
-            ctx,
-            swarm,
-            `[swarm] [error] Worker \`${member.name}\` (session \`${member.sessionID}\`) execution failed: ${errMessage}`,
-            `Worker ${member.name} failed`,
-          );
-        }
+        await this.tickMonitor(ctx, swarm);
         break;
       }
 
       case "permission.asked": {
-        if (member.role !== "worker") {
-          return;
-        }
+        if (
+          event.created < (this.permissionSnapshotAt.get(sessionID) ?? 0) ||
+          this.eventIDs.has(`replied:${event.data.id}`)
+        )
+          break;
         const id = String(event.data.id ?? "");
         const action = String(event.data.action ?? "unknown");
         const resources = Array.isArray(event.data.resources) ? event.data.resources.map((item) => String(item)) : [];
@@ -1175,31 +1561,24 @@ export class SwarmRuntime {
           action,
           resources,
           ...(message ? { message } : {}),
-          askedAt: Date.now(),
+          askedAt: event.created,
         });
         member.updatedAt = Date.now();
         await this.store.save(ctx, swarm);
         await this.syncRosterInstructions(ctx, swarm);
 
-        const resourceList = resources.length > 0 ? resources.join(", ") : "(none)";
-        const details = message ? `\nReason: ${message}` : "";
-        await this.notifyCoordinator(
-          ctx,
-          swarm,
-          `[swarm] [permission] Worker \`${member.name}\` (session \`${member.sessionID}\`) is waiting for permission approval.\nAction: \`${action}\`\nResources: ${resourceList}${details}\n\nOpen the worker session to approve or deny, or interrupt/kill the worker if unintended.`,
-          `Worker ${member.name} needs permission`,
-        );
+        await this.tickMonitor(ctx, swarm);
         break;
       }
 
       case "permission.replied": {
-        if (member.role !== "worker") {
-          return;
-        }
         const requestID = String(event.data.requestID ?? "");
+        this.eventIDs.add(`replied:${requestID}`);
         const before = member.pendingPermissions.length;
         member.pendingPermissions = member.pendingPermissions.filter((item) => item.id !== requestID);
         if (member.pendingPermissions.length !== before) {
+          this.refreshMonitor(swarm, true);
+          this.scheduleMonitor();
           member.updatedAt = Date.now();
           await this.store.save(ctx, swarm);
           await this.syncRosterInstructions(ctx, swarm);
@@ -1209,112 +1588,122 @@ export class SwarmRuntime {
 
       case "session.deleted": {
         if (member.role === "coordinator") {
-          for (const item of Object.values(swarm.members)) {
-            this.sessionIndex.delete(item.sessionID);
-          }
-          this.swarms.delete(swarm.id);
-          await this.store.remove(ctx, swarm.coordinatorSessionID).catch(() => {});
+          await this.removeSwarm(ctx, swarm);
         } else {
           member.state = "killed";
           member.parked = undefined;
           member.pendingPermissions = [];
           member.updatedAt = Date.now();
-          this.sessionIndex.delete(member.sessionID);
+          this.forgetSession(member.sessionID);
+          this.refreshMonitor(swarm, false);
           await this.store.save(ctx, swarm);
           await this.syncRosterInstructions(ctx, swarm);
         }
+        this.scheduleMonitor();
         break;
       }
     }
   }
 
-  private async notifyCoordinator(
-    ctx: Plugin.Context,
-    swarm: SwarmRecord,
-    text: string,
-    description: string,
-  ): Promise<void> {
-    const coordinator = swarm.members.coordinator;
-    if (!coordinator || coordinator.state === "killed") {
-      return;
-    }
-    const delivery: "steer" | "queue" = coordinator.state === "working" ? "queue" : "steer";
-    await ctx.session
-      .synthetic({
-        sessionID: coordinator.sessionID,
-        text,
-        description,
-        delivery,
-        resume: true,
-        metadata: {
-          type: "swarm_notice",
-          swarmID: swarm.id,
-        },
-      })
-      .catch((error: unknown) => {
-        if (!isSessionNotFoundError(error)) {
-          console.warn(`[opencode-swarm] Could not notify coordinator: ${formatError(error)}`);
-        }
-      });
+  private refreshMonitor(swarm: SwarmRecord, wake: boolean) {
+    const members = Object.values(swarm.members).filter((member) => member.state !== "killed");
+    const count = members.filter((member) => member.role === "worker").length;
+    const explicit = members.find((member) => member.role === "monitor");
+    const monitor = (swarm.monitor ??= { mode: "disabled" });
+    monitor.memberName = explicit?.name;
+    if (swarm.round?.status === "closed") monitor.mode = "closed";
+    else if (!count) monitor.mode = "dormant";
+    else if (count < 2 && !explicit && !monitor.resumedAt) monitor.mode = "disabled";
+    else if (wake || monitor.mode !== "dormant") monitor.mode = "active";
   }
 
-  private async checkStalledSwarms(): Promise<void> {
-    const ctx = this.getAnyContext();
-    if (!ctx) {
+  async resumeMonitor(ctx: Plugin.Context, sessionID: string) {
+    const { swarm, member } = this.requireMember(sessionID);
+    if (member.role !== "coordinator") throw new Error("Only the coordinator may resume the monitor.");
+    if (swarm.round?.status === "closed") throw new Error("Start a new round with /swarm <task>.");
+    (swarm.monitor ??= { mode: "active" }).resumedAt = Date.now();
+    this.refreshMonitor(swarm, true);
+    if (this.partial.has(swarm.id))
+      await this.enqueueLifecycle(async () => {
+        await this.stopEventLoop();
+        const current = this.getAnyContext();
+        if (current) this.startEventLoop(current);
+      });
+    await this.store.save(ctx, swarm);
+    this.scheduleMonitor();
+    return swarm.monitor;
+  }
+
+  private scheduleMonitor() {
+    if (!this.locations.size || ![...this.swarms.values()].some((s) => s.monitor?.mode === "active")) {
+      clearTimeout(this.stallTimer);
+      this.stallTimer = undefined;
       return;
     }
+    if (this.stallTimer || this.monitorTickRunning) return;
+    const tick = async () => {
+      this.stallTimer = undefined;
+      this.monitorTickRunning = true;
+      try {
+        const ctx = this.getAnyContext();
+        if (!ctx) return;
+        for (const swarm of this.swarms.values()) {
+          if (swarm.monitor?.mode === "active") await this.tickMonitor(ctx, swarm);
+        }
+      } finally {
+        this.monitorTickRunning = false;
+        this.scheduleMonitor();
+      }
+    };
+    this.stallTimer = setTimeout(() => this.track(tick()), STALL_CHECK_INTERVAL_MS);
+    this.stallTimer.unref?.();
+  }
 
+  private async tickMonitor(ctx: Plugin.Context, swarm: SwarmRecord) {
+    if (
+      this.reconciling ||
+      this.partial.has(swarm.id) ||
+      swarm.round?.status === "closed" ||
+      !this.swarms.has(swarm.id)
+    )
+      return;
+    this.refreshMonitor(swarm, false);
+    const monitor = swarm.monitor!;
     const now = Date.now();
-    for (const swarm of this.swarms.values()) {
-      const coordinator = swarm.members.coordinator;
-      if (!coordinator || coordinator.state === "working" || coordinator.state === "killed") {
-        continue;
-      }
-
-      const activeWorkers = Object.values(swarm.members).filter(
-        (member) => member.role === "worker" && member.state !== "killed",
-      );
-      if (activeWorkers.length === 0) {
-        continue;
-      }
-      if (activeWorkers.some((worker) => worker.state === "working")) {
-        continue;
-      }
-
-      // Skip if coordinator already posted [done] after the latest worker activity.
-      const lastCoordinatorPost = [...swarm.messages].reverse().find((msg) => msg.agent === "coordinator");
-      if (
-        lastCoordinatorPost &&
-        lastCoordinatorPost.seq === swarm.head &&
-        lastCoordinatorPost.text.includes("[done]")
-      ) {
-        continue;
-      }
-
-      if (now - swarm.lastBoardActivityAt < STALL_IDLE_THRESHOLD_MS) {
-        continue;
-      }
-      if (swarm.lastStallNotifiedAt !== undefined && swarm.lastStallNotifiedAt >= swarm.lastBoardActivityAt) {
-        continue;
-      }
-
-      swarm.lastStallNotifiedAt = now;
-      await this.store.save(ctx, swarm);
-
-      const idleSummary = activeWorkers
-        .map((worker) => {
-          const permNote =
-            worker.pendingPermissions.length > 0 ? `, ${worker.pendingPermissions.length} pending permission(s)` : "";
-          return `${worker.name} (${worker.state}${permNote})`;
-        })
-        .join(", ");
-
-      await this.notifyCoordinator(
+    monitor.lastTickAt = now;
+    const { status, candidates } = this.diagnose(swarm.coordinatorSessionID);
+    if (status.summary.observability !== "live") return;
+    const notice = nextAlert(swarm, candidates, now);
+    if (notice) {
+      const { incident, recipient } = notice;
+      const committed = await this.commitMessage(
         ctx,
         swarm,
-        `[swarm] [stall] All swarm members have been idle for over ${Math.round(STALL_IDLE_THRESHOLD_MS / 1000)}s (board head #${swarm.head}). Active workers: ${idleSummary}. Check \`swarm({ action: "status" })\` / \`read_board\`, wake a worker if needed, or kill finished workers.`,
-        "Swarm stall detected",
-      );
+        "swarm:monitor",
+        `@${recipient} [stall] ${incident.cause}: ${incident.detail}`,
+        "system",
+        undefined,
+        notice,
+      ).catch((error) => {
+        if (!(error instanceof SupersededAlert)) throw error;
+      });
+      if (committed) await this.dispatch(ctx, swarm, committed.message, committed.deliveries);
+    } else if (
+      monitor.mode === "active" &&
+      !status.summary.working &&
+      !candidates.some((alert) => nextAlert(swarm, [alert], now + ESCALATE_MS)) &&
+      now -
+        Math.max(
+          swarm.lastBoardActivityAt,
+          status.round.startedAt ?? 0,
+          monitor.resumedAt ?? 0,
+          ...status.members.map((m) => m.activityUpdatedAt),
+        ) >=
+        DORMANT_MS
+    ) {
+      monitor.mode = "dormant";
+      this.scheduleMonitor();
+      await this.store.save(ctx, swarm);
     }
   }
 }

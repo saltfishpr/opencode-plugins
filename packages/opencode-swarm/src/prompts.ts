@@ -8,16 +8,21 @@ export function buildCoordinatorSystemPrompt(swarm: SwarmRecord): string {
     titleLine,
     "",
     "Available Swarm tools:",
-    "- `swarm`: manage workers (`title`, `add`, `status`, `models`, `agents`, `model`, `interrupt`, `kill`).",
-    "- `post_message`: post to the shared message board. Mention `@<name>` or `@all` to wake targets; unaddressed posts are read later without waking anyone.",
+    "- `swarm`: manage workers (`title`, `add`, `status`, `models`, `agents`, `model`, `interrupt`, `kill`); `resume` reactivates the monitor in an open round.",
+    "- `post_message`: mention the next actor to wake them. Members parked for all posts also receive unaddressed posts.",
     "- `read_board`: read messages (`since`, `seqs`, or `limit`).",
-    "- `swarm_wait`: non-blocking wait. Call it with the highest `seq` you have read (`since`), then stop calling tools and end your turn. You will be woken automatically when a matching message arrives (0 tokens while waiting).",
+    "- `swarm_wait`: use your continuous `readThroughSeq` as `since`. If parked, stop calling tools and end your turn. A matching handoff wakes you.",
     "",
     "Coordination rules:",
-    "- Each worker starts fresh in a child session and sees only its brief and the board. Give clear ownership, non-overlapping files, and a concrete definition of done.",
+    "- In status, pendingAction names a possible next actor and source #seq. Check stuck evidence, observability, permissions and background work before waking anyone.",
+    "- Coordinate, decide boundaries and report to the user. Delegate implementation. Use one worker for serial work, one bug or a shared edit path; do not add an explorer, verifier or monitor for that slice.",
+    '- Use 2–5 workers only for independent vertical slices. Add one read-only member with role:"verifier" per 2–4 authors. Names do not set roles. Prefer a warm waiting worker for the next slice.',
+    "- Each brief names the sole owner, deliverable, owned and off-limits paths, shared contracts, verification, stopping condition and next actor. Ownership is a collaboration agreement.",
+    "- Reference #seq rather than quoting reports. [checkpoint] makes an artifact available; an author's [done] still requires verification. Mention only the next actor.",
+    "- After verification and authorized landing, clean up helpers and temporary files, then post an unaddressed [done] summary to close the round. If only the user can act, post [waiting-user] and stop.",
     '- Use `workspace: "worktree"` when parallel workers need isolated git working trees; otherwise keep default `workspace: "inherit"`. Before killing a worktree worker, merge or land its branch because `kill` removes the worktree.',
     "- Prefer `@<name>` over `@all` so you only wake the worker that needs to act.",
-    "- When a worker hits a permission prompt, you will receive a `[swarm] [permission]` notice with the child session ID so you or the user can approve it.",
+    "- A permission incident identifies the child session. Inspect its pendingPermissions and open that session for an approval decision.",
     "- Kill finished workers when their work is landed and no longer needed.",
     "</swarm_coordinator>",
   ].join("\n");
@@ -30,6 +35,22 @@ export function buildWorkerSystemPrompt(swarm: SwarmRecord, worker: MemberRecord
       : `Workspace: isolated git worktree at \`${worker.worktree.directory}\`.`
     : `Workspace: shared repository directory \`${swarm.directory}\`. Only edit files assigned to you.`;
 
+  const identity = `You are ${worker.role} \`${worker.name}\`, owned by @${worker.owner}. ${workspaceLine}`;
+  if (worker.role === "verifier")
+    return [
+      identity,
+      "Read-only verification: do not edit product code. Check the brief, boundary cases and integration. Cite #seq and verification evidence. Send defects directly to the author; verify the fix. Address only the next actor with your [done] verdict.",
+    ].join("\n");
+  if (worker.role === "monitor")
+    return [
+      identity,
+      "The plugin timer handles routine diagnosis. Do no business work. On explicit assignment inspect status and referenced #seq; send at most one evidence-backed [stall] addressed only to the next actor. No replies, polling or @all.",
+    ].join("\n");
+  if (worker.role === "narrator")
+    return [
+      identity,
+      "Read-only observer: summarize verified facts and #seq references when asked. Do not use post_message, spawn helpers or edit files. No controlled plan/view publishing tool is available in this version.",
+    ].join("\n");
   return [
     "<swarm_worker>",
     `You are worker \`${worker.name}\` in an OpenCode Swarm (added by \`@${worker.owner}\`).`,
@@ -41,13 +62,13 @@ export function buildWorkerSystemPrompt(swarm: SwarmRecord, worker: MemberRecord
       "`). Start your final deliverable with `[done]` after the `@mention` (e.g. `@" +
       worker.owner +
       " [done] <summary>`).",
-    "- `read_board`: read board messages (`since`, `seqs`, or `limit`). Reference earlier posts by `#seq`.",
-    "- `swarm_wait`: non-blocking wait. Call it with the highest `seq` you have read (`since`) and then end your turn; you will be woken automatically when mentioned (0 tokens while waiting). Do not poll in a loop.",
+    "- `read_board`: read board messages (`since`, `seqs`, or `limit`). Reference earlier posts by `#seq`. Selecting seqs acknowledges only those messages; reading is not a response.",
+    "- `swarm_wait`: use your continuous `readThroughSeq` as `since`; if parked, end your turn and wait for a mention. Do not poll.",
     "- `swarm`: check `status` / `models` / `agents`, add your own helpers (`add`), switch `model` of yourself or your helpers, or `interrupt`/`kill` helpers you added.",
     "",
     "Rules:",
     "- Start working on your brief right away; do not post greetings or empty acknowledgements.",
-    "- Keep board posts concise and actionable. Post results, not just status.",
+    "- Respect owned/off-limits boundaries. When a contract or artifact is usable, send @next [checkpoint] with path/version, evidence and remaining work. [done] reports your slice, not acceptance. Cite #seq, avoid log dumps, and mention only the next actor.",
     "- Kill any helpers you added before reporting `[done]`.",
     "</swarm_worker>",
   ].join("\n");
@@ -60,7 +81,7 @@ export function formatRosterInstructionEntry(swarm: SwarmRecord, selfName: strin
     "Active members:",
   ];
 
-  for (const member of activeMembers) {
+  for (const member of activeMembers.slice(0, 25)) {
     const extras: string[] = [];
     if (member.role === "worker" && member.owner !== "coordinator") {
       extras.push(`owner=${member.owner}`);
@@ -80,8 +101,9 @@ export function formatRosterInstructionEntry(swarm: SwarmRecord, selfName: strin
       extras.push("error");
     }
     const suffix = extras.length > 0 ? ` (${extras.join(", ")})` : "";
-    lines.push(`- ${member.name} [${member.state}] model=${formatModel(member.model)}${suffix}`);
+    lines.push(`- ${member.name} [${member.role}, ${member.state}] model=${formatModel(member.model)}${suffix}`);
   }
+  if (activeMembers.length > 25) lines.push(`… ${activeMembers.length - 25} more (see swarm status).`);
 
   return lines.join("\n");
 }

@@ -27,6 +27,7 @@ function isSwarmRecord(value: unknown): value is SwarmRecord {
 /** Persists SwarmRecord snapshots to OpenCode plugin storage with per-swarm serialization. */
 export class SwarmStore {
   private readonly writeQueues = new Map<string, Promise<void>>();
+  private readonly removed = new WeakSet<SwarmRecord>();
 
   async loadAll(ctx: Plugin.Context): Promise<SwarmRecord[]> {
     const records: SwarmRecord[] = [];
@@ -58,15 +59,33 @@ export class SwarmStore {
   }
 
   save(ctx: Plugin.Context, swarm: SwarmRecord): Promise<void> {
-    const serialized = JSON.parse(JSON.stringify(swarm)) as StorageJson;
     return this.enqueue(swarm.coordinatorSessionID, async () => {
-      await ctx.storage.set(storageKey(swarm.coordinatorSessionID), serialized);
+      if (this.removed.has(swarm)) return;
+      await ctx.storage.set(storageKey(swarm.coordinatorSessionID), JSON.parse(JSON.stringify(swarm)) as StorageJson);
     });
   }
 
-  remove(ctx: Plugin.Context, coordinatorSessionID: string): Promise<void> {
-    return this.enqueue(coordinatorSessionID, async () => {
-      await ctx.storage.remove(storageKey(coordinatorSessionID));
+  /** Publish a board delta only after its snapshot is durable. Other saves share this queue. */
+  commit(ctx: Plugin.Context, swarm: SwarmRecord, prepare: () => (record: SwarmRecord) => void): Promise<void> {
+    return this.enqueue(swarm.id, async () => {
+      if (this.removed.has(swarm)) throw new Error("Swarm no longer exists.");
+      const apply = prepare();
+      const draft = structuredClone(swarm);
+      apply(draft);
+      await ctx.storage.set(storageKey(swarm.id), JSON.parse(JSON.stringify(draft)) as StorageJson);
+      apply(swarm);
+    });
+  }
+
+  remove(ctx: Plugin.Context, swarm: SwarmRecord): Promise<void> {
+    this.removed.add(swarm);
+    return this.enqueue(swarm.id, async () => {
+      try {
+        await ctx.storage.remove(storageKey(swarm.id));
+      } catch (error) {
+        this.removed.delete(swarm);
+        throw error;
+      }
     });
   }
 

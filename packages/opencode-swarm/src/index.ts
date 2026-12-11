@@ -49,8 +49,11 @@ export default Plugin.define({
     }
 
     return async () => {
-      await disposeAll(registrations);
-      await sharedRuntime.release(ctx);
+      try {
+        await disposeAll(registrations);
+      } finally {
+        await sharedRuntime.release(ctx);
+      }
     };
   },
 });

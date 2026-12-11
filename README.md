@@ -7,6 +7,7 @@
 | 包名                                                                                | 功能                                                                        | 端            |
 | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------- |
 | [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把任务异步委派给外部 ACP Agent，在 Desktop 查看实时任务时间线并处理权限审批 | Desktop       |
+| [`@saltfishpr/opencode-auto-archive`](./packages/opencode-auto-archive)             | 按可配置的闲置天数自动归档会话，并提供 Desktop 配置页与手动归档入口         | Desktop       |
 | [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话左侧轮次导航条，支持提问预览、阅读进度高亮与键盘操作                    | Desktop       |
 | [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话                          | Desktop       |
 | [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                 | Desktop       |

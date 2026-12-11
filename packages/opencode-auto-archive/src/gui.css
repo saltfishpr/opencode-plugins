@@ -1,0 +1,15 @@
+.auto-archive-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.auto-archive-days {
+  width: 96px;
+}
+
+.auto-archive-error {
+  margin: 8px 0 0;
+  color: var(--v2-state-fg-danger);
+  font-size: 12px;
+}

@@ -1,5 +1,5 @@
 import { usePlugin, type IconName, type MountedSession } from "@opencode/plugin/gui";
-import { For, Index, Match, Show, Switch, createMemo, createSignal } from "solid-js";
+import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup } from "solid-js";
 import type {
   ContentBlockDto,
   DiffDto,
@@ -82,6 +82,107 @@ function isToolFailed(status: string | null): boolean {
   return status === "failed" || status === "error";
 }
 
+const SHELL_TOOL_NAMES = new Set([
+  "run_command",
+  "run_shell_command",
+  "execute_command",
+  "execute_shell_command",
+  "shell",
+  "bash",
+  "sh",
+  "zsh",
+  "pwsh",
+  "powershell",
+  "terminal",
+]);
+
+const SHELL_COMMAND_KEYS = ["CommandLine", "commandLine", "command_line", "command", "cmd"] as const;
+const SHELL_SUMMARY_KEYS = ["toolSummary", "tool_summary", "summary", "description"] as const;
+
+interface ShellCommandView {
+  readonly command: string;
+  readonly output: string;
+  readonly summary: string | undefined;
+}
+
+function readRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function pickStringField(record: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim().length > 0) return value.trim();
+    if (Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string")) {
+      const joined = (value as readonly string[]).join(" ").trim();
+      if (joined.length > 0) return joined;
+    }
+  }
+  return undefined;
+}
+
+/** 统一换行并去掉首尾空行，但保留首行缩进，避免破坏类似 `sed` 输出的排版。 */
+function normalizeShellText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/^\n+/, "").replace(/\s+$/, "");
+}
+
+function isShellToolCall(item: TimelineToolCallItemDto): boolean {
+  if (item.kind?.trim().toLowerCase() === "execute") return true;
+  const name = item.name?.trim().toLowerCase();
+  return name !== undefined && SHELL_TOOL_NAMES.has(name);
+}
+
+function extractShellCommand(item: TimelineToolCallItemDto): string | undefined {
+  if (typeof item.rawInput === "string") {
+    const trimmed = item.rawInput.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  const record = readRecord(item.rawInput);
+  return record !== undefined ? pickStringField(record, SHELL_COMMAND_KEYS) : undefined;
+}
+
+function rawOutputText(value: unknown): string {
+  if (typeof value === "string") return value;
+  const record = readRecord(value);
+  if (record === undefined) return "";
+  const parts: string[] = [];
+  const output = record.output ?? record.stdout;
+  if (typeof output === "string" && output.length > 0) parts.push(output);
+  if (typeof record.stderr === "string" && record.stderr.length > 0) parts.push(record.stderr);
+  return parts.join("\n");
+}
+
+function extractShellContentText(item: TimelineToolCallItemDto): string {
+  return item.content
+    .flatMap((entry) => (entry.type === "content" && entry.content.type === "text" ? [entry.content.text] : []))
+    .join("\n");
+}
+
+/** 仅在确认是命令执行类工具且能解析出命令行时返回摘要，避免无谓地拼接大段输出。 */
+function extractShellSummary(item: TimelineToolCallItemDto): string | undefined {
+  if (!isShellToolCall(item) || extractShellCommand(item) === undefined) return undefined;
+  const record = readRecord(item.rawInput);
+  return record !== undefined ? pickStringField(record, SHELL_SUMMARY_KEYS) : undefined;
+}
+
+/** 命令执行类工具的 shell 视图；无法从输入中解析出命令行时返回 undefined，回退到通用渲染。 */
+function extractShellCommandView(item: TimelineToolCallItemDto): ShellCommandView | undefined {
+  if (!isShellToolCall(item)) return undefined;
+  const command = extractShellCommand(item);
+  if (command === undefined) return undefined;
+
+  const contentText = normalizeShellText(extractShellContentText(item));
+  const output = contentText.length > 0 ? contentText : normalizeShellText(rawOutputText(item.rawOutput));
+  const record = readRecord(item.rawInput);
+
+  return {
+    command,
+    output,
+    summary: record !== undefined ? pickStringField(record, SHELL_SUMMARY_KEYS) : undefined,
+  };
+}
+
 function isToolActive(status: string | null): boolean {
   return status === "in_progress" || status === "pending";
 }
@@ -137,7 +238,12 @@ function formatToolVerbAndDetail(
   const name = item.name?.trim();
   const title = item.title?.trim();
   const kind = item.kind?.trim();
+  const summary = extractShellSummary(item);
 
+  // 命令执行类工具优先在右侧展示 Agent 给出的 toolSummary，命令本体放到展开后的卡片里。
+  if (summary !== undefined) {
+    return { verb: name || title || kind || ctx.t("timeline.tool.default"), detail: summary };
+  }
   if (name && title && name !== title) {
     return { verb: name, detail: title };
   }
@@ -286,6 +392,18 @@ function ToolCallItem(props: { item: TimelineToolCallItemDto; session: () => Mou
   const failed = () => isToolFailed(props.item.status);
   const active = () => isToolActive(props.item.status);
   const errorText = createMemo(() => extractToolErrorText(props.item));
+  const shellView = createMemo(() => extractShellCommandView(props.item));
+
+  // 失败信息已包含在 shell 卡片输出里时不再重复展示错误卡片。
+  const bodyErrorText = createMemo(() => {
+    const message = errorText();
+    if (message === undefined) return undefined;
+    const view = shellView();
+    if (view === undefined) return message;
+    return view.output.includes(normalizeShellText(message)) ? undefined : message;
+  });
+
+  const showErrorCard = createMemo(() => failed() && (shellView() === undefined || bodyErrorText() !== undefined));
 
   const contentBlocks = createMemo(() =>
     props.item.content
@@ -335,6 +453,7 @@ function ToolCallItem(props: { item: TimelineToolCallItemDto; session: () => Mou
 
   const hasDetails = createMemo(
     () =>
+      shellView() !== undefined ||
       props.item.locations.length > 0 ||
       formattedInput() !== undefined ||
       diffs().length > 0 ||
@@ -405,11 +524,11 @@ function ToolCallItem(props: { item: TimelineToolCallItemDto; session: () => Mou
       </button>
 
       <Show when={expanded() && hasDetails()}>
-        <div class="acp-tl-rail acp-tl-tool-body">
-          <Show when={failed()}>
+        <div class="acp-tl-tool-body" classList={{ "acp-tl-rail": shellView() === undefined }}>
+          <Show when={showErrorCard()}>
             <div class="acp-tl-error-card" role="alert">
               <div class="acp-tl-error-card-title">{ctx.t("timeline.tool.error")}</div>
-              <Show when={errorText()}>
+              <Show when={bodyErrorText()}>
                 {(message: () => string) => (
                   <pre class="acp-tl-error-card-body" dir="auto">
                     {message()}
@@ -443,13 +562,20 @@ function ToolCallItem(props: { item: TimelineToolCallItemDto; session: () => Mou
             </div>
           </Show>
 
-          <Show when={formattedInput()}>
-            {(input: () => { content: string; language?: string }) => (
-              <div class="acp-tl-tool-section">
-                <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.input")}</div>
-                <ctx.ui.Code content={input().content} language={input().language} class="acp-tl-code" />
-              </div>
-            )}
+          <Show
+            when={shellView()}
+            fallback={
+              <Show when={formattedInput()}>
+                {(input: () => { content: string; language?: string }) => (
+                  <div class="acp-tl-tool-section">
+                    <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.input")}</div>
+                    <ctx.ui.Code content={input().content} language={input().language} class="acp-tl-code" />
+                  </div>
+                )}
+              </Show>
+            }
+          >
+            {(view: () => ShellCommandView) => <ShellCommandCard view={view()} />}
           </Show>
 
           <Show when={diffs().length > 0}>
@@ -476,11 +602,13 @@ function ToolCallItem(props: { item: TimelineToolCallItemDto; session: () => Mou
             </div>
           </Show>
 
-          <Show when={outputText().length > 0}>
-            <div class="acp-tl-tool-section">
-              <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.output")}</div>
-              <ctx.ui.Code content={outputText()} class="acp-tl-code" />
-            </div>
+          <Show when={shellView() === undefined}>
+            <Show when={outputText().length > 0}>
+              <div class="acp-tl-tool-section">
+                <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.output")}</div>
+                <ctx.ui.Code content={outputText()} class="acp-tl-code" />
+              </div>
+            </Show>
           </Show>
 
           <Show when={outputNonText().length > 0}>
@@ -489,15 +617,17 @@ function ToolCallItem(props: { item: TimelineToolCallItemDto; session: () => Mou
             </div>
           </Show>
 
-          <Show when={formattedRawOutput()}>
-            {(output: () => { content: string; language?: string }) => (
-              <div class="acp-tl-tool-section">
-                <Show when={outputText().length === 0}>
-                  <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.output")}</div>
-                </Show>
-                <ctx.ui.Code content={output().content} language={output().language} class="acp-tl-code" />
-              </div>
-            )}
+          <Show when={shellView() === undefined}>
+            <Show when={formattedRawOutput()}>
+              {(output: () => { content: string; language?: string }) => (
+                <div class="acp-tl-tool-section">
+                  <Show when={outputText().length === 0}>
+                    <div class="acp-tl-tool-section-label">{ctx.t("timeline.tool.output")}</div>
+                  </Show>
+                  <ctx.ui.Code content={output().content} language={output().language} class="acp-tl-code" />
+                </div>
+              )}
+            </Show>
           </Show>
 
           <Show when={props.item.terminals.length > 0}>
@@ -533,6 +663,73 @@ function ToolCallItem(props: { item: TimelineToolCallItemDto; session: () => Mou
           </Show>
         </div>
       </Show>
+    </div>
+  );
+}
+
+function ShellCopyButton(props: { text: string; label: string }) {
+  const ctx = usePlugin<typeof definition>();
+  const [copied, setCopied] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const label = () => (copied() ? ctx.t("timeline.shell.copied") : props.label);
+
+  onCleanup(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+
+  const copy = () => {
+    void ctx.system.copy(props.text);
+    setCopied(true);
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div class="acp-tl-shell-copy">
+      <ctx.ui.Tooltip value={label()} placement="top">
+        <ctx.ui.IconButton
+          icon={copied() ? "check" : "copy"}
+          size="small"
+          variant="ghost-muted"
+          label={label()}
+          onClick={copy}
+        />
+      </ctx.ui.Tooltip>
+    </div>
+  );
+}
+
+/** 与宿主原生 shell 卡片一致：命令区在上、输出区在下，共用一个滚动区，每区各有一个复制按钮。 */
+function ShellCommandCard(props: { view: ShellCommandView }) {
+  const ctx = usePlugin<typeof definition>();
+
+  return (
+    <div class="acp-tl-shell" dir="ltr">
+      <div
+        class="acp-tl-shell-scroll"
+        data-scrollable
+        tabIndex={-1}
+        role="region"
+        aria-label={ctx.t("timeline.shell.scrollLabel")}
+      >
+        <Show when={props.view.command.length > 0}>
+          <div class="acp-tl-shell-section acp-tl-shell-command">
+            <ShellCopyButton text={props.view.command} label={ctx.t("timeline.shell.copyCommand")} />
+            <pre class="acp-tl-shell-pre">
+              <code>{props.view.command}</code>
+            </pre>
+          </div>
+        </Show>
+        <Show when={props.view.output.length > 0}>
+          <div class="acp-tl-shell-section acp-tl-shell-result">
+            <ShellCopyButton text={props.view.output} label={ctx.t("timeline.shell.copyOutput")} />
+            <pre class="acp-tl-shell-pre">
+              <code>{props.view.output}</code>
+            </pre>
+          </div>
+        </Show>
+      </div>
     </div>
   );
 }

@@ -1120,6 +1120,116 @@
   overflow: auto;
 }
 
+/* Shell 卡片对齐宿主 ConsoleOutput：命令区在上、输出区在下，共用一个滚动区，复制按钮悬浮显现。 */
+
+.acp-tl-shell {
+  width: 100%;
+  min-width: 0;
+  direction: ltr;
+  unicode-bidi: isolate;
+  border: 0.5px solid var(--v2-border-border-base);
+  border-radius: 6px;
+  background: var(--v2-background-bg-base);
+  overflow: hidden;
+}
+
+.acp-tl-shell-scroll {
+  max-height: 240px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.acp-tl-shell-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.acp-tl-shell-scroll:focus-visible {
+  outline: none;
+}
+
+.acp-tl-shell-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.acp-tl-shell-command {
+  --acp-shell-section-bg: var(--v2-background-bg-base);
+  background: var(--acp-shell-section-bg);
+  color: var(--v2-text-text-base);
+}
+
+.acp-tl-shell-result {
+  --acp-shell-section-bg: var(--v2-background-bg-layer-01);
+  border-block-start: 0.5px solid var(--v2-border-border-base);
+  background: var(--acp-shell-section-bg);
+  color: var(--v2-text-text-muted);
+}
+
+.acp-tl-shell-result:first-child {
+  border-block-start: 0;
+}
+
+.acp-tl-shell-pre,
+.acp-tl-shell-copy {
+  grid-area: 1 / 1;
+}
+
+.acp-tl-shell-pre {
+  margin: 0;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.acp-tl-shell-pre code {
+  display: block;
+  font-family: var(--v2-font-family-code);
+  font-size: 13px;
+  font-weight: 440;
+  line-height: var(--line-height-base);
+  letter-spacing: -0.04px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.acp-tl-shell-copy {
+  position: sticky;
+  top: 4px;
+  z-index: 1;
+  justify-self: end;
+  align-self: start;
+  margin: 4px;
+  transition: opacity 120ms ease-out;
+}
+
+/* 与宿主一致：只有支持 hover 的设备才隐藏复制按钮，触屏上常驻可点。 */
+@media (hover: hover) {
+  .acp-tl-shell-copy {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .acp-tl-shell:hover .acp-tl-shell-copy,
+  .acp-tl-shell:focus-within .acp-tl-shell-copy {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* 纯透明的 ghost 按钮需要一块与所在分区同色的背景，向左、上、下渐隐，避免遮住换行后的文字。 */
+.acp-tl-shell-copy::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -4px -4px -8px -24px;
+  background: var(--acp-shell-section-bg);
+  mask-image:
+    linear-gradient(to right, transparent, #000 24px),
+    linear-gradient(transparent, #000 8px, #000 calc(100% - 8px), transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+
 .acp-tl-diffs {
   display: flex;
   flex-direction: column;
@@ -1338,7 +1448,8 @@
   .acp-task-row,
   .acp-tl-user,
   .acp-tl-location-chip,
-  .acp-tl-trigger-chevron {
+  .acp-tl-trigger-chevron,
+  .acp-tl-shell-copy {
     transition: none;
   }
 }

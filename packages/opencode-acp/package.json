@@ -34,8 +34,8 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@kobalte/core": "0.13.13",
     "@opencode/client": "catalog:",
+    "@saltfishpr/opencode-shared-gui": "workspace:*",
     "@types/node": "catalog:",
     "solid-js": "catalog:",
     "typescript": "catalog:",

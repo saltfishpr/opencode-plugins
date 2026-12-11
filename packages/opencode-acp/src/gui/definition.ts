@@ -21,11 +21,7 @@ export const definition = Plugin.define({
     en: {
       title: "ACP",
       description: "Manage the ACP agents that run on the selected server.",
-      server: "Server",
       thisComputer: "This computer",
-      manageServers: "Manage servers…",
-      unreachable: "Unreachable",
-      serverIncompatible: "Incompatible",
       loading: "Loading ACP settings…",
       offline: "Server is offline. Reconnect to manage its ACP agents.",
       incompatible: "This server version is incompatible with OpenCode Desktop.",
@@ -168,11 +164,7 @@ export const definition = Plugin.define({
     zh: {
       title: "ACP",
       description: "管理在所选服务器上运行的 ACP agent。",
-      server: "服务器",
       thisComputer: "此电脑",
-      manageServers: "管理服务器…",
-      unreachable: "无法连接",
-      serverIncompatible: "版本不兼容",
       loading: "正在加载 ACP 设置…",
       offline: "服务器已离线。重新连接后可管理 ACP agent。",
       incompatible: "此服务器版本与 OpenCode Desktop 不兼容。",

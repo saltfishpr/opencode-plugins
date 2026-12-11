@@ -1,4 +1,5 @@
 import { usePlugin, type ServerRef } from "@opencode/plugin/gui";
+import { ServerSwitcher, type ServerSelection } from "@saltfishpr/opencode-shared-gui";
 import {
   For,
   Show,
@@ -24,10 +25,8 @@ import {
 } from "../../rpc.js";
 import { definition } from "../definition.js";
 import { retryUnavailable } from "../shared/location.js";
-import { ServerSwitcher } from "../shared/server-switcher.js";
 import { AgentForm } from "./agent-form.js";
 import { AgentRow, type AgentProbeUiState } from "./agent-row.js";
-import { chooseServer, resolveServerID } from "./server-selection.js";
 
 const MAX_CONCURRENT_PROBES = 3;
 const RPC_PROBE_TIMEOUT_MS = 55_000;
@@ -87,11 +86,11 @@ function SettingsList(props: { children: JSX.Element }) {
   );
 }
 
-export function Settings() {
+export function Settings(props: { servers: ServerSelection }) {
   const ctx = usePlugin<typeof definition>();
-  const serverIDs = () => ctx.servers.list();
-  const selectedID = createMemo(() => resolveServerID(ctx, serverIDs()));
-  const selected = () => ctx.servers.get(selectedID() ?? "");
+  const serverIDs = () => props.servers.ids();
+  const selectedID = () => props.servers.selectedID();
+  const selected = () => props.servers.selected();
   // Keep the same object while the server and client are unchanged, so the resource below does not refetch on render.
   const connection = createMemo<Connection | undefined>((previous) => {
     const server = selected();
@@ -407,16 +406,14 @@ export function Settings() {
       title={ctx.t("title")}
       description={ctx.t("description")}
       actions={
-        <Show when={serverIDs().length > 1}>
-          <ServerSwitcher
-            ids={serverIDs()}
-            selected={selectedID()}
-            onSelect={(id) => {
-              chooseServer(ctx, id);
-              setActionError(undefined);
-            }}
-          />
-        </Show>
+        <ServerSwitcher
+          ids={serverIDs()}
+          selected={selectedID()}
+          onSelect={(id) => {
+            props.servers.select(id);
+            setActionError(undefined);
+          }}
+        />
       }
     >
       <section class="settings-section acp-agents" aria-label={ctx.t("agents")}>

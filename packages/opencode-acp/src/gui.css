@@ -1,17 +1,3 @@
-.acp-server-switcher[data-component="button-v2"] {
-  max-width: min(240px, calc(100vw - 48px));
-  min-width: 0;
-  padding-inline: 6px;
-}
-
-.acp-server-label {
-  flex-shrink: 0;
-  color: var(--v2-text-text-muted);
-  font-weight: 440;
-  white-space: nowrap;
-}
-
-.acp-server-name,
 .acp-agent-name,
 .acp-agent-command {
   display: block;
@@ -19,62 +5,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.acp-server-chevron {
-  flex-shrink: 0;
-  color: var(--v2-icon-icon-muted);
-}
-
-.acp-server-dot {
-  display: grid;
-  flex: 0 0 16px;
-  width: 16px;
-  place-items: center;
-  color: var(--icon-critical-base);
-}
-
-.acp-server-dot[data-status="online"] {
-  color: var(--icon-success-base);
-}
-
-.acp-server-dot[data-status="incompatible"] {
-  color: var(--v2-state-fg-warning);
-}
-
-.acp-server-dot::before {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: currentColor;
-  content: "";
-}
-
-.acp-server-menu[data-component="menu-v2-content"] {
-  min-width: min(220px, calc(100vw - 32px));
-  max-width: min(320px, calc(100vw - 32px));
-  max-height: var(--kb-popper-content-available-height);
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-
-.acp-server-menu [data-component="menu-v2-item"] {
-  padding-inline-start: 8px;
-}
-
-.acp-server-option {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-}
-
-.acp-server-status {
-  flex-shrink: 0;
-  color: var(--v2-text-text-muted);
-  font-size: 12px;
 }
 
 .acp-agents-heading {

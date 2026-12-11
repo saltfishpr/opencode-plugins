@@ -4,5 +4,6 @@
   "baseBranch": "master",
   "updateInternalDependencies": "patch",
   "fixed": [],
-  "linked": []
+  "linked": [],
+  "ignore": ["@saltfishpr/opencode-shared-gui"]
 }

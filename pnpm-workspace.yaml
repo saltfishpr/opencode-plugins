@@ -1,7 +1,9 @@
 packages:
   - packages/*
+  - shared/*
 
 catalog:
+  "@kobalte/core": 0.13.13
   "@opencode/client": 2.5.0
   "@opencode/plugin": 2.5.0
   "@opentui/core": 0.8.4

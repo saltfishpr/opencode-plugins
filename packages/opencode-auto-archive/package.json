@@ -33,6 +33,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@saltfishpr/opencode-shared-gui": "workspace:*",
     "@types/node": "catalog:",
     "solid-js": "catalog:",
     "typescript": "catalog:",

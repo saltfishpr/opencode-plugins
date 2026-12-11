@@ -5,8 +5,6 @@ export const definition = Plugin.define({
     en: {
       title: "Auto Archive",
       description: "Archive sessions automatically after a period without activity.",
-      server: "Server",
-      thisComputer: "This computer",
       loading: "Loading auto archive settings…",
       rules: "Archive rule",
       enabled: "Archive idle sessions automatically",
@@ -49,8 +47,6 @@ export const definition = Plugin.define({
     zh: {
       title: "自动归档",
       description: "会话闲置一段时间后自动归档。",
-      server: "服务器",
-      thisComputer: "此电脑",
       loading: "正在加载自动归档设置…",
       rules: "归档规则",
       enabled: "自动归档闲置会话",

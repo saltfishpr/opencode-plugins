@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    '@kobalte/core':
+      specifier: 0.13.13
+      version: 0.13.13
     '@opencode/client':
       specifier: 2.5.0
       version: 2.5.0
@@ -66,12 +69,12 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
-      '@kobalte/core':
-        specifier: 0.13.13
-        version: 0.13.13(solid-js@1.9.20)
       '@opencode/client':
         specifier: 'catalog:'
         version: 2.5.0(effect@4.1.0)(solid-js@1.9.20)
+      '@saltfishpr/opencode-shared-gui':
+        specifier: workspace:*
+        version: link:../../shared/gui
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
@@ -97,6 +100,9 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
+      '@saltfishpr/opencode-shared-gui':
+        specifier: workspace:*
+        version: link:../../shared/gui
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
@@ -262,6 +268,28 @@ importers:
       vite-plugin-solid:
         specifier: 'catalog:'
         version: 2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+
+  shared/gui:
+    dependencies:
+      '@kobalte/core':
+        specifier: 'catalog:'
+        version: 0.13.13(solid-js@1.9.20)
+    devDependencies:
+      '@opencode/plugin':
+        specifier: 'catalog:'
+        version: 2.5.0(@opentui/core@0.8.4(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.4(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1)))(vite@7.3.8(@types/node@22.20.7)(yaml@2.9.1))
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.7
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.20
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vite:
+        specifier: 'catalog:'
+        version: 7.3.8(@types/node@22.20.7)(yaml@2.9.1)
 
 packages:
 

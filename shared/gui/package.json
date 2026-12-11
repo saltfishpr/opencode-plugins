@@ -1,0 +1,26 @@
+{
+  "name": "@saltfishpr/opencode-shared-gui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared Desktop GUI components for this repository's OpenCode plugins.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@kobalte/core": "catalog:"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "catalog:",
+    "@types/node": "catalog:",
+    "solid-js": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

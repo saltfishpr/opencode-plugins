@@ -31,6 +31,7 @@ pnpm --filter @saltfishpr/<包名> dev
 - **对齐官方排版与交互**：按钮尺寸、padding、间距、弹窗滚动区、悬停与选中高亮状态直接参照官方对应组件实现。
 - **遵循插槽顺序**：向 `session.header` 等宿主 Slot 挂载入口时，先核对官方内置项的 `order`（例如内置 Context 用量与“摘要”的排序），避免破坏宿主布局。
 - **国际化与文案**：语言键使用 `en` 和 `zh`（宿主按精确键匹配，不要用 `zh-CN`），用户可见文案统一通过 `ctx.t` 获取。
+- **复用共享组件**：按服务器维度生效的配置页直接使用 `shared/gui`（`@saltfishpr/opencode-shared-gui`）的 `createServerSelection` 与 `ServerSwitcher`，不要各自实现服务器解析顺序或下拉样式。
 
 ## OpenCode Desktop 官方源码位置
 

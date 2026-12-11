@@ -1,0 +1,76 @@
+.oc-server-switcher[data-component="button-v2"] {
+  max-width: min(240px, calc(100vw - 48px));
+  min-width: 0;
+  padding-inline: 6px;
+}
+
+.oc-server-label {
+  flex-shrink: 0;
+  color: var(--v2-text-text-muted);
+  font-weight: 440;
+  white-space: nowrap;
+}
+
+.oc-server-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-server-chevron {
+  flex-shrink: 0;
+  color: var(--v2-icon-icon-muted);
+}
+
+.oc-server-dot {
+  display: grid;
+  flex: 0 0 16px;
+  width: 16px;
+  place-items: center;
+  color: var(--icon-critical-base);
+}
+
+.oc-server-dot[data-status="online"] {
+  color: var(--icon-success-base);
+}
+
+.oc-server-dot[data-status="incompatible"] {
+  color: var(--v2-state-fg-warning);
+}
+
+.oc-server-dot::before {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.oc-server-menu[data-component="menu-v2-content"] {
+  min-width: min(220px, calc(100vw - 32px));
+  max-width: min(320px, calc(100vw - 32px));
+  max-height: var(--kb-popper-content-available-height);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.oc-server-menu [data-component="menu-v2-item"] {
+  padding-inline-start: 8px;
+}
+
+.oc-server-option {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.oc-server-status {
+  flex-shrink: 0;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+}

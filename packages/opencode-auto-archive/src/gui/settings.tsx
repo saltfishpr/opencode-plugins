@@ -1,4 +1,5 @@
 import { usePlugin, type ServerRef } from "@opencode/plugin/gui";
+import { ServerSwitcher, type ServerSelection } from "@saltfishpr/opencode-shared-gui";
 import { Show, createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js";
 import { AutoArchiveRpc, type MutationResult, type SettingsView } from "../rpc.js";
 import { definition } from "./definition.js";
@@ -10,18 +11,11 @@ type Connection = { id: string; client: ServerRef["client"] };
 type LoadError = "unavailable" | "updatePlugin" | "loadFailed";
 type LoadResult = { connection: Connection; settings: SettingsView } | { connection: Connection; error: LoadError };
 
-export function Settings() {
+export function Settings(props: { servers: ServerSelection }) {
   const ctx = usePlugin<typeof definition>();
-  const serverIDs = () => ctx.servers.list();
-
-  const [chosen, setChosen] = createSignal<string>();
-  const selectedID = () => {
-    const ids = serverIDs();
-    const wanted = chosen();
-    if (wanted !== undefined && ids.includes(wanted)) return wanted;
-    return ids.find((id) => ctx.servers.get(id)?.local) ?? ids[0];
-  };
-  const selected = () => ctx.servers.get(selectedID() ?? "");
+  const serverIDs = () => props.servers.ids();
+  const selectedID = () => props.servers.selectedID();
+  const selected = () => props.servers.selected();
 
   // Keep the same object while the server and client are unchanged, so the resource below does not refetch on render.
   const connection = createMemo<Connection | undefined>((previous) => {
@@ -92,8 +86,6 @@ export function Settings() {
 
   const formatTime = (value: number) =>
     new Intl.DateTimeFormat(ctx.locale.locale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
-
-  const serverLabel = (server: ServerRef) => (server.local ? `${server.name} · ${ctx.t("thisComputer")}` : server.name);
 
   function statusMessage(): string | undefined {
     const server = selected();
@@ -232,20 +224,14 @@ export function Settings() {
       title={ctx.t("title")}
       description={ctx.t("description")}
       actions={
-        <Show when={serverIDs().length > 1}>
-          <ctx.ui.Select
-            label={ctx.t("server")}
-            options={serverIDs().map((id) => {
-              const server = ctx.servers.get(id);
-              return { value: id, label: server ? serverLabel(server) : id };
-            })}
-            value={selectedID()}
-            onChange={(id) => {
-              setChosen(id);
-              setActionError(undefined);
-            }}
-          />
-        </Show>
+        <ServerSwitcher
+          ids={serverIDs()}
+          selected={selectedID()}
+          onSelect={(id) => {
+            props.servers.select(id);
+            setActionError(undefined);
+          }}
+        />
       }
     >
       <ctx.ui.SettingsSection title={ctx.t("rules")}>

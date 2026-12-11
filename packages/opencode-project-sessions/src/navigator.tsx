@@ -5,6 +5,15 @@ import { Session, type SessionAction } from "./components/Session";
 import { createNavigatorData } from "./data";
 import { groupSessions, pathKey, sessionActivityTime, type Entry, type ProjectGroup, type Snapshot } from "./model";
 
+function isSessionNotFound(cause: unknown) {
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "_tag" in cause &&
+    (cause as { _tag?: string })._tag === "SessionNotFoundError"
+  );
+}
+
 export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Snapshot>; close(): void }) {
   const ctx = props.ctx;
   const ui = ctx.ui;
@@ -23,7 +32,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   const [opening, setOpening] = createSignal<string>();
   const [changing, setChanging] = createSignal<{
     key: string;
-    action: SessionAction | "remove";
+    action: SessionAction | "remove" | "deleteProject";
   }>();
   const [confirming, setConfirming] = createSignal(false);
   const actionsDisabled = () => !!opening() || !!changing();
@@ -390,6 +399,82 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
     }
   };
 
+  const deleteProject = async (group: ProjectGroup) => {
+    if (opening() || changing()) return;
+    setChanging({ key: group.key, action: "deleteProject" });
+    setError(undefined);
+    try {
+      if (
+        !(await confirm({
+          title: ctx.t("deleteProjectTitle"),
+          description: ctx.t("deleteProjectDescription", { name: group.name }),
+          confirm: ctx.t("deleteProject"),
+          cancel: ctx.t("cancel"),
+          danger: true,
+        })) ||
+        controller.signal.aborted
+      )
+        return;
+      const server = ctx.servers.get(group.server);
+      if (!server?.connected || !server.compatible) throw new Error("Server unavailable");
+      const request = () => ({ signal: AbortSignal.timeout(15_000) });
+      const snapshots = data.snapshots();
+      const findProject = (projects: Snapshot["projects"]) =>
+        projects.find((project) => project.id !== "global" && pathKey(project.canonical) === pathKey(group.directory))
+          ?.id;
+      let projectID = findProject(snapshots[group.server]?.projects ?? []);
+      if (!projectID) projectID = findProject(await server.client.project.list({ archived: true }, request()));
+      const filter = projectID ? { project: projectID } : { directory: group.directory };
+      const listRoots = async (archived: boolean) => {
+        const ids: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await server.client.session.list(
+            { ...filter, parentID: null, archived, limit: 200, order: "desc", cursor },
+            request(),
+          );
+          for (const session of page.data) ids.push(session.id);
+          cursor = page.cursor.next ?? undefined;
+        } while (cursor);
+        return ids;
+      };
+      const ids = [...new Set([...(await listRoots(false)), ...(await listRoots(true))])];
+      let failed = false;
+      for (const id of ids) {
+        try {
+          await server.client.session.remove({ sessionID: id }, request());
+        } catch (cause) {
+          if (!isSessionNotFound(cause)) {
+            failed = true;
+            continue;
+          }
+        }
+        data.remove(group.server, id);
+      }
+      if (failed) throw new Error("Session deletion failed");
+      if (projectID) {
+        const root = pathKey(group.directory);
+        const worktrees = await server.client.worktree.list({ projectID }, request());
+        for (const worktree of worktrees) {
+          if (!worktree.strategy || pathKey(worktree.directory) === root) continue;
+          await server.client.worktree.remove({ projectID, directory: worktree.directory, force: true }, request());
+        }
+      }
+      ctx.stores.removedProjects.update((draft) => {
+        delete draft[group.key];
+      });
+      prefs.update((draft) => {
+        delete draft.expanded[group.key];
+        delete draft.limits[group.key];
+        delete draft.scroll[group.key];
+      });
+    } catch {
+      if (!controller.signal.aborted) setError({ key: group.key, message: ctx.t("deleteProjectFailed") });
+    } finally {
+      if (!controller.signal.aborted) setChanging(undefined);
+    }
+  };
+
   const onKeyDown = (event: KeyboardEvent) => {
     beginBrowsing();
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -596,12 +681,15 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
                     })()}
                     creating={opening() === key}
                     removing={changing()?.key === key}
+                    deleting={changing()?.key === key && changing()?.action === "deleteProject"}
                     actionsDisabled={actionsDisabled()}
                     createDisabled={remoteActionsDisabled(group().server)}
+                    deleteDisabled={remoteActionsDisabled(group().server)}
                     onToggle={() => toggle(key)}
                     onCreate={() => void open(group())}
                     onRemove={() => void removeProject(group())}
                     onRestore={() => restoreProject(group())}
+                    onDelete={() => void deleteProject(group())}
                     onMore={() =>
                       prefs.update((draft) => {
                         draft.limits[key] = (draft.limits[key] ?? 8) + 8;
@@ -619,7 +707,8 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
                         opening={opening() === entryKey}
                         changing={(() => {
                           const change = changing();
-                          if (change?.key === entryKey && change.action !== "remove") return change.action;
+                          if (change?.key === entryKey && (change.action === "archive" || change.action === "delete"))
+                            return change.action;
                         })()}
                         actionsDisabled={remoteActionsDisabled(entry().server)}
                         status={status(entry())}

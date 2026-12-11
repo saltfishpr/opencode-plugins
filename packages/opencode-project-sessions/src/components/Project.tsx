@@ -13,12 +13,15 @@ export function Project(props: {
   serverName?: string;
   creating: boolean;
   removing: boolean;
+  deleting: boolean;
   actionsDisabled: boolean;
   createDisabled: boolean;
+  deleteDisabled: boolean;
   onToggle(): void;
   onCreate(): void;
   onRemove(): void;
   onRestore(): void;
+  onDelete(): void;
   onMore(): void;
   renderSession(entry: () => Entry, key: string): JSX.Element;
 }) {
@@ -92,6 +95,14 @@ export function Project(props: {
               variant="ghost-muted"
               disabled={props.actionsDisabled}
               onClick={() => props.onRestore()}
+            />
+            <ui.IconButton
+              icon="trash"
+              label={props.ctx.t("deleteProject")}
+              variant="ghost-muted"
+              busy={props.deleting}
+              disabled={props.deleteDisabled}
+              onClick={() => props.onDelete()}
             />
           </Show>
         </div>

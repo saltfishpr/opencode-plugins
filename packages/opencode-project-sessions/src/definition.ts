@@ -31,6 +31,12 @@ export const definition = Plugin.define({
       remove: "Remove",
       cancel: "Cancel",
       removeProjectFailed: "Could not remove this project. Please retry.",
+      deleteProject: "Delete project permanently",
+      deleteProjectTitle: "Delete project permanently?",
+      deleteProjectDescription:
+        'Permanently delete every session in "{{name}}" and force-remove all of this project\'s worktrees? Uncommitted changes in those worktrees will be lost. This cannot be undone.',
+      deleteProjectFailed:
+        "Could not delete this project completely. Some sessions or worktrees may remain. Please retry.",
       archive: "Archive session",
       archiveFailed: "Could not archive this session. Please retry.",
       delete: "Delete session",
@@ -77,6 +83,11 @@ export const definition = Plugin.define({
       remove: "移除",
       cancel: "取消",
       removeProjectFailed: "无法移除此项目，请重试。",
+      deleteProject: "永久删除项目",
+      deleteProjectTitle: "永久删除项目？",
+      deleteProjectDescription:
+        "确定永久删除项目“{{name}}”下的所有会话，并强制删除该项目的所有 worktree？worktree 中未提交的改动也会丢失。此操作无法撤销。",
+      deleteProjectFailed: "无法完整删除此项目，部分会话或 worktree 可能仍然存在，请重试。",
       archive: "归档会话",
       archiveFailed: "无法归档此会话，请重试。",
       delete: "删除会话",

@@ -32,6 +32,11 @@ jobs:
         run: |
           ready=true
           for dir in packages/*; do
+            private=$(node -p "require('./$dir/package.json').private === true")
+            if [ "$private" = "true" ]; then
+              echo "::notice::$dir is private; skipping the bootstrap check."
+              continue
+            fi
             name=$(node -p "require('./$dir/package.json').name")
             if ! npm view "$name" version >/dev/null 2>&1; then
               echo "::notice::$name is not published yet; skipping the release step."

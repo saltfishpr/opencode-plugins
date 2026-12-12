@@ -1,6 +1,6 @@
 {
   "name": "@saltfishpr/opencode-deepseek-websearch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "OpenCode plugin that connects the built-in websearch tool to the DeepSeek Search API.",
   "license": "MIT",

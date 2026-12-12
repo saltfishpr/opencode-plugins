@@ -1,4 +1,5 @@
 import { Plugin, type Credential } from "@opencode/plugin";
+
 import { providers } from "./providers";
 import { Quota } from "./rpc";
 import type { UsageRequest } from "./types";

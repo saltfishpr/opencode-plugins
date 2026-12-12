@@ -1,8 +1,8 @@
+import { createKeyed, Plugin, Slot, Store, Style } from "@opencode/plugin/gui";
 import { Schema } from "effect";
 import { createMemo, createSignal, onCleanup, Show } from "solid-js";
-import { createKeyed, Plugin, Slot, Store, Style } from "@opencode/plugin/gui";
-import { Quota } from "./rpc";
-import type { Balance, QuotaSnapshot } from "./rpc";
+
+import { Quota, type Balance, type QuotaSnapshot } from "./rpc";
 
 const Selection = Schema.Struct({
   window: Schema.optionalKey(Schema.String),

@@ -1,5 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
+
 import { LOG_LEVELS } from "./log.js";
 
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;

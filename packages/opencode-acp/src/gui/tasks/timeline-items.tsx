@@ -1,5 +1,6 @@
 import { usePlugin, type IconName, type MountedSession } from "@opencode/plugin/gui";
-import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup } from "solid-js";
+import { createMemo, createSignal, For, Index, Match, onCleanup, Show, Switch } from "solid-js";
+
 import type {
   ContentBlockDto,
   DiffDto,

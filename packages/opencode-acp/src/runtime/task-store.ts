@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import { z } from "zod";
+
 import { logWarn } from "../log.js";
 import { isTaskActive, TaskStatusSchema, UsageSummarySchema, type TaskSummary } from "../rpc.js";
 

@@ -1,6 +1,7 @@
 import { createKeyed, type MountedSession } from "@opencode/plugin/gui";
 import { batch, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+
 import {
   AcpRpc,
   isTaskActive,

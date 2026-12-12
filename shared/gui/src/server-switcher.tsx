@@ -1,6 +1,7 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { Style, usePlugin, type ServerRef } from "@opencode/plugin/gui";
 import { For, Show } from "solid-js";
+
 import css from "./server-switcher.css?inline";
 
 /** The copy the switcher shows; override any entry when a page words it differently. */

@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin";
+
 import { PLUGIN_ID } from "./config.js";
 import { AutoArchiveRpc } from "./rpc.js";
 import { AutoArchiveServer } from "./server.js";

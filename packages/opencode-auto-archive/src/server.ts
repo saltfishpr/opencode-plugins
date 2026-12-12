@@ -1,4 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
+
 import { archiveCandidates, collectIdleCandidates, DAY_MS } from "./archive.js";
 import {
   DEFAULT_IDLE_DAYS,

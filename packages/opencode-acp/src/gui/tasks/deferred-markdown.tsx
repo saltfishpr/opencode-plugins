@@ -1,5 +1,6 @@
 import { usePlugin } from "@opencode/plugin/gui";
-import { For, createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, untrack } from "solid-js";
+
 import type { definition } from "../definition.js";
 
 interface MarkdownContainer {

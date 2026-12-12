@@ -8,6 +8,7 @@ import {
   type SessionScreen,
 } from "@opencode/plugin/gui";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+
 import { isTaskActive, type TaskSummary } from "../../rpc.js";
 import type { definition, GuiContext } from "../definition.js";
 import {

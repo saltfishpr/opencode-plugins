@@ -2,7 +2,8 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { SpeedTracker, displayRate, type SpeedSnapshot } from "./speed";
+
+import { displayRate, SpeedTracker, type SpeedSnapshot } from "./speed";
 
 // Feeds every server event through one tracker and publishes per-session
 // snapshots into a Solid store; slot renders read the store reactively.

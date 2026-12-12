@@ -1,5 +1,5 @@
-import { createEffect, createSignal } from "solid-js";
 import type { Context, ServerRef } from "@opencode/plugin/gui";
+import { createEffect, createSignal } from "solid-js";
 
 // The host resolves per-server settings pages as URL server → the server Settings opened from → local → first. Plugins
 // can read the URL and the mounted session but cannot write the route, so this selection follows the same order and

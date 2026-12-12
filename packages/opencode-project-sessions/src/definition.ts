@@ -1,5 +1,5 @@
-import { Schema } from "effect";
 import { Plugin, Store, type SetupContext } from "@opencode/plugin/gui";
+import { Schema } from "effect";
 
 export const definition = Plugin.define({
   stores: {

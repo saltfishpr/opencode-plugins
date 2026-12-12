@@ -1,5 +1,6 @@
 import { usePlugin } from "@opencode/plugin/gui";
-import { Index, Show, createSignal } from "solid-js";
+import { createSignal, Index, Show } from "solid-js";
+
 import { AGENT_ID, type AgentInput, type AgentView, type MutationResult } from "../../rpc.js";
 import { definition } from "../definition.js";
 

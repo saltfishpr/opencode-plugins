@@ -1,5 +1,4 @@
 import { Readable, Writable } from "node:stream";
-
 import type {
   AgentCapabilities,
   AuthMethod,

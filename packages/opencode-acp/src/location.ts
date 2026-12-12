@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
+
 import { delay, untilAbort } from "./async.js";
 import { logWarn } from "./log.js";
 import { AcpRpc } from "./rpc.js";

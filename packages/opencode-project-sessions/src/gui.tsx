@@ -1,8 +1,9 @@
 import { Command, Plugin, Slot, Style } from "@opencode/plugin/gui";
 import { onCleanup } from "solid-js";
+
 import { definition } from "./definition";
-import { Navigator } from "./navigator";
 import type { Snapshot } from "./model";
+import { Navigator } from "./navigator";
 import css from "./styles.css?inline";
 
 export default Plugin.define({

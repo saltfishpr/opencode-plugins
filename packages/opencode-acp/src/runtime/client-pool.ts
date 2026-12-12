@@ -1,6 +1,10 @@
-import { AcpClient } from "../acp/index.js";
+import {
+  AcpClient,
+  type HostContext,
+  type RequestPermissionOutcome,
+  type RequestPermissionRequest,
+} from "../acp/index.js";
 import type { AcpLogger } from "../acp/logger.js";
-import type { HostContext, RequestPermissionOutcome, RequestPermissionRequest } from "../acp/index.js";
 import type { AgentConfig } from "../config.js";
 import { logDebug, logError, logInfo, logWarn } from "../log.js";
 

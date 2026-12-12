@@ -1,9 +1,10 @@
-import type { Plugin } from "@opencode/plugin";
-import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Plugin } from "@opencode/plugin";
+import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
+
 import {
   AcpAuthRequiredError,
   AcpCancelledError,

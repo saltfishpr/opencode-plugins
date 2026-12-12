@@ -1,4 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
+
 import { ConfigSchema, EMPTY_CONFIG, type AgentConfig, type Config } from "./config.js";
 import { AcpLocation } from "./location.js";
 import { logError, logWarn, setLogLevel, type LogLevel } from "./log.js";

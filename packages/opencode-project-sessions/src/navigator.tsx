@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import type { NavigatorContext } from "./definition";
+
 import { Project } from "./components/Project";
 import { Session, type SessionAction } from "./components/Session";
 import { createNavigatorData } from "./data";
+import type { NavigatorContext } from "./definition";
 import { groupSessions, pathKey, sessionActivityTime, type Entry, type ProjectGroup, type Snapshot } from "./model";
 
 function isSessionNotFound(cause: unknown) {

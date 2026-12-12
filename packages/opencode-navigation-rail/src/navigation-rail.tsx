@@ -1,9 +1,10 @@
 import type { MountedSession } from "@opencode/plugin/gui";
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
+
 import type { RailLabel } from "./gui";
-import { mergeTurns, promptTurn, type Turn } from "./turns";
 import { findTimeline, jumpToTurn, readingTurns, type TimelineElements } from "./timeline";
+import { mergeTurns, promptTurn, type Turn } from "./turns";
 
 const minimumWidth = 720;
 

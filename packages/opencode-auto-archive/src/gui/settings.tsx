@@ -1,6 +1,7 @@
 import { usePlugin, type ServerRef } from "@opencode/plugin/gui";
 import { ServerSwitcher, type ServerSelection } from "@saltfishpr/opencode-shared-gui";
-import { Show, createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js";
+
 import { AutoArchiveRpc, type MutationResult, type SettingsView } from "../rpc.js";
 import { definition } from "./definition.js";
 import { retryUnavailable } from "./shared.js";

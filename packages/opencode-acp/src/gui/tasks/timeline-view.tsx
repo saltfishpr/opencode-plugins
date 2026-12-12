@@ -1,6 +1,7 @@
 import { usePlugin, type MountedSession } from "@opencode/plugin/gui";
-import { For, Show, createMemo, createRenderEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+
 import { isTaskActive, type TaskSummary, type TimelineItemDto, type UsageSummary } from "../../rpc.js";
 import type { definition } from "../definition.js";
 import {

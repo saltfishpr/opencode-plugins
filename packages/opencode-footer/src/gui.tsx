@@ -1,6 +1,7 @@
 import { createKeyed, Plugin, SettingsPage, Slot, Store, Style } from "@opencode/plugin/gui";
 import { Schema } from "effect";
 import { createMemo, createSignal, ErrorBoundary, For, Show, untrack } from "solid-js";
+
 import { Footer, FooterItem, type FooterRenderInput, type FooterSide, type FooterVisibility } from "./contract";
 import { Home } from "./home";
 import { main } from "./main";

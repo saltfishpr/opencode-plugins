@@ -1,6 +1,7 @@
+import type { SessionInfo } from "@opencode/client";
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { createStore } from "solid-js/store";
-import type { SessionInfo } from "@opencode/client";
+
 import type { NavigatorContext } from "./definition";
 import type { Snapshot } from "./model";
 

@@ -1,5 +1,5 @@
-import type { SessionCapabilities as UnstableSessionCapabilities } from "@agentclientprotocol/sdk/unstable";
 import type { AgentCapabilities, ClientCapabilities, McpServer, SystemPrompt } from "@agentclientprotocol/sdk";
+import type { SessionCapabilities as UnstableSessionCapabilities } from "@agentclientprotocol/sdk/unstable";
 
 import { AcpInvalidArgumentError, AcpInvalidHostError, AcpUnsupportedCapabilityError } from "./errors.js";
 import type { AcpHost } from "./types/public.js";

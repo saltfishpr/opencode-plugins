@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PermissionAsked, PermissionSource } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
+
 import type {
   HostContext,
   PermissionOption,

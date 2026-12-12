@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin";
+
 import { search } from "./search";
 import type { SearchOptions } from "./types";
 

@@ -1,4 +1,5 @@
 import { For, Show, type JSX } from "solid-js";
+
 import type { NavigatorContext } from "../definition";
 import type { Entry, ProjectGroup } from "../model";
 

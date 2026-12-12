@@ -1,18 +1,19 @@
 import { usePlugin, type ServerRef } from "@opencode/plugin/gui";
 import { ServerSwitcher, type ServerSelection } from "@saltfishpr/opencode-shared-gui";
 import {
-  For,
-  Show,
   createEffect,
   createMemo,
   createRenderEffect,
   createResource,
   createSignal,
+  For,
   onCleanup,
+  Show,
   untrack,
   type JSX,
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+
 import { LOG_LEVELS } from "../../log.js";
 import {
   AcpRpc,

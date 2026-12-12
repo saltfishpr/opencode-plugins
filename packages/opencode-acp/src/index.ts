@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin";
+
 import { PLUGIN_ID } from "./config.js";
 import { AcpLocation } from "./location.js";
 import { AcpServer } from "./server.js";

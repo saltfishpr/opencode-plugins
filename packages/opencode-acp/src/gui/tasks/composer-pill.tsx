@@ -1,5 +1,6 @@
 import { ComposerPill, usePlugin, type ComposerPillMenuProps } from "@opencode/plugin/gui";
-import { For, createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, For, onCleanup } from "solid-js";
+
 import type { TaskSummary } from "../../rpc.js";
 import type { definition, GuiContext } from "../definition.js";
 import { formatTaskElapsed, formatTaskStatus, formatTaskTitle, type AcpTaskStore } from "./task-store.js";

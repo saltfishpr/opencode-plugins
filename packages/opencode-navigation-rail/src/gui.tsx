@@ -1,5 +1,6 @@
 import { Plugin, Slot, Style } from "@opencode/plugin/gui";
 import { Show } from "solid-js";
+
 import { NavigationRail } from "./navigation-rail";
 import css from "./navigation-rail.css?inline";
 

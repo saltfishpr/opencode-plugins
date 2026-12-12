@@ -1,5 +1,6 @@
 import { usePlugin } from "@opencode/plugin/gui";
 import { For, Match, Show, Switch } from "solid-js";
+
 import type { AgentInfoSummary, AgentView, ProbedModelSummary } from "../../rpc.js";
 import { definition } from "../definition.js";
 

@@ -1,5 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
+
 import { MAX_IDLE_DAYS, MIN_IDLE_DAYS } from "./config.js";
 
 /** Optimistic-concurrency counter shared by every settings view. */

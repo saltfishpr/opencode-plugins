@@ -1,5 +1,5 @@
-import { Schema } from "effect";
 import { Ipc } from "@opencode/plugin/gui";
+import { Schema } from "effect";
 
 /**
  * Values a window cannot read on its own. The desktop app exposes no home directory to windows, and Node

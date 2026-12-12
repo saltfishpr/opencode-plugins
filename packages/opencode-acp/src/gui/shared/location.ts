@@ -1,4 +1,5 @@
 import type { Rpc } from "@opencode/plugin/rpc";
+
 import { delay } from "../../async.js";
 
 const BACKOFF_MS = [0, 100, 200, 400, 800, 1600] as const;

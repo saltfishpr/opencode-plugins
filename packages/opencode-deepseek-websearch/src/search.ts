@@ -1,4 +1,5 @@
 import type { WebSearch } from "@opencode/plugin";
+
 import { DeepSeekSearchResponseSchema, type SearchOptions } from "./types";
 
 const SEARCH_PATH = "/v1/tools/search";

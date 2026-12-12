@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import type { SessionContext } from "@opencode/plugin/promise/session";
 import { z } from "zod";
+
 import type { AgentConfig } from "../config.js";
 import type { AgentCatalogService, AgentProbeResult } from "./catalog.js";
 import type { TaskManager } from "./task-manager.js";

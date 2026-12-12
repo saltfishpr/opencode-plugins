@@ -1,4 +1,5 @@
 import type { Credential } from "@opencode/plugin";
+
 import type { QuotaData } from "./rpc";
 
 export interface UsageRequest {

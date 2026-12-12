@@ -1,5 +1,6 @@
 import { Plugin, SettingsPage, Style } from "@opencode/plugin/gui";
 import { createServerSelection } from "@saltfishpr/opencode-shared-gui";
+
 import css from "./gui.css?inline";
 import { definition } from "./gui/definition.js";
 import { Settings } from "./gui/settings/index.js";

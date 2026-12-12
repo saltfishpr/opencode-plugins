@@ -1,5 +1,37 @@
 # @saltfishpr/opencode-acp
 
+## 0.2.0
+
+### Minor Changes
+
+- f01eba0: Delegate tasks from an OpenCode session to external ACP agents in the background, and follow their progress in Desktop. The plugin uses the ACP Client SDK.
+
+  - Use `acp_agents` to list configured agents and probe available models and thinking levels on demand, with cached results.
+  - Use `acp_delegate` to start a background task. Pass its `task_id` to follow up or redirect a running task. Results return to the originating session. Stopping a task manually records the cancellation without starting a new turn.
+  - Bridge external ACP `session/request_permission` requests to OpenCode's native permission prompts with per-request isolation and automatic cancellation when tasks stop or sessions are deleted.
+  - Rebuild the Desktop ACP Settings page with multi-server switching, agent presets, masked environment variables, and log level controls.
+  - View or stop active tasks from the composer pill. Open **ACP tasks** in the side panel to switch between the task list and the live timeline in one tab. After a server restart, the panel can load past timelines from agents that support `session/load`.
+
+- 426deda: Automatically probe enabled ACP agents in **Settings › ACP** so availability, selectable models, and configuration errors are visible without starting a task.
+
+  - Add a `probeAgent` RPC backed by lightweight summary-mode probing with caching, in-flight deduplication, timeouts, and redacted error summaries.
+  - Display per-agent status (`Checking…`, `Ready`, `Failed`, `Disabled`), a hoverable/focusable model count tooltip listing available models and the default model, and inline error details with full-text tooltips.
+  - Add manual re-check actions in the section header, failed agent rows, and the agent action menu, with graceful fallback when connected to older servers.
+
+### Patch Changes
+
+- af95b28: Save oversized ACP task output to a temporary file on the OpenCode Server instead of truncating it inline. When the result body exceeds 16,000 UTF-16 code units, the background-result notification keeps a preview and reports the file path and total byte size.
+- 4191fe0: Keep the **Settings › ACP** page from blanking while its first settings read is pending. The page no longer reads the settings resource before it has resolved, so its sections and disabled controls render immediately instead of disappearing on the host's Suspense boundary; values fill in when the settings arrive.
+- 8089ec2: Render command tools in the ACP task timeline as a native-style shell card. Command calls show the agent's tool summary beside the tool name and, when expanded, only the command line and its output in one card with copy buttons, instead of the raw input and output payloads.
+- d181c36: Fix a flicker in the ACP task timeline that could briefly hide the end of a streaming reply while Markdown was rendering.
+- 39184cd: Show the ACP session context usage in the task detail header. The header displays the latest `used / size` token counts reported through `usage_update` and reveals the full numbers and cumulative cost in a tooltip. Usage is mirrored from the live session into the task record, so the value updates during a turn and stays visible after the task completes or the server restarts.
+- 968f281: Move the published plugins to OpenCode SDK 2.4.5. The plugin API used here is unchanged between 2.4.2 and 2.4.5, and the ACP package aligns `@ai-sdk/provider` to 3.0.19 to match the SDK.
+
+  Token Speed and Quota Monitor use icons added in 2.4.5, so their Desktop parts require OpenCode Desktop 2.4.5 or newer.
+
+- 2a0293c: Update the published plugins to OpenCode SDK 2.4.6. This release redesigns the artifact provider API around audiences, manifests, and receipts, and adds experimental endpoints for session context usage and the raw context index. OpenCode AI now uses `native` internally for provider metadata. Plugin model hooks still read `providerMetadata` and can set `native` to override it. The plugins require no API migration, and their minimum Desktop versions are unchanged.
+- 5fe4335: Update the published plugins to OpenCode SDK 2.5.0. The client adds experimental MCP App resource and tool calls, which these plugins do not use. This update requires no plugin API migration and does not raise the documented minimum Desktop versions.
+
 ## 0.1.1
 
 ### Patch Changes

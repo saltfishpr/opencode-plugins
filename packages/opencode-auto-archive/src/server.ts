@@ -109,14 +109,12 @@ export class AutoArchiveServer {
   async preview(ctx: Plugin.Context, signal: AbortSignal): Promise<Preview> {
     const current = await this.ensureSettings(ctx);
     const { candidates } = await collectIdleCandidates(ctx.session, current.idleDays * DAY_MS, signal);
-    return {
-      count: candidates.length,
-      oldestAt: candidates.reduce<number | undefined>(
-        (oldest, candidate) =>
-          oldest === undefined || candidate.lastActivityAt < oldest ? candidate.lastActivityAt : oldest,
-        undefined,
-      ),
-    };
+    const oldestAt = candidates.reduce<number | undefined>(
+      (oldest, candidate) =>
+        oldest === undefined || candidate.lastActivityAt < oldest ? candidate.lastActivityAt : oldest,
+      undefined,
+    );
+    return omitUndefined({ count: candidates.length, oldestAt });
   }
 
   /** Archives matching sessions now, also while automatic archiving is off. */
@@ -152,7 +150,7 @@ export class AutoArchiveServer {
 
   private runSummary(settings: Settings): RunSummary {
     const last = this.lastRun;
-    return {
+    return omitUndefined({
       scanning: this.activeRuns > 0,
       lastRunAt: last?.at,
       nextRunAt: settings.enabled ? this.nextRunAt : undefined,
@@ -160,7 +158,7 @@ export class AutoArchiveServer {
       archived: last?.archived,
       failed: last?.failed,
       error: last?.error,
-    };
+    });
   }
 
   private schedule(delay: number): void {
@@ -231,4 +229,13 @@ export class AutoArchiveServer {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Drops `undefined` fields. RPC responses are encoded as JSON, where an absent
+ * optional field and a field set to `undefined` are not the same thing: the
+ * latter fails the whole response.
+ */
+function omitUndefined<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as T;
 }

@@ -105,10 +105,15 @@ export class AutoArchiveServer {
     });
   }
 
-  /** Counts the sessions an archive run would touch, without writing anything. */
+  /**
+   * Counts the sessions an archive run would touch without archiving anything.
+   * The scan is recorded as the last run, so the status reflects a manual check
+   * even when it finds nothing to archive.
+   */
   async preview(ctx: Plugin.Context, signal: AbortSignal): Promise<Preview> {
     const current = await this.ensureSettings(ctx);
-    const { candidates } = await collectIdleCandidates(ctx.session, current.idleDays * DAY_MS, signal);
+    const { scanned, candidates } = await collectIdleCandidates(ctx.session, current.idleDays * DAY_MS, signal);
+    this.lastRun = { at: Date.now(), scanned, archived: 0, failed: 0 };
     const oldestAt = candidates.reduce<number | undefined>(
       (oldest, candidate) =>
         oldest === undefined || candidate.lastActivityAt < oldest ? candidate.lastActivityAt : oldest,

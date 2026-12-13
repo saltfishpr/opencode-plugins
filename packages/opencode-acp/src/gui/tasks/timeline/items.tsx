@@ -230,7 +230,11 @@ function CompactionItem(props: { item: TimelineCompactionItemDto }) {
           </Show>
           <span>{label()}</span>
           <Show when={hasSummary()}>
-            <ctx.ui.Icon name={expanded() ? "chevron-down" : "chevron-right"} size="small" />
+            <ctx.ui.Icon
+              name={expanded() ? "chevron-down" : "chevron-right"}
+              size="small"
+              class="acp-tl-compaction-chevron"
+            />
           </Show>
         </span>
         <span class="acp-tl-compaction-line" aria-hidden="true" />

@@ -2,16 +2,16 @@ import { usePlugin, type MountedSession } from "@opencode/plugin/gui";
 import { createMemo, createRenderEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 
-import { isTaskActive, type TaskSummary, type TimelineItemDto, type UsageSummary } from "../../rpc.js";
-import type { definition } from "../definition.js";
+import { isTaskActive, type TaskSummary, type TimelineItemDto, type UsageSummary } from "../../../rpc.js";
+import type { definition } from "../../definition.js";
 import {
   createTaskTimelineController,
   formatTaskStatus,
   formatTaskTitle,
   formatTaskUsage,
   type AcpTaskStore,
-} from "./task-store.js";
-import { TimelineItemView } from "./timeline-items.js";
+} from "../task-store.js";
+import { TimelineItemView } from "./items.js";
 
 const BOTTOM_THRESHOLD_PX = 24;
 const HISTORY_ANCHOR_SETTLE_MS = 400;
@@ -330,7 +330,9 @@ export function TaskTimelineView(props: {
               </div>
             </Show>
 
-            <For each={items}>{(item) => <TimelineItemView item={item} session={props.session} />}</For>
+            <For each={items}>
+              {(item) => <TimelineItemView item={item} agentId={task()?.agentId} session={props.session} />}
+            </For>
 
             <Show when={items.length === 0 && controller.historyState() !== "loading"}>
               <div class="acp-timeline-empty" role="status">

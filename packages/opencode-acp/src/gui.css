@@ -834,8 +834,7 @@
   gap: 6px;
 }
 
-.acp-content-chip,
-.acp-tl-location-chip {
+.acp-content-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -851,31 +850,12 @@
   line-height: 16px;
 }
 
-.acp-tl-location-chip {
-  cursor: pointer;
-  transition:
-    background-color 120ms ease-out,
-    border-color 120ms ease-out;
-}
-
-.acp-tl-location-chip:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
-  border-color: var(--v2-border-border-strong);
-  color: var(--v2-text-text-base);
-}
-
-.acp-content-chip-label,
-.acp-tl-location-path {
+.acp-content-chip-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--v2-text-text-base);
-}
-
-.acp-tl-location-path {
-  font-family: var(--v2-font-family-code);
-  font-size: 11px;
 }
 
 .acp-content-chip-detail {
@@ -895,11 +875,19 @@
   min-width: 0;
 }
 
-.acp-tl-trigger {
+.acp-tl-trigger-row {
   display: flex;
   align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.acp-tl-trigger {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
   gap: 6px;
-  width: 100%;
+  min-width: 0;
   min-height: 22px;
   padding: 2px 0;
   border: 0;
@@ -934,14 +922,6 @@
   color: var(--v2-icon-icon-muted);
 }
 
-.acp-tl-tool-icon {
-  color: var(--v2-icon-icon-muted);
-}
-
-.acp-tl-tool-icon-danger {
-  color: var(--v2-state-fg-danger);
-}
-
 .acp-tl-trigger-verb {
   flex: 0 0 auto;
   color: var(--v2-text-text-muted);
@@ -949,18 +929,32 @@
   white-space: nowrap;
 }
 
-.acp-tl-collapsible[data-failed="true"] .acp-tl-trigger-verb {
-  color: var(--v2-text-text-base);
-  font-weight: 500;
-}
-
-.acp-tl-trigger-detail {
+.acp-tl-trigger-title {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--v2-text-text-base);
+  font-weight: 530;
+}
+
+.acp-tl-trigger-subtitle {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v2-text-text-muted);
+}
+
+.acp-tl-trigger-args {
+  flex: none;
+  color: var(--v2-text-text-muted);
+  font-family: var(--v2-font-family-code);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .acp-tl-trigger-preview {
@@ -972,13 +966,34 @@
   color: var(--v2-text-text-faint);
 }
 
-.acp-tl-tool-error-inline {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.acp-tl-tool-failed {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 1px 6px;
+  border: 0.5px solid var(--v2-state-border-danger);
+  border-radius: 4px;
+  background: var(--v2-state-bg-danger);
   color: var(--v2-state-fg-danger);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.acp-tl-trigger-action {
+  flex: none;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.acp-tl-trigger-row:hover .acp-tl-trigger-action,
+.acp-tl-trigger-row:focus-within .acp-tl-trigger-action {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .acp-tl-trigger-action {
+    opacity: 1;
+  }
 }
 
 .acp-tl-trigger-chevron {
@@ -1031,176 +1046,247 @@
   min-width: 0;
 }
 
-.acp-tl-tool-section-label {
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 14px;
-  color: var(--v2-text-text-faint);
-}
-
-.acp-tl-chip-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .acp-tl-code {
   min-width: 0;
   max-height: 320px;
   overflow: auto;
 }
 
-/* Shell 卡片对齐宿主 ConsoleOutput：命令区在上、输出区在下，共用一个滚动区，复制按钮悬浮显现。 */
+/* File rows: a tool's targets, opening to their diff when the call changed them. */
 
-.acp-tl-shell {
+.acp-tl-file {
+  display: block;
   width: 100%;
-  min-width: 0;
-  direction: ltr;
-  unicode-bidi: isolate;
-  border: 0.5px solid var(--v2-border-border-base);
-  border-radius: 6px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 8px;
   background: var(--v2-background-bg-base);
   overflow: hidden;
 }
 
-.acp-tl-shell-scroll {
-  max-height: 240px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.acp-tl-shell-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.acp-tl-shell-scroll:focus-visible {
-  outline: none;
-}
-
-.acp-tl-shell-section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.acp-tl-shell-command {
-  --acp-shell-section-bg: var(--v2-background-bg-base);
-  background: var(--acp-shell-section-bg);
-  color: var(--v2-text-text-base);
-}
-
-.acp-tl-shell-result {
-  --acp-shell-section-bg: var(--v2-background-bg-layer-01);
-  border-block-start: 0.5px solid var(--v2-border-border-base);
-  background: var(--acp-shell-section-bg);
-  color: var(--v2-text-text-muted);
-}
-
-.acp-tl-shell-result:first-child {
-  border-block-start: 0;
-}
-
-.acp-tl-shell-pre,
-.acp-tl-shell-copy {
-  grid-area: 1 / 1;
-}
-
-.acp-tl-shell-pre {
-  margin: 0;
-  min-width: 0;
-  padding: 10px 12px;
-}
-
-.acp-tl-shell-pre code {
-  display: block;
-  font-family: var(--v2-font-family-code);
-  font-size: 13px;
-  font-weight: 440;
-  line-height: var(--line-height-base);
-  letter-spacing: -0.04px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.acp-tl-shell-copy {
-  position: sticky;
-  top: 4px;
-  z-index: 1;
-  justify-self: end;
-  align-self: start;
-  margin: 4px;
-  transition: opacity 120ms ease-out;
-}
-
-/* 与宿主一致：只有支持 hover 的设备才隐藏复制按钮，触屏上常驻可点。 */
-@media (hover: hover) {
-  .acp-tl-shell-copy {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .acp-tl-shell:hover .acp-tl-shell-copy,
-  .acp-tl-shell:focus-within .acp-tl-shell-copy {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
-/* 纯透明的 ghost 按钮需要一块与所在分区同色的背景，向左、上、下渐隐，避免遮住换行后的文字。 */
-.acp-tl-shell-copy::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -4px -4px -8px -24px;
-  background: var(--acp-shell-section-bg);
-  mask-image:
-    linear-gradient(to right, transparent, #000 24px),
-    linear-gradient(transparent, #000 8px, #000 calc(100% - 8px), transparent);
-  mask-composite: intersect;
-  pointer-events: none;
-}
-
-.acp-tl-diffs {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.acp-tl-diff-block {
+.acp-tl-file-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
 }
 
-.acp-tl-diff-path {
-  display: inline-flex;
+.acp-tl-file-header {
+  display: flex;
   align-items: center;
-  gap: 5px;
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  cursor: pointer;
-  font-family: var(--v2-font-family-code);
-  font-size: 11px;
+  min-width: 0;
+  font-family: var(--v2-font-family-sans);
+  font-size: 12px;
   line-height: 16px;
-  color: var(--v2-text-text-muted);
 }
 
-.acp-tl-diff-path:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
+.acp-tl-file-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0 4px 0 10px;
+  border: 0;
+  background: transparent;
   color: var(--v2-text-text-base);
+  font-family: var(--v2-font-family-sans);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: start;
+  cursor: pointer;
 }
 
-.acp-tl-diff-path > span {
+.acp-tl-file-toggle:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.acp-tl-file-toggle:focus-visible,
+button.acp-tl-file-reference:focus-visible {
+  border-radius: 4px;
+  outline: none;
+  box-shadow: 0 0 0 1.5px var(--v2-border-border-focus);
+}
+
+.acp-tl-file-icon {
+  flex: none;
+  color: var(--v2-icon-icon-muted);
+}
+
+.acp-tl-file-path {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.acp-tl-file-directory {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  color: var(--v2-text-text-muted);
+}
+
+.acp-tl-file-name {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v2-text-text-base);
+}
+
+.acp-tl-file-lines {
+  flex: none;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v2-text-text-faint);
+  font-family: var(--v2-font-family-code);
+  font-size: 10px;
+}
+
+.acp-tl-file-counts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--v2-font-family-code);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.acp-tl-file-additions {
+  color: var(--v2-state-fg-success);
+}
+
+.acp-tl-file-deletions {
+  color: var(--v2-state-fg-danger);
+}
+
+.acp-tl-file-chevron {
+  flex: none;
+  color: var(--v2-icon-icon-muted);
+}
+
+.acp-tl-file-action {
+  flex: none;
+  margin-inline-end: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.acp-tl-file-header:hover .acp-tl-file-action,
+.acp-tl-file-header:focus-within .acp-tl-file-action {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .acp-tl-file-action {
+    opacity: 1;
+  }
+}
+
+button.acp-tl-file-reference {
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.acp-tl-file-reference .acp-tl-file-header {
+  height: 32px;
+  padding-inline: 10px 8px;
+}
+
+.acp-tl-file-reference:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.acp-tl-file-open {
+  flex: none;
+  color: var(--v2-icon-icon-faint);
+}
+
+.acp-tl-diff-body {
+  max-height: 360px;
+  padding: 4px 0;
+  border-top: 1px solid var(--v2-border-border-base);
+  background: var(--v2-background-bg-layer-01);
+  overflow: auto;
+}
+
+.acp-tl-diff-row {
+  display: flex;
+  min-width: max-content;
+  min-height: 20px;
+  font-family: var(--v2-font-family-code);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.acp-tl-diff-row[data-kind="add"] {
+  background: color-mix(in srgb, var(--v2-state-bg-success) 55%, transparent);
+}
+
+.acp-tl-diff-row[data-kind="delete"] {
+  background: color-mix(in srgb, var(--v2-state-bg-danger) 55%, transparent);
+}
+
+.acp-tl-diff-number {
+  flex: 0 0 40px;
+  padding-inline-end: 8px;
+  color: var(--v2-text-text-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.acp-tl-diff-sign {
+  flex: 0 0 16px;
+  color: var(--v2-text-text-muted);
+  text-align: center;
+  user-select: none;
+}
+
+.acp-tl-diff-row[data-kind="add"] .acp-tl-diff-sign {
+  color: var(--v2-state-fg-success);
+}
+
+.acp-tl-diff-row[data-kind="delete"] .acp-tl-diff-sign {
+  color: var(--v2-state-fg-danger);
+}
+
+.acp-tl-diff-code {
+  flex: 1 0 auto;
+  padding-inline-end: 12px;
+  color: var(--v2-text-text-base);
+  white-space: pre;
+}
+
+.acp-tl-diff-skip {
+  padding: 2px 0;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  user-select: none;
+}
+
+.acp-tl-tool-media {
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+}
+
+.acp-tl-tool-section > .acp-content-chip {
+  align-self: flex-start;
 }
 
 .acp-tl-error-card {
@@ -1377,9 +1463,7 @@
   .acp-pill-row,
   .acp-task-row,
   .acp-tl-user,
-  .acp-tl-location-chip,
-  .acp-tl-trigger-chevron,
-  .acp-tl-shell-copy {
+  .acp-tl-trigger-chevron {
     transition: none;
   }
 }

@@ -18,7 +18,7 @@ import {
   formatTaskTitle,
   type AcpTaskStore,
 } from "./task-store.js";
-import { TaskTimelineView } from "./timeline-view.js";
+import { TaskTimelineView } from "./timeline/view.js";
 
 function TaskListView(props: { session: () => MountedSession; store: AcpTaskStore }) {
   const ctx = usePlugin<typeof definition>();

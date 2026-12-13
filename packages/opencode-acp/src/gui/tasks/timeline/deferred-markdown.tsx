@@ -1,7 +1,7 @@
 import { usePlugin } from "@opencode/plugin/gui";
 import { createEffect, createSignal, For, onCleanup, untrack } from "solid-js";
 
-import type { definition } from "../definition.js";
+import type { definition } from "../../definition.js";
 
 interface MarkdownContainer {
   querySelector(selector: string): { hasAttribute(name: string): boolean } | null;

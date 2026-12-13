@@ -1,4 +1,7 @@
-import { Plugin, type SetupContext } from "@opencode/plugin/gui";
+import { Plugin, Registry, type MountedSession, type SetupContext } from "@opencode/plugin/gui";
+import type { Component } from "solid-js";
+
+import type { TimelineToolCallItemDto } from "../rpc.js";
 
 // Framed on the app's 16px grid; frame 0 is the resting artwork when reduced motion holds animations.
 const ACP_RUNNING_ICON = [
@@ -122,21 +125,22 @@ export const definition = Plugin.define({
       "timeline.notFound": "This task no longer exists.",
       "timeline.thought": "Thought",
       "timeline.tool.default": "Tool",
-      "timeline.tool.input": "Input",
-      "timeline.tool.output": "Output",
-      "timeline.tool.diff": "Changes",
-      "timeline.tool.locations": "Locations",
-      "timeline.tool.terminals": "Terminals",
-      "timeline.tool.sessions": "Sessions",
+      "timeline.tool.kind.read": "Read",
+      "timeline.tool.kind.edit": "Edit",
+      "timeline.tool.kind.delete": "Delete",
+      "timeline.tool.kind.move": "Move",
+      "timeline.tool.kind.search": "Search",
+      "timeline.tool.kind.execute": "Run",
+      "timeline.tool.kind.think": "Think",
+      "timeline.tool.kind.fetch": "Fetch",
+      "timeline.tool.kind.switchMode": "Switch mode",
+      "timeline.tool.failed": "Failed",
+      "timeline.tool.fileCount.one": "{{count}} file",
+      "timeline.tool.fileCount.other": "{{count}} files",
+      "timeline.tool.openFile": "Open file",
+      "timeline.tool.terminal": "Terminal",
+      "timeline.tool.session": "Session",
       "timeline.tool.error": "Tool failed",
-      "timeline.shell.copyCommand": "Copy command",
-      "timeline.shell.copyOutput": "Copy output",
-      "timeline.shell.copied": "Copied",
-      "timeline.shell.scrollLabel": "Command output",
-      "timeline.tool.status.pending": "Pending",
-      "timeline.tool.status.in_progress": "Running",
-      "timeline.tool.status.completed": "Completed",
-      "timeline.tool.status.failed": "Failed",
       "timeline.plan.title": "Plan",
       "timeline.plan.progress": "{{done}}/{{total}}",
       "timeline.compaction.title": "Context compacted",
@@ -261,21 +265,21 @@ export const definition = Plugin.define({
       "timeline.notFound": "该任务已不存在。",
       "timeline.thought": "思考",
       "timeline.tool.default": "工具",
-      "timeline.tool.input": "输入",
-      "timeline.tool.output": "输出",
-      "timeline.tool.diff": "变更",
-      "timeline.tool.locations": "位置",
-      "timeline.tool.terminals": "终端",
-      "timeline.tool.sessions": "子会话",
+      "timeline.tool.kind.read": "读取",
+      "timeline.tool.kind.edit": "编辑",
+      "timeline.tool.kind.delete": "删除",
+      "timeline.tool.kind.move": "移动",
+      "timeline.tool.kind.search": "搜索",
+      "timeline.tool.kind.execute": "执行",
+      "timeline.tool.kind.think": "思考",
+      "timeline.tool.kind.fetch": "获取",
+      "timeline.tool.kind.switchMode": "切换模式",
+      "timeline.tool.failed": "失败",
+      "timeline.tool.fileCount.other": "{{count}} 个文件",
+      "timeline.tool.openFile": "打开文件",
+      "timeline.tool.terminal": "终端",
+      "timeline.tool.session": "会话",
       "timeline.tool.error": "工具执行失败",
-      "timeline.shell.copyCommand": "复制命令",
-      "timeline.shell.copyOutput": "复制输出",
-      "timeline.shell.copied": "已复制",
-      "timeline.shell.scrollLabel": "命令输出",
-      "timeline.tool.status.pending": "等待中",
-      "timeline.tool.status.in_progress": "运行中",
-      "timeline.tool.status.completed": "已完成",
-      "timeline.tool.status.failed": "失败",
       "timeline.plan.title": "计划",
       "timeline.plan.progress": "{{done}}/{{total}}",
       "timeline.compaction.title": "上下文已压缩",
@@ -303,3 +307,15 @@ export const definition = Plugin.define({
 });
 
 export type GuiContext = SetupContext<typeof definition>;
+
+export interface ToolCallProps {
+  readonly agentId: string | undefined;
+  readonly item: TimelineToolCallItemDto;
+  readonly session: MountedSession;
+}
+
+/** The first contribution with the task's exact agent ID renders the row. Bind its component in the provider's setup. */
+export const ToolCallRenderer = Registry.define<{
+  readonly agentId: string;
+  readonly render: Component<ToolCallProps>;
+}>("opencode-acp.tool-call-renderer");

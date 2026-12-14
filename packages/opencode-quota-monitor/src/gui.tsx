@@ -2,7 +2,7 @@ import { createKeyed, Plugin, Slot, Store, Style } from "@opencode/plugin/gui";
 import { Schema } from "effect";
 import { createMemo, createSignal, onCleanup, Show } from "solid-js";
 
-import { Quota, type Balance, type QuotaSnapshot } from "./rpc";
+import { CACHE_TTL_MS, Quota, type Balance, type QuotaSnapshot } from "./rpc";
 
 const Selection = Schema.Struct({
   window: Schema.optionalKey(Schema.String),
@@ -69,14 +69,19 @@ export default Plugin.define({
           },
           (target) => {
             const controller = new AbortController();
+            let timer: ReturnType<typeof setTimeout> | undefined;
             refresh = async () => {
               if (busy()) return;
+              clearTimeout(timer);
               setBusy(true);
+              let delay = CACHE_TTL_MS;
               try {
                 const value = await target.client
                   .rpc(Quota)
                   .read({ providerID: target.providerID }, { location: target.location, signal: controller.signal });
                 if (!controller.signal.aborted) {
+                  const age = value ? Date.now() - value.updatedAt : 0;
+                  if (age >= 0 && age < CACHE_TTL_MS) delay = Math.max(1000, CACHE_TTL_MS - age);
                   setSnapshot(value);
                   setFailed(undefined);
                 }
@@ -84,14 +89,16 @@ export default Plugin.define({
                 // Keep the last successful snapshot so a transient failure only marks the value as stale.
                 if (!controller.signal.aborted) setFailed(failureMessage(error));
               } finally {
-                if (!controller.signal.aborted) setBusy(false);
+                if (!controller.signal.aborted) {
+                  setBusy(false);
+                  timer = setTimeout(() => void refresh(), delay);
+                }
               }
             };
             void refresh();
-            const timer = setInterval(() => void refresh(), 60000);
             onCleanup(() => {
               controller.abort();
-              clearInterval(timer);
+              clearTimeout(timer);
               setSnapshot(null);
               setBusy(false);
               setFailed(undefined);

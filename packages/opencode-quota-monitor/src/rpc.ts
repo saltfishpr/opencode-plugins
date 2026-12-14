@@ -1,6 +1,8 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
 
+export const CACHE_TTL_MS = 60_000;
+
 const QuotaWindowSchema = z.strictObject({
   label: z.string(),
   /** Remaining percentage in the range 0–100. */

@@ -70,10 +70,15 @@ opencode plugin add @saltfishpr/opencode-quota-monitor@latest
 flowchart LR
   GUI[Desktop GUI 组件] -->|RPC read(providerID)| Server[OpenCode Server 插件]
   Server -->|读取当前连接凭据| Auth[OpenCode Integration]
-  Server -->|HTTPS GET（15s 超时，禁止重定向）| Upstream[各 Provider 官方 Usage / Balance API]
+  Server --> Cache{当前连接的额度缓存有效？}
+  Cache -->|是| GUI
+  Cache -->|否，合并并发请求| Upstream[各 Provider 官方 Usage / Balance API]
+  Upstream -->|返回有效额度| Server
 ```
 
-- **网络请求范围**：插件每分钟（以及点击重试时）由 OpenCode Server 向当前选中 provider 的官方只读接口发起 HTTPS 请求（超时 15 秒，禁止重定向）：
+- **共享缓存**：同一 OpenCode Server 进程内的项目、窗口和会话按 provider 共享内存缓存。额度从成功获取起有效 60 秒，读取不会延长有效期。切换连接后，下次读取时旧缓存失效。
+- **按需刷新**：会话激活时 GUI 立即读取额度，之后按缓存剩余有效期安排下一次读取。缓存过期后，只有收到新的读取请求时 Server 才会重新查询。并发读取共用同一次查询，切换 Tab 不会中断已发出的查询。失败不缓存，GUI 会在 60 秒后重试，也可点击立即重试。
+- **网络请求范围**：缓存未命中或失效时，OpenCode Server 向当前选中 provider 的官方只读接口发起 HTTPS 请求（超时 15 秒，禁止重定向）：
   - OpenAI：`https://chatgpt.com/backend-api/wham/usage`
   - Anthropic：`https://api.anthropic.com/api/oauth/usage`
   - GitHub Copilot：`https://api.github.com/copilot_internal/user`

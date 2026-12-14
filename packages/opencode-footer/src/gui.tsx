@@ -1,3 +1,8 @@
+import { RestrictToVerticalAxis } from "@dnd-kit/abstract/modifiers";
+import { Accessibility, AutoScroller, Feedback, PointerActivationConstraints } from "@dnd-kit/dom";
+import { RestrictToElement } from "@dnd-kit/dom/modifiers";
+import { DragDropProvider, PointerSensor, useDragDropMonitor } from "@dnd-kit/solid";
+import { isSortable, useSortable } from "@dnd-kit/solid/sortable";
 import { createKeyed, Plugin, SettingsPage, Slot, Store, Style } from "@opencode/plugin/gui";
 import { Schema } from "effect";
 import { createMemo, createSignal, ErrorBoundary, For, Show, untrack } from "solid-js";
@@ -185,11 +190,9 @@ const STYLE = `
     flex: 1;
     min-width: 0;
   }
-  .opencode-footer-settings__row[data-drop="before"] {
-    box-shadow: inset 0 2px var(--v2-border-border-focus);
-  }
-  .opencode-footer-settings__row[data-drop="after"] {
-    box-shadow: inset 0 -2px var(--v2-border-border-focus);
+  .opencode-footer-settings__row[data-dnd-dragging] {
+    background: var(--v2-background-bg-layer-01);
+    border-color: transparent;
   }
   .opencode-footer-settings__handle {
     display: flex;
@@ -200,6 +203,7 @@ const STYLE = `
     border-radius: 4px;
     color: var(--v2-text-text-faint);
     cursor: grab;
+    touch-action: none;
     user-select: none;
   }
   .opencode-footer-settings__handle:hover,
@@ -211,6 +215,11 @@ const STYLE = `
     cursor: grabbing;
   }
 `;
+
+interface OrderPreview {
+  side: FooterSide;
+  ids: string[];
+}
 
 interface ResolvedItem {
   readonly id: string;
@@ -457,23 +466,6 @@ export default Plugin.define({
       { equals: sameIds },
     );
 
-    const leftPreviewIds = createMemo(
-      () =>
-        leftItems()
-          .filter((item) => isEnabled(item.id))
-          .map((item) => item.id),
-      undefined,
-      { equals: sameIds },
-    );
-    const rightPreviewIds = createMemo(
-      () =>
-        rightItems()
-          .filter((item) => isEnabled(item.id))
-          .map((item) => item.id),
-      undefined,
-      { equals: sameIds },
-    );
-
     const isCustomized = createMemo(() => {
       const value = display.value;
       return (
@@ -518,12 +510,18 @@ export default Plugin.define({
       });
     };
 
-    const moveItem = (side: FooterSide, id: string, nextIndex: number) => {
+    const reorderedIds = (side: FooterSide, id: string, nextIndex: number) => {
       const reordered = (side === "left" ? leftItems() : rightItems()).map((entry) => entry.id);
       const index = reordered.indexOf(id);
       if (index < 0 || index === nextIndex || nextIndex < 0 || nextIndex >= reordered.length) return;
       reordered.splice(index, 1);
       reordered.splice(nextIndex, 0, id);
+      return reordered;
+    };
+
+    const moveItem = (side: FooterSide, id: string, nextIndex: number) => {
+      const reordered = reorderedIds(side, id, nextIndex);
+      if (!reordered) return;
       display.update((draft) => {
         // Replace active ids in place so ids of unloaded plugins keep their slots and order.
         const merged: string[] = [];
@@ -688,7 +686,16 @@ export default Plugin.define({
       );
     }
 
-    function FooterPreview() {
+    function FooterPreview(props: { order?: OrderPreview }) {
+      const previewIds = (side: FooterSide) => {
+        const ids =
+          props.order?.side === side
+            ? props.order.ids
+            : (side === "left" ? leftItems() : rightItems()).map((item) => item.id);
+        return ids.filter(isEnabled);
+      };
+      const leftPreviewIds = createMemo(() => previewIds("left"), undefined, { equals: sameIds });
+      const rightPreviewIds = createMemo(() => previewIds("right"), undefined, { equals: sameIds });
       const empty = () => leftPreviewIds().length === 0 && rightPreviewIds().length === 0;
 
       return (
@@ -706,35 +713,13 @@ export default Plugin.define({
       );
     }
 
-    function SideSettingsSection(props: { side: FooterSide; items: readonly ResolvedItem[] }) {
+    function SideSettingsSection(props: {
+      side: FooterSide;
+      items: readonly ResolvedItem[];
+      onPreview: (order: OrderPreview | undefined) => void;
+    }) {
       const ui = ctx.ui;
-      const [dragging, setDragging] = createSignal<string>();
-      const [dropAt, setDropAt] = createSignal<number>();
-      const sourceIndex = createMemo(() => {
-        const id = dragging();
-        return id === undefined ? -1 : props.items.findIndex((item) => item.id === id);
-      });
-      const dragOver = (event: DragEvent, index: number) => {
-        const from = sourceIndex();
-        if (from < 0) return;
-        event.preventDefault();
-        const { top, height } = (event.currentTarget as HTMLElement).getBoundingClientRect();
-        const boundary = event.clientY < top + height / 2 ? index : index + 1;
-        const to = boundary > from ? boundary - 1 : boundary;
-        setDropAt(to === from ? undefined : to);
-      };
-      const endDrag = () => {
-        setDragging(undefined);
-        setDropAt(undefined);
-      };
-      const drop = (event: DragEvent) => {
-        const id = dragging();
-        if (!id) return;
-        event.preventDefault();
-        const to = dropAt();
-        if (to !== undefined) moveItem(props.side, id, to);
-        endDrag();
-      };
+      let list!: HTMLDivElement;
       const sideOptions = () => [
         { value: "left" as const, label: ctx.t("settings.side.left") },
         { value: "right" as const, label: ctx.t("settings.side.right") },
@@ -743,38 +728,67 @@ export default Plugin.define({
       return (
         <Show when={props.items.length > 0}>
           <ui.SettingsSection title={ctx.t(`settings.section.${props.side}`)}>
+            <DragDropProvider
+              sensors={[
+                PointerSensor.configure({
+                  activationConstraints: [new PointerActivationConstraints.Distance({ value: 4 })],
+                }),
+              ]}
+              modifiers={[RestrictToVerticalAxis, RestrictToElement.configure({ element: () => list })]}
+              plugins={(defaults) => [
+                ...defaults.filter(
+                  (plugin) => plugin !== Accessibility && plugin !== AutoScroller && plugin !== Feedback,
+                ),
+                AutoScroller.configure({ acceleration: 8, threshold: { x: 0, y: 0.05 } }),
+                Feedback.configure({ dropAnimation: null }),
+              ]}
+              onDragEnd={({ operation, canceled }) => {
+                props.onPreview(undefined);
+                if (canceled || !isSortable(operation.source)) return;
+                moveItem(props.side, String(operation.source.id), operation.source.index);
+              }}
+            >
+              <SortableRows />
+            </DragDropProvider>
+          </ui.SettingsSection>
+        </Show>
+      );
+
+      function SortableRows() {
+        // The provider's onDragOver would replace the DOM position Solid needs to restore before committing the order.
+        useDragDropMonitor({
+          onDragOver({ operation }) {
+            const { source, target } = operation;
+            if (!source || !isSortable(target)) return;
+            const ids = reorderedIds(props.side, String(source.id), target.index);
+            props.onPreview(ids ? { side: props.side, ids } : undefined);
+          },
+        });
+
+        return (
+          <div ref={list}>
             <For each={props.items}>
               {(item, index) => {
-                let row!: HTMLDivElement;
+                const sortable = useSortable({
+                  id: item.id,
+                  get index() {
+                    return index();
+                  },
+                  get disabled() {
+                    return props.items.length < 2;
+                  },
+                });
                 return (
-                  <div
-                    ref={row}
-                    class="opencode-footer-settings__row"
-                    data-drop={dropAt() === index() ? (index() < sourceIndex() ? "before" : "after") : undefined}
-                    onDragOver={(event) => dragOver(event, index())}
-                    onDragLeave={(event) => {
-                      if (!row.contains(event.relatedTarget as Node | null)) setDropAt(undefined);
-                    }}
-                    onDrop={drop}
-                  >
+                  <div ref={sortable.ref} class="opencode-footer-settings__row">
                     <Show when={props.items.length > 1}>
                       <ui.Tooltip value={ctx.t("settings.reorder")}>
                         <span
                           class="opencode-footer-settings__handle"
-                          draggable="true"
+                          ref={sortable.handleRef}
                           tabIndex={0}
                           role="group"
                           aria-label={`${item.title()} · ${ctx.t("settings.reorder")}`}
                           aria-keyshortcuts="ArrowUp ArrowDown"
-                          onDragStart={(event) => {
-                            const { left, top } = row.getBoundingClientRect();
-                            if (event.dataTransfer) {
-                              event.dataTransfer.effectAllowed = "move";
-                              event.dataTransfer.setDragImage(row, event.clientX - left, event.clientY - top);
-                            }
-                            setDragging(item.id);
-                          }}
-                          onDragEnd={endDrag}
                           onKeyDown={(event) => {
                             if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
                             event.preventDefault();
@@ -806,13 +820,14 @@ export default Plugin.define({
                 );
               }}
             </For>
-          </ui.SettingsSection>
-        </Show>
-      );
+          </div>
+        );
+      }
     }
 
     function FooterSettings() {
       const ui = ctx.ui;
+      const [preview, setPreview] = createSignal<OrderPreview>();
       return (
         <ui.SettingsLayout
           title={ctx.t("settings.title")}
@@ -823,9 +838,9 @@ export default Plugin.define({
             </ui.Button>
           }
         >
-          <FooterPreview />
-          <SideSettingsSection side="left" items={leftItems()} />
-          <SideSettingsSection side="right" items={rightItems()} />
+          <FooterPreview order={preview()} />
+          <SideSettingsSection side="left" items={leftItems()} onPreview={setPreview} />
+          <SideSettingsSection side="right" items={rightItems()} onPreview={setPreview} />
           <ui.SettingsSection title={ctx.t("settings.size")}>
             <ui.SettingsRow
               id="font-size"

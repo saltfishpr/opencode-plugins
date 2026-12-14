@@ -41,6 +41,9 @@
     }
   },
   "devDependencies": {
+    "@dnd-kit/abstract": "0.5.4",
+    "@dnd-kit/dom": "0.5.4",
+    "@dnd-kit/solid": "0.5.4",
     "@types/node": "catalog:",
     "solid-js": "catalog:",
     "typescript": "catalog:",

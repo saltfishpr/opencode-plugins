@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { createMemo, createSignal, ErrorBoundary, For, Show, untrack } from "solid-js";
 
 import { Footer, FooterItem, type FooterRenderInput, type FooterSide, type FooterVisibility } from "./contract";
+import css from "./gui.css?inline";
 import { Home } from "./home";
 import { main } from "./main";
 
@@ -53,168 +54,6 @@ const HEIGHTS = [24, 28, 32, 36];
 // The host's "handle" icon is missing in Desktop 2.3.0.
 const DRAG_HANDLE_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6 4h0 M10 4h0 M6 8h0 M10 8h0 M6 12h0 M10 12h0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-
-const STYLE = `
-  .opencode-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-width: 0;
-    box-sizing: border-box;
-    /*
-     * The composer dock above ends with a 12px inset against the window edge. Keeping the bottom inset
-     * 8px larger than the top gap makes the text read as visually centered.
-     */
-    padding: 0 12px 8px;
-    font-size: 11px;
-    line-height: 16px;
-    color: var(--v2-text-text-faint);
-  }
-  .opencode-footer:not(:has(.opencode-footer__dot, .opencode-footer__text, .opencode-footer__item:not(:empty))) {
-    display: none;
-  }
-  .opencode-footer__side {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .opencode-footer__side--left {
-    flex: 1 1 auto;
-    overflow: hidden;
-  }
-  .opencode-footer__side--right {
-    flex: 0 1 auto;
-    overflow: hidden;
-    margin-left: auto;
-  }
-  .opencode-footer__group {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .opencode-footer__item {
-    display: inline-flex;
-    align-items: center;
-    min-width: 0;
-  }
-  .opencode-footer__item:empty {
-    display: none;
-  }
-  .opencode-footer__dot {
-    flex: none;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--v2-text-text-faint);
-  }
-  .opencode-footer__dot[data-connected="true"] {
-    background: var(--v2-state-fg-success);
-  }
-  .opencode-footer__text {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .opencode-footer__name {
-    color: var(--v2-text-text-muted);
-  }
-  .opencode-footer__path {
-    max-width: 36vw;
-  }
-  .opencode-footer__branch {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--v2-text-text-weak);
-  }
-  .opencode-footer__separator {
-    flex: none;
-    color: var(--v2-text-text-faint);
-    opacity: 0.6;
-  }
-  .opencode-footer-preview {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .opencode-footer-preview__title {
-    margin: 0;
-    padding: 0;
-    font-size: 13px;
-    font-weight: 530;
-    line-height: var(--line-height-compact);
-    color: var(--v2-text-text-base);
-  }
-  .opencode-footer-preview__surface {
-    padding: 8px 12px;
-    border: 1px solid color-mix(in oklab, currentColor 12%, transparent);
-    border-radius: 8px;
-    overflow: hidden;
-  }
-  .opencode-footer-preview__surface .opencode-footer {
-    padding: 0;
-  }
-  .opencode-footer-preview__empty {
-    font-size: 11px;
-    line-height: 16px;
-    color: var(--v2-text-text-faint);
-  }
-  .opencode-footer-preview__chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 6px;
-    border-radius: 4px;
-    background: color-mix(in oklab, currentColor 10%, transparent);
-    color: var(--v2-text-text-muted);
-    white-space: nowrap;
-  }
-  .opencode-footer-settings__controls {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-  .opencode-footer-settings__row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .opencode-footer-settings__row:not(:last-child) {
-    border-bottom: 0.5px solid var(--v2-border-border-base);
-  }
-  .opencode-footer-settings__row > [data-component="settings-row"] {
-    flex: 1;
-    min-width: 0;
-  }
-  .opencode-footer-settings__row[data-dnd-dragging] {
-    background: var(--v2-background-bg-layer-01);
-    border-color: transparent;
-  }
-  .opencode-footer-settings__handle {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 4px;
-    color: var(--v2-text-text-faint);
-    cursor: grab;
-    touch-action: none;
-    user-select: none;
-  }
-  .opencode-footer-settings__handle:hover,
-  .opencode-footer-settings__handle:focus-visible {
-    color: var(--v2-text-text-base);
-    background: var(--v2-overlay-simple-overlay-hover);
-  }
-  .opencode-footer-settings__handle:active {
-    cursor: grabbing;
-  }
-`;
 
 interface OrderPreview {
   side: FooterSide;
@@ -547,7 +386,7 @@ export default Plugin.define({
       side: sideOf,
     });
 
-    ctx.add(Style, STYLE);
+    ctx.add(Style, css);
     ctx.add(SettingsPage, {
       id: "opencode-footer",
       icon: "layout-bottom",

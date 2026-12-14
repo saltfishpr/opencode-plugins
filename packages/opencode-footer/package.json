@@ -1,6 +1,6 @@
 {
   "name": "@saltfishpr/opencode-footer",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "Server connection, workspace path, and Git branch in the OpenCode Desktop footer.",
   "license": "MIT",

@@ -11,6 +11,12 @@ pnpm format:check
 pnpm --filter @saltfishpr/<包名> dev
 ```
 
+## 版本与发布
+
+- 变更用 changeset 描述：`pnpm changeset` 生成 `.changeset/*.md`。功能 PR 合并到 `master` 后，Release workflow 只会开一个 “Version Packages” PR；该 PR 再次合并后才会执行 `changeset publish` 发布到 npm。
+- 只有会发到 npm 的包才写 changeset。`private: true` 的包（`packages/opencode-auto-archive`、`shared/gui`）不得出现在 changeset 中：changesets 默认不消费私有包的 changeset，文件会一直留在 `master` 上，使 Release workflow 每次都停在生成 version PR 的阶段，永远执行不到发布。
+- 私有包的变更说明写在 PR 描述里。
+
 ## OpenCode 官方文档
 
 开发或排查插件 API 时，优先查阅官方 `llms.txt` 索引，避免反复搜索：

@@ -45,10 +45,9 @@ const INITIAL_DISPLAY: DisplayState = {
 const FONT_SIZES = [10, 11, 12, 13];
 const HEIGHTS = [24, 28, 32, 36];
 
-const MOVE_UP_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M4 10L8 6L12 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const MOVE_DOWN_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+// The host's "handle" icon is missing in Desktop 2.3.0.
+const DRAG_HANDLE_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6 4h0 M10 4h0 M6 8h0 M10 8h0 M6 12h0 M10 12h0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 
 const STYLE = `
   .opencode-footer {
@@ -174,10 +173,42 @@ const STYLE = `
     gap: 8px;
     flex-shrink: 0;
   }
-  .opencode-footer-settings__order {
-    display: inline-flex;
+  .opencode-footer-settings__row {
+    display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 8px;
+  }
+  .opencode-footer-settings__row:not(:last-child) {
+    border-bottom: 0.5px solid var(--v2-border-border-base);
+  }
+  .opencode-footer-settings__row > [data-component="settings-row"] {
+    flex: 1;
+    min-width: 0;
+  }
+  .opencode-footer-settings__row[data-drop="before"] {
+    box-shadow: inset 0 2px var(--v2-border-border-focus);
+  }
+  .opencode-footer-settings__row[data-drop="after"] {
+    box-shadow: inset 0 -2px var(--v2-border-border-focus);
+  }
+  .opencode-footer-settings__handle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    color: var(--v2-text-text-faint);
+    cursor: grab;
+    user-select: none;
+  }
+  .opencode-footer-settings__handle:hover,
+  .opencode-footer-settings__handle:focus-visible {
+    color: var(--v2-text-text-base);
+    background: var(--v2-overlay-simple-overlay-hover);
+  }
+  .opencode-footer-settings__handle:active {
+    cursor: grabbing;
   }
 `;
 
@@ -210,8 +241,7 @@ export default Plugin.define({
     display: Store.global(Display, INITIAL_DISPLAY),
   },
   icons: {
-    moveUp: MOVE_UP_ICON,
-    moveDown: MOVE_DOWN_ICON,
+    dragHandle: DRAG_HANDLE_ICON,
   },
   i18n: {
     en: {
@@ -225,8 +255,7 @@ export default Plugin.define({
       "settings.side": "Side",
       "settings.side.left": "Left",
       "settings.side.right": "Right",
-      "settings.moveUp": "Move earlier",
-      "settings.moveDown": "Move later",
+      "settings.reorder": "Drag or use ↑ and ↓ to reorder",
       "settings.server": "Server",
       "settings.server.description": "The connection status dot and the server name.",
       "settings.path": "Workspace path",
@@ -252,8 +281,7 @@ export default Plugin.define({
       "settings.side": "显示位置",
       "settings.side.left": "左侧",
       "settings.side.right": "右侧",
-      "settings.moveUp": "向前移动",
-      "settings.moveDown": "向后移动",
+      "settings.reorder": "拖动或按 ↑ ↓ 键调整顺序",
       "settings.server": "服务器",
       "settings.server.description": "连接状态圆点和 server 名称。",
       "settings.path": "工作区路径",
@@ -490,29 +518,21 @@ export default Plugin.define({
       });
     };
 
-    const moveItem = (side: FooterSide, id: string, delta: -1 | 1) => {
-      const activeIds = (side === "left" ? leftItems() : rightItems()).map((entry) => entry.id);
-      const index = activeIds.indexOf(id);
-      const nextIndex = index + delta;
-      if (index < 0 || nextIndex < 0 || nextIndex >= activeIds.length) return;
-      const reordered = [...activeIds];
-      const [moved] = reordered.splice(index, 1);
-      reordered.splice(nextIndex, 0, moved);
-      const activeSet = new Set(activeIds);
+    const moveItem = (side: FooterSide, id: string, nextIndex: number) => {
+      const reordered = (side === "left" ? leftItems() : rightItems()).map((entry) => entry.id);
+      const index = reordered.indexOf(id);
+      if (index < 0 || index === nextIndex || nextIndex < 0 || nextIndex >= reordered.length) return;
+      reordered.splice(index, 1);
+      reordered.splice(nextIndex, 0, id);
       display.update((draft) => {
         // Replace active ids in place so ids of unloaded plugins keep their slots and order.
-        const seen = new Set<string>();
-        const existing = draft.order[side].filter((entryId) => {
-          if (seen.has(entryId)) return false;
-          const registered = itemMap().get(entryId);
-          if (registered && sideOf(entryId) !== side) return false;
-          seen.add(entryId);
-          return true;
-        });
+        const merged: string[] = [];
         let cursor = 0;
-        const merged = existing.map((entryId) => (activeSet.has(entryId) ? reordered[cursor++] : entryId));
-        const appended = reordered.filter((entryId) => !existing.includes(entryId));
-        draft.order[side] = [...merged, ...appended];
+        for (const entryId of new Set(draft.order[side])) {
+          if (!itemMap().has(entryId)) merged.push(entryId);
+          else if (sideOf(entryId) === side) merged.push(reordered[cursor++]);
+        }
+        draft.order[side] = [...merged, ...reordered.slice(cursor)];
       });
     };
 
@@ -688,6 +708,33 @@ export default Plugin.define({
 
     function SideSettingsSection(props: { side: FooterSide; items: readonly ResolvedItem[] }) {
       const ui = ctx.ui;
+      const [dragging, setDragging] = createSignal<string>();
+      const [dropAt, setDropAt] = createSignal<number>();
+      const sourceIndex = createMemo(() => {
+        const id = dragging();
+        return id === undefined ? -1 : props.items.findIndex((item) => item.id === id);
+      });
+      const dragOver = (event: DragEvent, index: number) => {
+        const from = sourceIndex();
+        if (from < 0) return;
+        event.preventDefault();
+        const { top, height } = (event.currentTarget as HTMLElement).getBoundingClientRect();
+        const boundary = event.clientY < top + height / 2 ? index : index + 1;
+        const to = boundary > from ? boundary - 1 : boundary;
+        setDropAt(to === from ? undefined : to);
+      };
+      const endDrag = () => {
+        setDragging(undefined);
+        setDropAt(undefined);
+      };
+      const drop = (event: DragEvent) => {
+        const id = dragging();
+        if (!id) return;
+        event.preventDefault();
+        const to = dropAt();
+        if (to !== undefined) moveItem(props.side, id, to);
+        endDrag();
+      };
       const sideOptions = () => [
         { value: "left" as const, label: ctx.t("settings.side.left") },
         { value: "right" as const, label: ctx.t("settings.side.right") },
@@ -697,44 +744,67 @@ export default Plugin.define({
         <Show when={props.items.length > 0}>
           <ui.SettingsSection title={ctx.t(`settings.section.${props.side}`)}>
             <For each={props.items}>
-              {(item, index) => (
-                <ui.SettingsRow id={rowId(item)} title={item.title()} description={item.description()}>
-                  <div class="opencode-footer-settings__controls">
-                    <ui.Select
-                      label={ctx.t("settings.side")}
-                      options={sideOptions()}
-                      value={sideOf(item.id)}
-                      onChange={(value) => setSide(item, value)}
-                    />
-                    <div class="opencode-footer-settings__order">
-                      <ui.Tooltip value={ctx.t("settings.moveUp")}>
-                        <ui.IconButton
-                          icon={ctx.icons.moveUp}
-                          size="small"
-                          label={ctx.t("settings.moveUp")}
-                          disabled={index() === 0}
-                          onClick={() => moveItem(props.side, item.id, -1)}
-                        />
+              {(item, index) => {
+                let row!: HTMLDivElement;
+                return (
+                  <div
+                    ref={row}
+                    class="opencode-footer-settings__row"
+                    data-drop={dropAt() === index() ? (index() < sourceIndex() ? "before" : "after") : undefined}
+                    onDragOver={(event) => dragOver(event, index())}
+                    onDragLeave={(event) => {
+                      if (!row.contains(event.relatedTarget as Node | null)) setDropAt(undefined);
+                    }}
+                    onDrop={drop}
+                  >
+                    <Show when={props.items.length > 1}>
+                      <ui.Tooltip value={ctx.t("settings.reorder")}>
+                        <span
+                          class="opencode-footer-settings__handle"
+                          draggable="true"
+                          tabIndex={0}
+                          role="group"
+                          aria-label={`${item.title()} · ${ctx.t("settings.reorder")}`}
+                          aria-keyshortcuts="ArrowUp ArrowDown"
+                          onDragStart={(event) => {
+                            const { left, top } = row.getBoundingClientRect();
+                            if (event.dataTransfer) {
+                              event.dataTransfer.effectAllowed = "move";
+                              event.dataTransfer.setDragImage(row, event.clientX - left, event.clientY - top);
+                            }
+                            setDragging(item.id);
+                          }}
+                          onDragEnd={endDrag}
+                          onKeyDown={(event) => {
+                            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                            event.preventDefault();
+                            moveItem(props.side, item.id, index() + (event.key === "ArrowUp" ? -1 : 1));
+                            event.currentTarget.focus();
+                          }}
+                        >
+                          <ui.Icon name={ctx.icons.dragHandle} size="normal" />
+                        </span>
                       </ui.Tooltip>
-                      <ui.Tooltip value={ctx.t("settings.moveDown")}>
-                        <ui.IconButton
-                          icon={ctx.icons.moveDown}
-                          size="small"
-                          label={ctx.t("settings.moveDown")}
-                          disabled={index() === props.items.length - 1}
-                          onClick={() => moveItem(props.side, item.id, 1)}
+                    </Show>
+                    <ui.SettingsRow id={rowId(item)} title={item.title()} description={item.description()}>
+                      <div class="opencode-footer-settings__controls">
+                        <ui.Select
+                          label={ctx.t("settings.side")}
+                          options={sideOptions()}
+                          value={sideOf(item.id)}
+                          onChange={(value) => setSide(item, value)}
                         />
-                      </ui.Tooltip>
-                    </div>
-                    <ui.Switch
-                      label={item.title()}
-                      hideLabel
-                      checked={isEnabled(item.id)}
-                      onChange={(checked) => setEnabled(item, checked)}
-                    />
+                        <ui.Switch
+                          label={item.title()}
+                          hideLabel
+                          checked={isEnabled(item.id)}
+                          onChange={(checked) => setEnabled(item, checked)}
+                        />
+                      </div>
+                    </ui.SettingsRow>
                   </div>
-                </ui.SettingsRow>
-              )}
+                );
+              }}
             </For>
           </ui.SettingsSection>
         </Show>

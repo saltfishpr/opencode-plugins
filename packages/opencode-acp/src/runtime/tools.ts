@@ -4,11 +4,13 @@ import type { SessionContext } from "@opencode/plugin/promise/session";
 import { z } from "zod";
 
 import type { AgentConfig } from "../config.js";
+import type { SessionKind } from "../location.js";
 import type { AgentCatalogService, AgentProbeResult } from "./catalog.js";
 import type { TaskManager } from "./task-manager.js";
 
 const ACP_NAMESPACE = "acp";
-const DELEGATE_TOOL_NAME = `${ACP_NAMESPACE}_delegate`;
+const ACP_AGENTS_TOOL_NAME = `${ACP_NAMESPACE}_agents`;
+const ACP_DELEGATE_TOOL_NAME = `${ACP_NAMESPACE}_delegate`;
 
 const AcpAgentsInputSchema = z.object({
   agent: z
@@ -47,6 +49,7 @@ const AcpDelegateInputSchema = z.object({
 });
 
 export interface RegisterAcpToolsDeps {
+  readonly getSessionKind: (sessionID: string) => Promise<SessionKind>;
   readonly getAgents: () => Promise<readonly AgentConfig[]>;
   readonly catalog: AgentCatalogService;
   readonly taskManager: TaskManager;
@@ -163,7 +166,10 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
             "List configured external ACP agents. By default returns static configuration without launching agent processes. Pass `agent` or `probe: true` to probe available models and per-model thinking levels (cached).",
           input: AcpAgentsInputSchema,
           options: { namespace: ACP_NAMESPACE, codemode: false },
-          execute: async (input) => {
+          execute: async (input, toolCtx) => {
+            if ((await deps.getSessionKind(toolCtx.sessionID)) !== "primary") {
+              throw new Error("ACP tools are available only in primary sessions.");
+            }
             const agents = await deps.getAgents();
             const refresh = input.refresh === true;
 
@@ -274,21 +280,31 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
       }),
     );
 
-    const injectAvailableAgents = async (event: SessionContext): Promise<void> => {
-      const tool = event.tools[DELEGATE_TOOL_NAME];
+    // `/context` estimates usage without running the context hook, so it can still list tools removed from model requests.
+    const prepareSessionTools = async (
+      event: SessionContext,
+      options: { syncInstructions?: boolean } = {},
+    ): Promise<void> => {
+      const kind = await deps.getSessionKind(event.sessionID);
+      if (options.syncInstructions && kind !== "unknown") {
+        deps.taskManager.syncSessionInstructions(event.sessionID, kind);
+      }
+      if (kind !== "primary") {
+        delete event.tools[ACP_AGENTS_TOOL_NAME];
+        delete event.tools[ACP_DELEGATE_TOOL_NAME];
+        return;
+      }
+      const tool = event.tools[ACP_DELEGATE_TOOL_NAME];
       if (tool === undefined) return;
       const agents = await deps.getAgents();
       tool.description = `${tool.description}${formatAvailableAgentsSuffix(agents)}`;
     };
 
     registrations.push(
-      await ctx.session.hook("context", async (event) => {
-        deps.taskManager.reconcileSessionInstructions(event.sessionID);
-        await injectAvailableAgents(event);
-      }),
+      await ctx.session.hook("context", (event) => prepareSessionTools(event, { syncInstructions: true })),
     );
-    registrations.push(await ctx.session.hook("compaction", injectAvailableAgents));
-    registrations.push(await ctx.session.hook("generate", injectAvailableAgents));
+    registrations.push(await ctx.session.hook("compaction", prepareSessionTools));
+    registrations.push(await ctx.session.hook("generate", prepareSessionTools));
   } catch (error) {
     await disposeRegistrations(registrations).catch(() => {});
     throw error;

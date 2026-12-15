@@ -3,7 +3,7 @@ import type { Registration } from "@opencode/plugin/promise/registration";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 
 import { delay, untilAbort } from "./async.js";
-import { logWarn } from "./log.js";
+import { logDebug, logWarn } from "./log.js";
 import { AcpRpc } from "./rpc.js";
 import { AgentCatalogService, sanitizeProbeError } from "./runtime/catalog.js";
 import { AcpClientPool } from "./runtime/client-pool.js";
@@ -15,6 +15,8 @@ import type { AcpServer } from "./server.js";
 
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 10_000;
+
+export type SessionKind = "primary" | "subagent" | "unknown";
 
 /**
  * Returns true only when the event carries an explicit location that differs
@@ -57,6 +59,11 @@ export class AcpLocation {
   private unsubscribeConfig?: () => void;
   private eventLoopPromise?: Promise<void>;
 
+  // Temporary instrumentation: remove once we know whether session lookups need caching.
+  private sessionKindLookupCount = 0;
+  private sessionKindLookupTotalMs = 0;
+  private sessionKindLookupFailureCount = 0;
+
   constructor(
     private readonly host: AcpServer,
     private readonly ctx: Plugin.Context,
@@ -83,6 +90,33 @@ export class AcpLocation {
     return this.ctx;
   }
 
+  private readonly getSessionKind = async (sessionID: string): Promise<SessionKind> => {
+    let kind: SessionKind;
+    let failure: unknown;
+    const start = performance.now();
+    try {
+      const session = await this.ctx.session.get({ sessionID });
+      kind = session.parentID !== undefined ? "subagent" : "primary";
+    } catch (error) {
+      kind = "unknown";
+      failure = error;
+    }
+
+    const elapsedMs = performance.now() - start;
+    this.sessionKindLookupCount++;
+    this.sessionKindLookupTotalMs += elapsedMs;
+    if (kind === "unknown") {
+      this.sessionKindLookupFailureCount++;
+      logWarn("acp", `could not determine session kind for "${sessionID}": ${failure}`);
+    }
+    const averageMs = this.sessionKindLookupTotalMs / this.sessionKindLookupCount;
+    logDebug(
+      "acp",
+      `getSessionKind kind=${kind} duration=${elapsedMs.toFixed(2)}ms calls=${this.sessionKindLookupCount} avg=${averageMs.toFixed(2)}ms failures=${this.sessionKindLookupFailureCount}`,
+    );
+    return kind;
+  };
+
   private async start(): Promise<void> {
     await this.host.acquire(this);
     this.acquired = true;
@@ -99,6 +133,7 @@ export class AcpLocation {
       pool,
       permissionBridge,
       store,
+      getSessionKind: this.getSessionKind,
       getAgent: (id) => this.host.getAgent(this.ctx, id),
       getAgents: () => this.host.getAgents(this.ctx),
     });
@@ -166,6 +201,7 @@ export class AcpLocation {
     taskManager.setEventEmitter(this.registration.events);
 
     this.toolRegistration = await registerAcpTools(this.ctx, {
+      getSessionKind: this.getSessionKind,
       getAgents: () => this.host.getAgents(this.ctx),
       catalog,
       taskManager,

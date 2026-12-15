@@ -1,0 +1,43 @@
+{
+  "name": "@saltfishpr/opencode-pstack",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Native OpenCode plugin for pstack: 60 engineering workflow and principle skills, Poteto agents, cross-provider multi-model delegation, and Desktop settings.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saltfishpr/opencode-plugins.git",
+    "directory": "packages/opencode-pstack"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./gui-experimental": "./dist/gui-experimental.cjs",
+    "./rpc": "./src/rpc.ts"
+  },
+  "files": [
+    "src",
+    "dist",
+    "pstack"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "typecheck": "tsc --noEmit",
+    "prepack": "pnpm run build",
+    "sync:pstack": "node scripts/sync-pstack.mjs"
+  },
+  "dependencies": {
+    "@opencode/plugin": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@opencode/client": "catalog:",
+    "@saltfishpr/opencode-shared-gui": "workspace:*",
+    "@types/node": "catalog:",
+    "solid-js": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plugin-solid": "catalog:"
+  }
+}

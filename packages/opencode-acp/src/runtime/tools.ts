@@ -7,6 +7,9 @@ import type { AgentConfig } from "../config.js";
 import type { AgentCatalogService, AgentProbeResult } from "./catalog.js";
 import type { TaskManager } from "./task-manager.js";
 
+const ACP_NAMESPACE = "acp";
+const DELEGATE_TOOL_NAME = `${ACP_NAMESPACE}_delegate`;
+
 const AcpAgentsInputSchema = z.object({
   agent: z
     .string()
@@ -93,6 +96,27 @@ function formatStaticAgent(agent: AgentConfig, cached: AgentProbeResult | undefi
   };
 }
 
+function formatDisabledAgent(agent: AgentConfig) {
+  return {
+    id: agent.id,
+    name: agent.name,
+    enabled: false,
+    defaultMode: agent.defaultMode || null,
+    note: "Agent is disabled and was not probed.",
+  };
+}
+
+function formatProbedAgent(agent: AgentConfig, cached: boolean, probe: AgentProbeResult) {
+  return {
+    id: agent.id,
+    name: agent.name,
+    enabled: agent.enabled,
+    defaultMode: agent.defaultMode || null,
+    cached,
+    probe: formatProbeForTool(probe),
+  };
+}
+
 function formatAvailableAgentsSuffix(agents: readonly AgentConfig[]): string {
   const enabled = agents.filter((agent) => agent.enabled).sort((a, b) => a.id.localeCompare(b.id));
   if (enabled.length === 0) {
@@ -127,12 +151,18 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
   try {
     registrations.push(
       await ctx.tool.transform((editor) => {
+        editor.namespace({
+          name: ACP_NAMESPACE,
+          description:
+            "Native OpenCode tools for external ACP agents: inspect configured agents and their models (`acp_agents`), and delegate tasks asynchronously (`acp_delegate`).",
+        });
+
         editor.add({
-          name: "acp_agents",
+          name: "agents",
           description:
             "List configured external ACP agents. By default returns static configuration without launching agent processes. Pass `agent` or `probe: true` to probe available models and per-model thinking levels (cached).",
           input: AcpAgentsInputSchema,
-          options: { codemode: false },
+          options: { namespace: ACP_NAMESPACE, codemode: false },
           execute: async (input) => {
             const agents = await deps.getAgents();
             const refresh = input.refresh === true;
@@ -151,39 +181,14 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
 
               if (!target.enabled) {
                 return {
-                  content: JSON.stringify(
-                    {
-                      agent: {
-                        id: target.id,
-                        name: target.name,
-                        enabled: false,
-                        defaultMode: target.defaultMode || null,
-                        note: "Agent is disabled and was not probed.",
-                      },
-                    },
-                    null,
-                    2,
-                  ),
+                  content: JSON.stringify({ agent: formatDisabledAgent(target) }, null, 2),
                 };
               }
 
               const wasCached = !refresh && deps.catalog.getCached(target) !== undefined;
               const probe = await deps.catalog.probe(target, { refresh });
               return {
-                content: JSON.stringify(
-                  {
-                    agent: {
-                      id: target.id,
-                      name: target.name,
-                      enabled: target.enabled,
-                      defaultMode: target.defaultMode || null,
-                      cached: wasCached,
-                      probe: formatProbeForTool(probe),
-                    },
-                  },
-                  null,
-                  2,
-                ),
+                content: JSON.stringify({ agent: formatProbedAgent(target, wasCached, probe) }, null, 2),
               };
             }
 
@@ -191,24 +196,11 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
               const entries = await Promise.all(
                 agents.map(async (agent) => {
                   if (!agent.enabled) {
-                    return {
-                      id: agent.id,
-                      name: agent.name,
-                      enabled: false,
-                      defaultMode: agent.defaultMode || null,
-                      note: "Agent is disabled and was not probed.",
-                    };
+                    return formatDisabledAgent(agent);
                   }
                   const wasCached = !refresh && deps.catalog.getCached(agent) !== undefined;
                   const probe = await deps.catalog.probe(agent, { refresh });
-                  return {
-                    id: agent.id,
-                    name: agent.name,
-                    enabled: agent.enabled,
-                    defaultMode: agent.defaultMode || null,
-                    cached: wasCached,
-                    probe: formatProbeForTool(probe),
-                  };
+                  return formatProbedAgent(agent, wasCached, probe);
                 }),
               );
 
@@ -230,11 +222,11 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
         });
 
         editor.add({
-          name: "acp_delegate",
+          name: "delegate",
           description:
             'Delegate a task asynchronously to a configured external ACP agent, or send a follow-up prompt to an existing task by `task_id` (passing an active `task_id` interrupts the in-flight turn and redirects the task). New tasks start with fresh context—include all relevant context, file paths, and instructions when `task_id` is omitted. Returns immediately with a `task_id`; a `<background-result type="acp" task_id="...">` message is delivered back to this session automatically when the task finishes. Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the task\'s progress.',
           input: AcpDelegateInputSchema,
-          options: { codemode: false },
+          options: { namespace: ACP_NAMESPACE, codemode: false },
           execute: async (input, toolCtx) => {
             // Intentionally avoid reading or spreading `toolCtx.signal`: accessing it opts into cooperative stop.
             const result = await deps.taskManager.delegate(input, {
@@ -283,7 +275,7 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
     );
 
     const injectAvailableAgents = async (event: SessionContext): Promise<void> => {
-      const tool = event.tools.acp_delegate;
+      const tool = event.tools[DELEGATE_TOOL_NAME];
       if (tool === undefined) return;
       const agents = await deps.getAgents();
       tool.description = `${tool.description}${formatAvailableAgentsSuffix(agents)}`;

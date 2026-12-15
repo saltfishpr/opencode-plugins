@@ -519,9 +519,6 @@ export function Settings(props: { servers: ServerSelection }) {
                   {ctx.t("overview.modelsCount", { count: String(current().availableModels.length) })}
                 </span>
               </ctx.ui.SettingsRow>
-            </ctx.ui.SettingsSection>
-
-            <ctx.ui.SettingsSection title={ctx.t("budget.section")}>
               <ctx.ui.SettingsRow
                 id="pstack-budget"
                 title={ctx.t("budget.label")}

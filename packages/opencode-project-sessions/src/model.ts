@@ -16,6 +16,7 @@ export type ProjectGroup = {
   server: string;
   directory: string;
   name: string;
+  projectID?: string;
   entries: Entry[];
 };
 
@@ -28,18 +29,31 @@ export function pathKey(path: string) {
   return /^[a-z]:\//i.test(normalized) ? normalized.toLowerCase() : normalized;
 }
 
-export function projectDirectory(session: SessionInfo, projects: ProjectListOutput) {
-  const project = projects.find((item) => item.id === session.projectID);
+function projectAtDirectory(project: ProjectListOutput[number], directory: string) {
+  return (
+    project.id !== "global" && [project.canonical, ...project.sandboxes].some((root) => pathKey(root) === directory)
+  );
+}
+
+function projectContains(project: ProjectListOutput[number], directory: string) {
+  const key = pathKey(project.canonical);
+  return key !== "/" && directory.startsWith(`${key}/`);
+}
+
+// Resolves a session to the same project OpenCode Desktop assigns it to: an exact project root
+// or sandbox first, then the session's project ID, then the longest containing project root.
+// The global project never claims unrelated non-Git directories, so those stay separate per directory.
+export function projectForSession(session: SessionInfo, projects: ProjectListOutput) {
   const directory = pathKey(session.location.directory);
-  // The global project does not make unrelated non-Git directories one project.
-  if (project && project.id !== "global" && pathKey(project.canonical) !== "/") {
-    const belongs = [project.canonical, ...project.sandboxes].some((root) => {
-      const key = pathKey(root);
-      return directory === key || directory.startsWith(`${key}/`);
-    });
-    if (belongs) return project.canonical;
-  }
-  return session.location.directory;
+  const exact =
+    projects.find((project) => project.id === session.projectID && projectAtDirectory(project, directory)) ??
+    projects.find((project) => projectAtDirectory(project, directory));
+  if (exact) return exact;
+  const own = projects.find((project) => project.id === session.projectID && project.id !== "global");
+  if (own) return own;
+  return projects
+    .filter((project) => project.id !== "global" && projectContains(project, directory))
+    .sort((a, b) => pathKey(b.canonical).length - pathKey(a.canonical).length)[0];
 }
 
 export function groupSessions(snapshots: Record<string, Snapshot>) {
@@ -47,16 +61,17 @@ export function groupSessions(snapshots: Record<string, Snapshot>) {
   for (const [server, snapshot] of Object.entries(snapshots)) {
     for (const session of snapshot.sessions) {
       if (session.parentID || session.time.archived !== undefined) continue;
-      const directory = projectDirectory(session, snapshot.projects);
+      const project = projectForSession(session, snapshot.projects);
+      const directory = project?.canonical ?? session.location.directory;
       const key = `${server}\0${pathKey(directory)}`;
       let group = groups.get(key);
       if (!group) {
-        const project = snapshot.projects.find((item) => item.id === session.projectID);
         group = {
           key,
           server,
           directory,
-          name: (project?.id !== "global" && project?.name) || pathKey(directory).split("/").at(-1) || directory,
+          name: project?.name || pathKey(directory).split("/").at(-1) || directory,
+          projectID: project?.id,
           entries: [],
         };
         groups.set(key, group);

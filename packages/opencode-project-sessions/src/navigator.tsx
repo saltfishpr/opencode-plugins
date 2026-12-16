@@ -423,7 +423,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
       const findProject = (projects: Snapshot["projects"]) =>
         projects.find((project) => project.id !== "global" && pathKey(project.canonical) === pathKey(group.directory))
           ?.id;
-      let projectID = findProject(snapshots[group.server]?.projects ?? []);
+      let projectID = group.projectID ?? findProject(snapshots[group.server]?.projects ?? []);
       if (!projectID) projectID = findProject(await server.client.project.list({ archived: true }, request()));
       const filter = projectID ? { project: projectID } : { directory: group.directory };
       const listRoots = async (archived: boolean) => {

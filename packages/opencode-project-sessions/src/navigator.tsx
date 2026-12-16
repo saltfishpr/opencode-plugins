@@ -526,10 +526,9 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   };
   const metadata = (entry: Entry, group: ProjectGroup) => {
     const branch = ctx.servers.get(entry.server)?.data.location.vcs.info(entry.session.location)?.branch.current;
-    if (branch) return branch;
-    return pathKey(entry.session.location.directory) === pathKey(group.directory)
-      ? undefined
-      : entry.session.location.directory;
+    if (branch) return { text: branch };
+    const directory = entry.session.location.directory;
+    return pathKey(directory) === pathKey(group.directory) ? undefined : { text: directory, tooltip: directory };
   };
   const hints = [
     { keys: ["↑", "↓"], label: "selectHint" },

@@ -2,6 +2,7 @@ import { For, Show, type JSX } from "solid-js";
 
 import type { NavigatorContext } from "../definition";
 import type { Entry, ProjectGroup } from "../model";
+import { PathText } from "./Path";
 
 export function Project(props: {
   ctx: NavigatorContext;
@@ -33,47 +34,36 @@ export function Project(props: {
   return (
     <section class="ps-group" aria-label={props.group.name}>
       <div class="ps-project-row" data-changing={props.creating || undefined}>
-        <ui.Tooltip
-          value={
-            <span class="ps-path-tooltip" dir="auto">
-              {props.group.directory}
-            </span>
-          }
-          placement="bottom"
+        <button
+          type="button"
+          class="ps-row ps-project"
+          data-nav={`project:${key}`}
+          data-kind="project"
+          data-group={key}
+          tabIndex={props.focused === `project:${key}` || (!props.focused && props.first) ? 0 : -1}
+          aria-expanded={total() ? props.expanded : undefined}
+          onClick={() => {
+            if (total()) props.onToggle();
+          }}
         >
-          <button
-            type="button"
-            class="ps-row ps-project"
-            data-nav={`project:${key}`}
-            data-kind="project"
-            data-group={key}
-            tabIndex={props.focused === `project:${key}` || (!props.focused && props.first) ? 0 : -1}
-            aria-expanded={total() ? props.expanded : undefined}
-            onClick={() => {
-              if (total()) props.onToggle();
-            }}
-          >
-            <ui.Icon
-              class={total() ? undefined : "ps-no-sessions"}
-              name={props.expanded ? "chevron-down" : "chevron-right"}
-            />
-            <ui.Icon name="folder" />
-            <span class="ps-copy">
-              <span class="ps-title">{props.group.name}</span>
-              <span class="ps-description" dir="auto">
-                {props.group.directory}
-              </span>
-            </span>
-            <span class="ps-project-meta">
-              <Show when={props.serverName !== undefined}>
-                <span class="ps-server">{props.serverName}</span>
-              </Show>
-              <Show when={total()}>
-                <span class="ps-count">{total()}</span>
-              </Show>
-            </span>
-          </button>
-        </ui.Tooltip>
+          <ui.Icon
+            class={total() ? undefined : "ps-no-sessions"}
+            name={props.expanded ? "chevron-down" : "chevron-right"}
+          />
+          <ui.Icon name="folder" />
+          <span class="ps-copy">
+            <span class="ps-title">{props.group.name}</span>
+            <PathText text={props.group.directory} />
+          </span>
+          <span class="ps-project-meta">
+            <Show when={props.serverName !== undefined}>
+              <span class="ps-server">{props.serverName}</span>
+            </Show>
+            <Show when={total()}>
+              <span class="ps-count">{total()}</span>
+            </Show>
+          </span>
+        </button>
         <div class="ps-project-actions">
           <Show
             when={props.hidden}

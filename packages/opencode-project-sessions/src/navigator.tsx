@@ -27,13 +27,13 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   const incomplete = () => data.failed() || data.backfillFailed();
   const [query, setQuery] = createSignal("");
   const [searchExpanded, setSearchExpanded] = createSignal<Record<string, boolean>>({});
-  const [scope, setScope] = createSignal<"all" | "current" | "removed">(prefs.value.scope);
+  const [scope, setScope] = createSignal<"all" | "current" | "hidden">(prefs.value.scope);
   const [focused, setFocused] = createSignal("");
   const [orderFrozen, setOrderFrozen] = createSignal(false);
   const [opening, setOpening] = createSignal<string>();
   const [changing, setChanging] = createSignal<{
     key: string;
-    action: SessionAction | "remove" | "deleteProject";
+    action: SessionAction | "deleteProject";
   }>();
   const [confirming, setConfirming] = createSignal(false);
   const actionsDisabled = () => !!opening() || !!changing();
@@ -59,7 +59,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   });
 
   const allGroups = createMemo(() => groupSessions(data.snapshots()));
-  const removedKeys = createMemo(() =>
+  const hiddenKeys = createMemo(() =>
     Object.keys(ctx.stores.removedProjects.value).filter((key) => ctx.stores.removedProjects.value[key]),
   );
   const currentKey = () => {
@@ -82,8 +82,8 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   const sessionOrder = new Map<string, number>();
   const ordered = createMemo(() => {
     const available = new Map(allGroups().map((group) => [group.key, group]));
-    // Removed records must remain recoverable without a server or session cache.
-    for (const key of removedKeys()) {
+    // Hidden records must remain recoverable without a server or session cache.
+    for (const key of hiddenKeys()) {
       if (available.has(key)) continue;
       const separator = key.indexOf("\0");
       const server = key.slice(0, separator);
@@ -143,7 +143,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   });
   const groups = createMemo(() =>
     ordered().flatMap((group) => {
-      if (!!ctx.stores.removedProjects.value[group.key] !== (effectiveScope() === "removed")) return [];
+      if (!!ctx.stores.removedProjects.value[group.key] !== (effectiveScope() === "hidden")) return [];
       if (effectiveScope() === "current" && group.key !== currentProject()) return [];
       if (!searching()) return [group];
       const projectText = `${group.name} ${group.directory}`.toLocaleLowerCase(ctx.locale.locale());
@@ -175,7 +175,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
     });
   };
   const rememberScroll = () => {
-    if (searching() || !browsing || effectiveScope() === "removed") return;
+    if (searching() || !browsing || effectiveScope() === "hidden") return;
     const key = scrollKey();
     const position = list.scrollTop;
     if ((prefs.value.scroll[key] ?? 0) === position) return;
@@ -199,7 +199,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
   });
 
   createEffect(() => {
-    if (restored || searching() || effectiveScope() === "removed") return;
+    if (restored || searching() || effectiveScope() === "hidden") return;
     const session = currentSession();
     const key = currentKey();
     const displayed = groups();
@@ -241,21 +241,21 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
     setSearchExpanded({});
     queueMicrotask(() => {
       if (!controller.signal.aborted)
-        list.scrollTop = searching() || effectiveScope() === "removed" ? 0 : (prefs.value.scroll[scrollKey()] ?? 0);
+        list.scrollTop = searching() || effectiveScope() === "hidden" ? 0 : (prefs.value.scroll[scrollKey()] ?? 0);
     });
   };
-  const changeScope = (value: "all" | "current" | "removed") => {
+  const changeScope = (value: "all" | "current" | "hidden") => {
     beginBrowsing();
     setScope(value);
     setSearchExpanded({});
-    if (value !== "removed")
+    if (value !== "hidden")
       prefs.update((draft) => {
         draft.scope = value;
       });
     list.scrollTop = 0;
   };
   createEffect(() => {
-    if (scope() !== "removed" || removedKeys().length) return;
+    if (scope() !== "hidden" || hiddenKeys().length) return;
     changeScope("all");
     changeQuery("");
   });
@@ -355,28 +355,27 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
     }
   };
 
-  const removeProject = async (group: ProjectGroup) => {
+  const focusProjectAt = (index: number) => {
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      const buttons = [...list.querySelectorAll<HTMLButtonElement>("[data-kind='project']")];
+      const next = buttons[Math.min(index, buttons.length - 1)];
+      if (next) next.focus({ preventScroll: true });
+      else list.parentElement?.querySelector<HTMLInputElement>("input")?.focus();
+    });
+  };
+
+  const hideProject = (group: ProjectGroup) => {
     if (opening() || changing()) return;
-    setChanging({ key: group.key, action: "remove" });
     setError(undefined);
+    const index = groups().findIndex((item) => item.key === group.key);
     try {
-      if (
-        !(await confirm({
-          title: ctx.t("removeProjectTitle"),
-          confirm: ctx.t("remove"),
-          cancel: ctx.t("cancel"),
-          danger: true,
-        })) ||
-        controller.signal.aborted
-      )
-        return;
       ctx.stores.removedProjects.update((draft) => {
         draft[group.key] = true;
       });
+      focusProjectAt(index);
     } catch {
-      if (!controller.signal.aborted) setError({ key: group.key, message: ctx.t("removeProjectFailed") });
-    } finally {
-      if (!controller.signal.aborted) setChanging(undefined);
+      if (!controller.signal.aborted) setError({ key: group.key, message: ctx.t("hideProjectFailed") });
     }
   };
 
@@ -388,13 +387,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
       ctx.stores.removedProjects.update((draft) => {
         delete draft[group.key];
       });
-      queueMicrotask(() => {
-        if (controller.signal.aborted) return;
-        const buttons = [...list.querySelectorAll<HTMLButtonElement>("[data-kind='project']")];
-        const next = buttons[Math.min(index, buttons.length - 1)];
-        if (next) next.focus({ preventScroll: true });
-        else list.parentElement?.querySelector<HTMLInputElement>("input")?.focus();
-      });
+      focusProjectAt(index);
     } catch {
       setError({ key: group.key, message: ctx.t("restoreProjectFailed") });
     }
@@ -602,14 +595,14 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
               >
                 {ctx.t("currentProject")}
               </button>
-              <Show when={removedKeys().length}>
+              <Show when={hiddenKeys().length}>
                 <button
                   type="button"
                   class="ps-scope"
-                  aria-pressed={effectiveScope() === "removed"}
-                  onClick={() => changeScope("removed")}
+                  aria-pressed={effectiveScope() === "hidden"}
+                  onClick={() => changeScope("hidden")}
                 >
-                  {ctx.t("removed")}
+                  {ctx.t("hidden")}
                 </button>
               </Show>
             </div>
@@ -649,7 +642,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
           onScroll={rememberScroll}
         >
           <Show
-            when={allGroups().length || effectiveScope() === "removed" || !data.initialLoading()}
+            when={allGroups().length || effectiveScope() === "hidden" || !data.initialLoading()}
             fallback={
               <div class="ps-skeleton" role="status" aria-label={ctx.t("loading")}>
                 <For each={[0, 1, 2, 3]}>
@@ -671,7 +664,7 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
                     ctx={ctx}
                     group={group()}
                     visible={visible(group())}
-                    removed={effectiveScope() === "removed"}
+                    hidden={effectiveScope() === "hidden"}
                     expanded={expanded(key)}
                     focused={focused()}
                     first={key === groups()[0]?.key}
@@ -681,14 +674,13 @@ export function Navigator(props: { ctx: NavigatorContext; cache: Map<string, Sna
                       if (ctx.servers.list().length > 1 || !server) return server?.name ?? id;
                     })()}
                     creating={opening() === key}
-                    removing={changing()?.key === key}
                     deleting={changing()?.key === key && changing()?.action === "deleteProject"}
                     actionsDisabled={actionsDisabled()}
                     createDisabled={remoteActionsDisabled(group().server)}
                     deleteDisabled={remoteActionsDisabled(group().server)}
                     onToggle={() => toggle(key)}
                     onCreate={() => void open(group())}
-                    onRemove={() => void removeProject(group())}
+                    onHide={() => hideProject(group())}
                     onRestore={() => restoreProject(group())}
                     onDelete={() => void deleteProject(group())}
                     onMore={() =>

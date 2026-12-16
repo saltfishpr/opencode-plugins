@@ -7,20 +7,19 @@ export function Project(props: {
   ctx: NavigatorContext;
   group: ProjectGroup;
   visible: Entry[];
-  removed: boolean;
+  hidden: boolean;
   expanded: boolean;
   focused: string;
   first: boolean;
   serverName?: string;
   creating: boolean;
-  removing: boolean;
   deleting: boolean;
   actionsDisabled: boolean;
   createDisabled: boolean;
   deleteDisabled: boolean;
   onToggle(): void;
   onCreate(): void;
-  onRemove(): void;
+  onHide(): void;
   onRestore(): void;
   onDelete(): void;
   onMore(): void;
@@ -33,7 +32,7 @@ export function Project(props: {
 
   return (
     <section class="ps-group" aria-label={props.group.name}>
-      <div class="ps-project-row" data-changing={props.creating || props.removing || undefined}>
+      <div class="ps-project-row" data-changing={props.creating || undefined}>
         <button
           type="button"
           class="ps-row ps-project"
@@ -68,7 +67,7 @@ export function Project(props: {
         </button>
         <div class="ps-project-actions">
           <Show
-            when={props.removed}
+            when={props.hidden}
             fallback={
               <>
                 <ui.IconButton
@@ -80,12 +79,11 @@ export function Project(props: {
                   onClick={() => props.onCreate()}
                 />
                 <ui.IconButton
-                  icon="trash"
-                  label={props.ctx.t("removeProject")}
+                  icon="outline-eye-slash"
+                  label={props.ctx.t("hideProject")}
                   variant="ghost-muted"
-                  busy={props.removing}
                   disabled={props.actionsDisabled}
-                  onClick={() => props.onRemove()}
+                  onClick={() => props.onHide()}
                 />
               </>
             }

@@ -14,7 +14,13 @@ import { registerPstackTools } from "./tools.js";
 
 export const POTETO_MODE_INSTRUCTION_KEY = "pstack/poteto-mode";
 
-const PSTACK_AGENTS = new Set(["poteto", "poteto-agent", "comment-sicko"]);
+const PSTACK_AGENTS = new Set([
+  "poteto",
+  "poteto-agent",
+  "comment-sicko",
+  "ci-watcher",
+  "thermo-nuclear-code-quality-review",
+]);
 const PSTACK_TOOL_NAMES = ["pstack_delegate", "pstack_config", "pstack_sessions"];
 
 function buildPotetoPrimaryInstructions(catalog: PstackCatalog): string {
@@ -59,6 +65,14 @@ function buildCommentSickoSystem(catalog: PstackCatalog): string {
   ].join("\n");
 }
 
+function buildTeamKitAgentSystem(catalog: PstackCatalog, agent: PstackCatalog["agents"]["ciWatcher"]): string {
+  return [
+    agent.content,
+    "",
+    `OpenCode note: bundled cursor-team-kit files live at \`${catalog.teamKitRoot}\`; Cursor-to-OpenCode tool and model mappings are at \`${catalog.harnessDocPath}\`. Use OpenCode's native shell, read, grep, glob, and \`pstack_delegate\` tools; when an instruction names a Cursor Task subagent type, map it through the harness doc.`,
+  ].join("\n");
+}
+
 function buildRuntimeContextBlock(catalog: PstackCatalog, effective: EffectiveConfig): string {
   const lines = [
     "<pstack-runtime>",
@@ -72,7 +86,8 @@ function buildRuntimeContextBlock(catalog: PstackCatalog, effective: EffectiveCo
     "- Run another skill -> built-in `skill` tool or read `<pstack_root>/skills/<name>/SKILL.md`.",
     "- setup-pstack / pstack-models.mdc -> `pstack_config` tool (or Desktop Settings > pstack).",
     "- agent-transcripts -> `pstack_sessions` tool (workspace-scoped).",
-    "- Cursor-only features (Cursor Automations, active Bugbot triggers, Cursor Cloud dashboard, cursor-team-kit) -> output `Skipped in OpenCode: <step>. <reason>.` and continue.",
+    "- cursor-team-kit -> bundled under `<pstack_root>/cursor-team-kit`; its skills (deslop, control-cli, control-ui, verify-this, etc.) work via the skill tool or slash commands, and its agents (ci-watcher, thermo-nuclear-code-quality-review) work via `pstack_delegate`.",
+    "- Cursor-only features (Cursor Automations, active Bugbot triggers, Cursor Cloud dashboard) -> output `Skipped in OpenCode: <step>. <reason>.` and continue.",
     "",
     "Active pstack model configuration:",
     formatRoleTable(effective.budget, effective.roles),
@@ -229,6 +244,14 @@ export class PstackLocation {
         effective !== undefined
           ? resolveAgentModelRef(effective.roles["judgment and prose"], effective.availableModels)
           : undefined;
+      const ciWatcherModel =
+        effective !== undefined
+          ? resolveAgentModelRef(effective.roles["swarm workers"], effective.availableModels)
+          : undefined;
+      const qualityReviewModel =
+        effective !== undefined
+          ? resolveAgentModelRef(effective.roles["judgment and prose"], effective.availableModels)
+          : undefined;
 
       editor.update("poteto", (agent) => {
         agent.name = "Poteto" as typeof agent.name;
@@ -257,6 +280,26 @@ export class PstackLocation {
           "A deranged comment-hater that savors deletion and condemns workaround code.";
         agent.system = buildCommentSickoSystem(catalog);
         agent.model = commentSickoModel as typeof agent.model;
+      });
+
+      editor.update("ci-watcher", (agent) => {
+        agent.name = "CI Watcher" as typeof agent.name;
+        agent.mode = "subagent";
+        agent.description =
+          catalog.agents.ciWatcher.description ??
+          "Watch PR CI for the current branch and report pass/fail with relevant failure links.";
+        agent.system = buildTeamKitAgentSystem(catalog, catalog.agents.ciWatcher);
+        agent.model = ciWatcherModel as typeof agent.model;
+      });
+
+      editor.update("thermo-nuclear-code-quality-review", (agent) => {
+        agent.name = "Thermo-Nuclear Code Quality Review" as typeof agent.name;
+        agent.mode = "subagent";
+        agent.description =
+          catalog.agents.thermoNuclearCodeQualityReview.description ??
+          "Thermo-nuclear code quality audit (maintainability, structure, 1k-line rule, spaghetti, code-judo).";
+        agent.system = buildTeamKitAgentSystem(catalog, catalog.agents.thermoNuclearCodeQualityReview);
+        agent.model = qualityReviewModel as typeof agent.model;
       });
     });
 

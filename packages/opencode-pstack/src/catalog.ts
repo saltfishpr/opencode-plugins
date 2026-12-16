@@ -26,6 +26,7 @@ export interface BundledAgent {
 
 export interface PstackCatalog {
   readonly root: string;
+  readonly teamKitRoot: string;
   readonly upstreamVersion: string;
   readonly skills: readonly BundledSkill[];
   readonly skillIds: ReadonlySet<string>;
@@ -34,6 +35,8 @@ export interface PstackCatalog {
   readonly agents: {
     readonly potetoAgent: BundledAgent;
     readonly commentSicko: BundledAgent;
+    readonly ciWatcher: BundledAgent;
+    readonly thermoNuclearCodeQualityReview: BundledAgent;
   };
   readonly harnessDocPath: string;
   readonly harnessDoc: string;
@@ -177,50 +180,61 @@ function readUpstreamVersion(pstackRoot: string): string {
 }
 
 function loadBundledSkills(pstackRoot: string): BundledSkill[] {
-  const skillsDir = path.join(pstackRoot, "skills");
-  let entries: string[];
-  try {
-    entries = readdirSync(skillsDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort((a, b) => a.localeCompare(b));
-  } catch (error) {
-    logWarn(`could not list bundled skills in ${skillsDir}: ${error instanceof Error ? error.message : String(error)}`);
-    return [];
-  }
-
+  const skillDirs = [path.join(pstackRoot, "skills"), path.join(pstackRoot, "cursor-team-kit", "skills")];
   const skills: BundledSkill[] = [];
-  for (const id of entries) {
-    const dir = path.join(skillsDir, id);
-    const skillPath = path.join(dir, "SKILL.md");
-    let raw: string;
+  const seen = new Set<string>();
+
+  for (const skillsDir of skillDirs) {
+    let entries: string[];
     try {
-      raw = readFileSync(skillPath, "utf8");
-    } catch {
+      entries = readdirSync(skillsDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort((a, b) => a.localeCompare(b));
+    } catch (error) {
+      logWarn(
+        `could not list bundled skills in ${skillsDir}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       continue;
     }
 
-    const { data, body } = parseFrontmatter(raw);
-    const name = typeof data.name === "string" && data.name.length > 0 ? data.name : id;
-    const description =
-      typeof data.description === "string" && data.description.length > 0 ? data.description : undefined;
-    const disableModelInvocation = data["disable-model-invocation"] === true;
-    const isPrinciple = id.startsWith("principle-");
+    for (const id of entries) {
+      if (seen.has(id)) {
+        logWarn(`skipped duplicate bundled skill ${id} in ${skillsDir}`);
+        continue;
+      }
+      const dir = path.join(skillsDir, id);
+      const skillPath = path.join(dir, "SKILL.md");
+      let raw: string;
+      try {
+        raw = readFileSync(skillPath, "utf8");
+      } catch {
+        continue;
+      }
 
-    skills.push({
-      id,
-      name,
-      description,
-      disableModelInvocation,
-      autoinvoke: !disableModelInvocation,
-      isPrinciple,
-      path: skillPath,
-      dir,
-      content: body.trimStart(),
-    });
+      const { data, body } = parseFrontmatter(raw);
+      const name = typeof data.name === "string" && data.name.length > 0 ? data.name : id;
+      const description =
+        typeof data.description === "string" && data.description.length > 0 ? data.description : undefined;
+      const disableModelInvocation = data["disable-model-invocation"] === true;
+      const isPrinciple = id.startsWith("principle-");
+      seen.add(id);
+
+      skills.push({
+        id,
+        name,
+        description,
+        disableModelInvocation,
+        autoinvoke: !disableModelInvocation,
+        isPrinciple,
+        path: skillPath,
+        dir,
+        content: body.trimStart(),
+      });
+    }
   }
 
-  return skills;
+  return skills.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function loadBundledAgent(pstackRoot: string, id: string, fileName: string): BundledAgent {
@@ -249,6 +263,7 @@ export function loadPstackCatalog(): PstackCatalog {
   if (cachedCatalog !== undefined) return cachedCatalog;
 
   const root = resolvePstackRoot();
+  const teamKitRoot = path.join(root, "cursor-team-kit");
   const upstreamVersion = readUpstreamVersion(root);
   const skills = loadBundledSkills(root);
   const skillIds = new Set(skills.map((skill) => skill.id));
@@ -259,6 +274,7 @@ export function loadPstackCatalog(): PstackCatalog {
 
   cachedCatalog = {
     root,
+    teamKitRoot,
     upstreamVersion,
     skills,
     skillIds,
@@ -267,6 +283,12 @@ export function loadPstackCatalog(): PstackCatalog {
     agents: {
       potetoAgent: loadBundledAgent(root, "poteto-agent", "poteto-agent.md"),
       commentSicko: loadBundledAgent(root, "comment-sicko", "comment-sicko.md"),
+      ciWatcher: loadBundledAgent(teamKitRoot, "ci-watcher", "ci-watcher.md"),
+      thermoNuclearCodeQualityReview: loadBundledAgent(
+        teamKitRoot,
+        "thermo-nuclear-code-quality-review",
+        "thermo-nuclear-code-quality-review.md",
+      ),
     },
     harnessDocPath,
     harnessDoc,

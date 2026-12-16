@@ -1,12 +1,13 @@
 # OpenCode pstack
 
-将 Cursor 的 [`pstack`](https://github.com/cursor/plugins/tree/main/pstack) 插件（Lauren Tan / poteto，`v0.15.51`）转换为原生 OpenCode V2 插件（Server + Desktop GUI），在 OpenCode 中提供严谨的工程工作流、跨 Provider 多模型委派与可视化角色模型配置。
+将 Cursor 的 [`pstack`](https://github.com/cursor/plugins/tree/main/pstack) 插件（Lauren Tan / poteto，`v0.15.51`）与 [`cursor-team-kit`](https://github.com/cursor/plugins/tree/main/cursor-team-kit) 插件转换为原生 OpenCode V2 插件（Server + Desktop GUI），在 OpenCode 中提供严谨的工程工作流、跨 Provider 多模型委派与可视化角色模型配置。
 
 ## 特性
 
-- **60 个内置 Skill（36 个工作流 + 24 个工程原则）**：按需加载并原生映射 `autoinvoke`（对应上游 `disable-model-invocation`）；如果用户或项目已定义同名 Skill，自动保留用户定义不覆盖。
-- **3 个原生 Agent**：提供主 Agent `Poteto`（常驻工作流模式）与两个子 Agent `poteto-agent`、`comment-sicko`，模型配置随角色设置自动同步。
-- **36 个工作流斜杠命令与会话级常驻模式**：注册 `/poteto-mode`、`/setup-pstack`、`/poteto-help`、`/arena`、`/swarm`、`/interrogate`、`/no-comments`、`/how`、`/why`、`/recall` 等 36 个工作流命令，并通过 `/poteto-mode on | off | status` 在当前会话内持久化开关常驻模式。
+- **78 个内置 Skill（54 个工作流 + 24 个工程原则）**：包含 pstack 的 60 个 Skill 与 `cursor-team-kit` 的 18 个 Skill，按需加载并原生映射 `autoinvoke`（对应上游 `disable-model-invocation`）；如果用户或项目已定义同名 Skill，自动保留用户定义不覆盖。
+- **5 个原生 Agent**：提供主 Agent `Poteto`（常驻工作流模式）与四个子 Agent `poteto-agent`、`comment-sicko`、`ci-watcher`、`thermo-nuclear-code-quality-review`，模型配置随角色设置自动同步。
+- **54 个工作流斜杠命令与会话级常驻模式**：注册 `/poteto-mode`、`/setup-pstack`、`/poteto-help`、`/arena`、`/swarm`、`/interrogate`、`/no-comments`、`/deslop`、`/control-cli`、`/control-ui`、`/verify-this`、`/fix-ci`、`/loop-on-ci`、`/review-and-ship`、`/pr-review-canvas`、`/how`、`/why`、`/recall` 等 54 个工作流命令，并通过 `/poteto-mode on | off | status` 在当前会话内持久化开关常驻模式。
+- **内置 `cursor-team-kit` 能力**：打包 `deslop`、`control-cli`、`control-ui`、`verify-this`、CI / PR 工作流、代码质量审查等 18 个 Skill、2 个 Agent 与 2 条规则；`workflow-from-chats` 已映射到 `pstack_sessions`，`pr-review-canvas` / `control-ui` 已映射到 OpenCode `browser` 或本地验证 harness。规则文件随包附带，可按需加入 `AGENTS.md`。
 - **3 个原生工具**：`pstack_delegate`、`pstack_config`、`pstack_sessions`，原生解决跨 Provider 多模型子 Agent 委派、隔离 Git Worktree、只读委派、真实可用模型探测与当前工作区历史会话检索。
 - **Desktop 配置页（`Settings › pstack`）**：支持多服务器切换、推理预算（`large` / `medium` / `small`）一键调整，以及单模型角色与评审面板（Panel）的逐项模型与 Variant 配置。
 - **非 pstack 会话零 Token 开销**：仅当会话处于 pstack 激活态时才注入 `<pstack-runtime>` 角色模型路由上下文，普通对话不增加任何额外提示词开销。
@@ -134,7 +135,7 @@ pnpm --filter @saltfishpr/opencode-pstack build
   - `prompt`（必填）：发给子 Agent 的任务指令。
   - `role`（可选）：按已配置的 pstack 角色名解析目标模型（如 `"bug-fix"`、`"swarm workers"`）。
   - `model`（可选）：显式指定模型（`providerID/modelID`、`providerID/modelID#variant` 或 `inherit-parent`），优先级高于 `role`。
-  - `agent`（可选，默认 `"poteto-agent"`）：目标子 Agent ID（如 `"poteto-agent"`、`"comment-sicko"`、`"general"`、`"explore"`）。
+  - `agent`（可选，默认 `"poteto-agent"`）：目标子 Agent ID（如 `"poteto-agent"`、`"comment-sicko"`、`"ci-watcher"`、`"thermo-nuclear-code-quality-review"`、`"general"`、`"explore"`）。
   - `readonly`（可选，默认 `false`）：为 `true` 时附加拒绝 `edit` 的权限规则，同时保留读取与 MCP 工具能力。
   - `worktree`（可选）：传 `true` 或 `{ name?, branch? }` 时通过 OpenCode Worktree API 创建隔离 Git Worktree 运行子任务。
   - `session_id`（可选）：传入已有子会话 ID 以续跑上下文。
@@ -164,7 +165,7 @@ pnpm --filter @saltfishpr/opencode-pstack build
 
 ### Commands
 
-本插件将全部 36 个非 `principle-*` 工作流 Skill 注册为原生斜杠命令（例如 `/poteto-mode`、`/setup-pstack`、`/poteto-help`、`/arena`、`/swarm`、`/interrogate`、`/architect`、`/no-comments`、`/how`、`/why`、`/recall`、`/tdd`、`/unslop` 等），触发时自动将对应 Skill 附加到当前消息。
+本插件将全部 54 个非 `principle-*` 工作流 Skill 注册为原生斜杠命令（例如 `/poteto-mode`、`/setup-pstack`、`/poteto-help`、`/arena`、`/swarm`、`/interrogate`、`/architect`、`/no-comments`、`/deslop`、`/control-cli`、`/control-ui`、`/verify-this`、`/fix-ci`、`/loop-on-ci`、`/review-and-ship`、`/pr-review-canvas`、`/how`、`/why`、`/recall`、`/tdd`、`/unslop` 等），触发时自动将对应 Skill 附加到当前消息。
 
 其中 `/poteto-mode` 额外支持会话级常驻子命令：
 
@@ -177,17 +178,19 @@ pnpm --filter @saltfishpr/opencode-pstack build
 
 ### Agents
 
-| Agent 名称      | ID              | 模式       | 说明                                                                                             |
-| --------------- | --------------- | ---------- | ------------------------------------------------------------------------------------------------ |
-| `Poteto`        | `poteto`        | `primary`  | 常驻 `poteto-mode` 主 Agent，通过 `instructions` 增强宿主默认系统提示词而不覆盖基础能力。        |
-| `Poteto Agent`  | `poteto-agent`  | `subagent` | 通用工程委派子 Agent，内置 `poteto-mode` 与 OpenCode 适配规范；模型同步 `feature, refactoring`。 |
-| `Comment Sicko` | `comment-sicko` | `subagent` | 专注代码注释审查与清理的子 Agent；模型同步 `judgment and prose`。                                |
+| Agent 名称                           | ID                                   | 模式       | 说明                                                                                              |
+| ------------------------------------ | ------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------- |
+| `Poteto`                             | `poteto`                             | `primary`  | 常驻 `poteto-mode` 主 Agent，通过 `instructions` 增强宿主默认系统提示词而不覆盖基础能力。         |
+| `Poteto Agent`                       | `poteto-agent`                       | `subagent` | 通用工程委派子 Agent，内置 `poteto-mode` 与 OpenCode 适配规范；模型同步 `feature, refactoring`。  |
+| `Comment Sicko`                      | `comment-sicko`                      | `subagent` | 专注代码注释审查与清理的子 Agent；模型同步 `judgment and prose`。                                 |
+| `CI Watcher`                         | `ci-watcher`                         | `subagent` | 监控 PR CI、读取失败日志并汇报结果；模型同步 `swarm workers`。                                    |
+| `Thermo-Nuclear Code Quality Review` | `thermo-nuclear-code-quality-review` | `subagent` | 严格的代码质量与可维护性审查子 Agent，加载同名 Skill 作为 rubric；模型同步 `judgment and prose`。 |
 
 ### Session Hook：`context`
 
 插件仅在检测到以下任一条件时，才会向会话上下文注入 `<pstack-runtime>`（包含内置 `pstack` 根目录路径、OpenCode 适配要点与 9 角色当前模型表）：
 
-- 当前 Agent 为 `poteto`、`poteto-agent` 或 `comment-sicko`；
+- 当前 Agent 为 `poteto`、`poteto-agent`、`comment-sicko`、`ci-watcher` 或 `thermo-nuclear-code-quality-review`；
 - 当前会话通过 `/poteto-mode on` 激活了 `pstack/poteto-mode` 指令；
 - 会话消息或系统提示中引用了任意内置 pstack Skill 或工具。
 
@@ -198,7 +201,7 @@ pnpm --filter @saltfishpr/opencode-pstack build
 ```mermaid
 flowchart LR
   User[用户输入 /poteto-mode 或切换 Poteto Agent] --> Hook[context Hook 按需注入 pstack-runtime]
-  Hook --> Skills[按需加载 60 个内置 Skill 与 opencode.md 适配表]
+  Hook --> Skills[按需加载 78 个内置 Skill 与 opencode.md 适配表]
   Skills --> Delegate[pstack_delegate 创建跨模型 / 只读 / Worktree 子会话]
   Skills --> Config[pstack_config & Desktop Settings 持久化配置]
   Skills --> Sessions[pstack_sessions 检索当前项目历史会话]
@@ -210,15 +213,18 @@ flowchart LR
 
 ## 上游同步与平台差异
 
-### 同步上游 `pstack`
+### 同步上游 `pstack` 与 `cursor-team-kit`
 
-本包将上游 [`cursor/plugins/pstack`](https://github.com/cursor/plugins/tree/main/pstack) 打包在 `packages/opencode-pstack/pstack/` 中，并通过同步脚本生成 OpenCode 原生适配文档 `pstack/docs/harness/opencode.md`。
+本包将上游 [`cursor/plugins/pstack`](https://github.com/cursor/plugins/tree/main/pstack) 打包在 `packages/opencode-pstack/pstack/` 中，将 [`cursor/plugins/cursor-team-kit`](https://github.com/cursor/plugins/tree/main/cursor-team-kit) 打包在 `packages/opencode-pstack/pstack/cursor-team-kit/` 中，并通过同步脚本生成 OpenCode 原生适配文档 `pstack/docs/harness/opencode.md`。
 
-更新或校验上游资产（先将 `cursor/plugins` 仓库检出到本地路径）：
+更新或校验上游资产（先将 `cursor/plugins` 仓库检出到本地路径；同步脚本默认从 `--source` 的 sibling 定位 `cursor-team-kit`）：
 
 ```bash
 # 从仓库根目录执行同步
 node packages/opencode-pstack/scripts/sync-pstack.mjs --source <path-to-cursor-plugins/pstack>
+
+# 如 cursor-team-kit 不在 sibling 目录，可显式指定
+node packages/opencode-pstack/scripts/sync-pstack.mjs --source <path-to-cursor-plugins/pstack> --team-kit-source <path-to-cursor-plugins/cursor-team-kit>
 
 # 仅校验是否存在漂移（CI 或发版前检查）
 node packages/opencode-pstack/scripts/sync-pstack.mjs --source <path-to-cursor-plugins/pstack> --check
@@ -231,7 +237,7 @@ node scripts/sync-pstack.mjs --source <path-to-cursor-plugins/pstack>
 node scripts/sync-pstack.mjs --source <path-to-cursor-plugins/pstack> --check
 ```
 
-同步脚本会复制全部 60 个 Skill、Agent 定义与指南文档，排除测试文件与文档图片以控制包体积，为使用 Cursor 术语的 `SKILL.md` 注入指向 `docs/harness/opencode.md` 的单行适配提示，保留 shell/CLI 脚本的执行权限，并校验所有术语映射与相对链接完整性。
+同步脚本会复制全部 78 个 Skill（pstack 60 个 + `cursor-team-kit` 18 个）、5 个 Agent 定义、指南文档、2 条规则与许可证，排除测试文件与文档图片以控制包体积，为使用 Cursor 术语的 `SKILL.md` 注入指向 `docs/harness/opencode.md` 的单行适配提示，保留 shell/CLI 脚本的执行权限，并校验所有术语映射与相对链接完整性。
 
 ### Cursor 专属功能差异
 
@@ -239,9 +245,8 @@ node scripts/sync-pstack.mjs --source <path-to-cursor-plugins/pstack> --check
 
 - **Bugbot 主动触发**：无法从本地主动触发 Cursor Bugbot 扫描；若 GitHub PR 上已有 Bugbot 评论，仍可通过 `gh` 正常读取与处置。
 - **Cursor Automations / `benny`**：依赖 Cursor 云端自动化调度与托管机器人，OpenCode 端不支持自动创建或托管。
-- **`cursor-team-kit`**：Cursor 内部团队工具包依赖，非公开通用能力，相关步骤自动跳过。
 
-其余 Cursor 概念均已原生映射到 OpenCode 能力（例如 `Task` → `pstack_delegate`、`AskQuestion` → 内置 `question`、`environment: "cloud"` → 隔离 Git Worktree、`agent-transcripts` → `pstack_sessions`、UI 核验 → OpenCode 内置浏览器工具）。
+其余 Cursor 概念均已原生映射到 OpenCode 能力（例如 `Task` → `pstack_delegate`、`AskQuestion` → 内置 `question`、`environment: "cloud"` → 隔离 Git Worktree、`agent-transcripts` → `pstack_sessions`、UI 核验 → OpenCode 内置浏览器工具）。`cursor-team-kit` 已随包内置：`workflow-from-chats` 通过 `pstack_sessions` 读取当前工作区会话，`pr-review-canvas` / `control-ui` 使用 OpenCode `browser` 工具或仓库本地 Playwright / CDP harness，其 `.mdc` 规则随包附带但不自动注入，可按需复制到 `AGENTS.md`。
 
 ## 常见问题
 
@@ -270,4 +275,4 @@ pnpm --filter @saltfishpr/opencode-pstack dev
 ## License
 
 - [MIT](./LICENSE)
-- 上游致谢：基于 Lauren Tan（poteto）的 [`cursor/plugins/pstack`](https://github.com/cursor/plugins/tree/main/pstack)（MIT License）移植并适配 OpenCode V2。
+- 上游致谢：基于 Lauren Tan（poteto）的 [`cursor/plugins/pstack`](https://github.com/cursor/plugins/tree/main/pstack)（MIT License）与 Cursor 的 [`cursor/plugins/cursor-team-kit`](https://github.com/cursor/plugins/tree/main/cursor-team-kit)（MIT License）移植并适配 OpenCode V2。

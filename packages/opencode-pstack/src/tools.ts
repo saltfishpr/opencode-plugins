@@ -41,7 +41,7 @@ const DelegateToolInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      'Target agent ID. Defaults to `"poteto-agent"`. Common values: `"poteto-agent"`, `"comment-sicko"`, `"general"`, `"explore"`.',
+      'Target agent ID. Defaults to `"poteto-agent"`. Common values: `"poteto-agent"`, `"comment-sicko"`, `"ci-watcher"`, `"thermo-nuclear-code-quality-review"`, `"general"`, `"explore"`.',
     ),
   readonly: z
     .boolean()

@@ -1,5 +1,11 @@
 # @saltfishpr/opencode-quota-monitor
 
+## 0.1.3
+
+### Patch Changes
+
+- 6493025: Share quota results across projects on the same server for 60 seconds and coalesce concurrent requests when refreshing on demand.
+
 ## 0.1.2
 
 ### Patch Changes

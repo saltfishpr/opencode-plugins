@@ -6,7 +6,7 @@ import type { ContentBlockDto } from "../../../../rpc.js";
 import { ToolCallRenderer, type definition, type GuiContext, type ToolCallProps } from "../../../definition.js";
 import { ContentBlockChip } from "../content-chip.js";
 import { DiffFileRow, FileReferenceRow, openTarget, targetIcon } from "./file-rows.js";
-import { buildToolCallView, type Target, type ToolCallBlock, type ToolKind } from "./model.js";
+import { buildToolCallView, type Target, type ToolCallBlock, type ToolCallView, type ToolKind } from "./model.js";
 
 export function render(props: ToolCallProps): JSX.Element {
   const ctx = usePlugin<typeof definition>();
@@ -15,7 +15,7 @@ export function render(props: ToolCallProps): JSX.Element {
 }
 
 const TOOL_KIND_ICONS: Record<ToolKind, IconName> = {
-  read: "glasses",
+  read: "file-document",
   edit: "code-lines",
   delete: "trash",
   move: "arrow-right",
@@ -91,7 +91,21 @@ function ErrorCard(props: { message: string }) {
   );
 }
 
-function DefaultToolCall(props: ToolCallProps) {
+function locationSummary(ctx: GuiContext, targets: readonly Target[]): string | undefined {
+  if (targets.length === 0) return undefined;
+  if (targets.length > 1) return ctx.plural("timeline.tool.fileCount", targets.length);
+
+  const target = targets[0];
+  if (target === undefined) return undefined;
+  return target.display || target.name || undefined;
+}
+
+interface ToolCallPresentation {
+  readonly title?: (fallback: string, view: ToolCallView) => string;
+  readonly subtitle?: (fallback: string | undefined, view: ToolCallView, title: string) => string | undefined;
+}
+
+function ToolCallRow(props: ToolCallProps & { readonly presentation?: ToolCallPresentation }) {
   const ctx = usePlugin<typeof definition>();
   const item = () => props.item;
   const status = () => item().status;
@@ -100,9 +114,15 @@ function DefaultToolCall(props: ToolCallProps) {
   const view = createMemo(() => buildToolCallView(item(), props.session.directory));
   const title = createMemo(() => {
     const value = item().title?.trim();
-    return value !== undefined && value.length > 0 ? value : kindLabel(ctx, view().kind);
+    const fallback = value !== undefined && value.length > 0 ? value : kindLabel(ctx, view().kind);
+    return props.presentation?.title !== undefined ? props.presentation.title(fallback, view()) : fallback;
   });
-  const subtitle = createMemo(() => targetSummary(ctx, view().targets, title()));
+  const subtitle = createMemo(() => {
+    const fallback = targetSummary(ctx, view().targets, title());
+    return props.presentation?.subtitle !== undefined
+      ? props.presentation.subtitle(fallback, view(), title())
+      : fallback;
+  });
   const args = createMemo(() => targetArgs(view().targets));
   const canExpand = () => view().blocks.length > 0;
   const [userExpanded, setUserExpanded] = createSignal<boolean>();
@@ -254,5 +274,22 @@ function DefaultToolCall(props: ToolCallProps) {
         </div>
       </Show>
     </div>
+  );
+}
+
+export function DefaultToolCall(props: ToolCallProps) {
+  return <ToolCallRow {...props} />;
+}
+
+export function AgyToolCall(props: ToolCallProps) {
+  const ctx = usePlugin<typeof definition>();
+  return (
+    <ToolCallRow
+      {...props}
+      presentation={{
+        title: (fallback, view) => (view.kind === "read" ? kindLabel(ctx, view.kind) : fallback),
+        subtitle: (fallback, view) => (view.kind === "read" ? locationSummary(ctx, view.targets) : fallback),
+      }}
+    />
   );
 }

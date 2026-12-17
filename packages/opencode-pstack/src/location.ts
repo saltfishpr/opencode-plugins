@@ -14,6 +14,43 @@ import { registerPstackTools } from "./tools.js";
 
 export const POTETO_MODE_INSTRUCTION_KEY = "pstack/poteto-mode";
 
+type PromptMention = { readonly start: number; readonly end: number; readonly text: string };
+
+function remapMention(mention: PromptMention, rawText: string, finalText: string): PromptMention | undefined {
+  if (finalText.slice(mention.start, mention.end) === mention.text) return mention;
+
+  const shift = finalText.length - rawText.length;
+  if (rawText.slice(mention.start, mention.end) === mention.text) {
+    return { ...mention, start: mention.start + shift, end: mention.end + shift };
+  }
+
+  if (mention.text.length === 0) return undefined;
+
+  const first = rawText.indexOf(mention.text);
+  if (first === -1 || rawText.indexOf(mention.text, first + 1) !== -1) return undefined;
+
+  const start = first + shift;
+  return { ...mention, start, end: start + mention.text.length };
+}
+
+function remapPromptEntries<T extends { readonly mention?: PromptMention }>(
+  entries: readonly T[] | undefined,
+  rawText: string,
+  finalText: string,
+): T[] | undefined {
+  if (entries === undefined) return undefined;
+
+  return entries.map((entry) => {
+    if (entry.mention === undefined) return entry;
+
+    const mention = remapMention(entry.mention, rawText, finalText);
+    if (mention !== undefined) return { ...entry, mention } as T;
+
+    const { mention: _stale, ...rest } = entry;
+    return rest as T;
+  });
+}
+
 const PSTACK_AGENTS = new Set([
   "poteto",
   "poteto-agent",
@@ -314,14 +351,25 @@ export class PstackLocation {
               if (handled) return;
             }
 
-            const existingSkills = invocation.prompt.skills ?? [];
-            const hasSkill = existingSkills.some((entry) => entry.id === skill.id);
-            const skills = hasSkill ? existingSkills : [...existingSkills, { id: skill.id }];
-            const text =
-              invocation.prompt.text.trim().length > 0 ? invocation.prompt.text : `Run the /${skill.id} workflow.`;
+            const token = `/${skill.id}`;
+            const rawText = invocation.prompt.text;
+            const text = rawText.trim().length > 0 ? `${token} ${rawText}` : token;
+            const prefixMention: PromptMention = { start: 0, end: token.length, text: token };
+            const existingSkills = remapPromptEntries(invocation.prompt.skills, rawText, text) ?? [];
+            const skillIndex = existingSkills.findIndex((entry) => entry.id === skill.id);
+            const skills =
+              skillIndex === -1
+                ? [...existingSkills, { id: skill.id, mention: prefixMention }]
+                : existingSkills.map((entry, index) =>
+                    index === skillIndex && entry.mention === undefined ? { ...entry, mention: prefixMention } : entry,
+                  );
+            const files = remapPromptEntries(invocation.prompt.files, rawText, text);
+            const agents = remapPromptEntries(invocation.prompt.agents, rawText, text);
 
             await this.ctx.session.prompt({
               ...invocation.prompt,
+              ...(files !== undefined ? { files } : {}),
+              ...(agents !== undefined ? { agents } : {}),
               sessionID: invocation.sessionID,
               text,
               skills,
@@ -382,7 +430,7 @@ export class PstackLocation {
       this.activePotetoSessions.add(sessionID);
       await this.ctx.session.synthetic({
         sessionID,
-        description: "Poteto mode enabled",
+        description: "/poteto-mode on · Session instruction enabled",
         text: `Poteto mode is now **ON** for this session (pstack ${catalog.upstreamVersion}). Run \`/poteto-mode off\` to disable or \`/poteto-mode status\` to inspect active models.`,
         resume: false,
       });
@@ -397,7 +445,7 @@ export class PstackLocation {
       this.activePotetoSessions.delete(sessionID);
       await this.ctx.session.synthetic({
         sessionID,
-        description: "Poteto mode disabled",
+        description: "/poteto-mode off · Session instruction removed",
         text: "Poteto mode is now **OFF** for this session.",
         resume: false,
       });
@@ -442,7 +490,7 @@ export class PstackLocation {
 
     await this.ctx.session.synthetic({
       sessionID,
-      description: "Poteto mode status",
+      description: `/poteto-mode status · ${modeLabel}`,
       text: lines.join("\n"),
       resume: false,
     });

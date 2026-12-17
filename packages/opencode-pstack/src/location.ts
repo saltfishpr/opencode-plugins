@@ -29,7 +29,7 @@ function buildPotetoPrimaryInstructions(catalog: PstackCatalog): string {
     `You are operating in persistent Poteto mode (pstack ${catalog.upstreamVersion}).`,
     `Before doing substantive work on your first turn in this session, read \`${potetoSkillPath}\` in full (including its inline Principles index) and \`${catalog.harnessDocPath}\` once for Cursor-to-OpenCode tool and model mappings.`,
     "Apply pstack's workflow discipline, principles, and concise unslopped style throughout the session.",
-    "Use `pstack_delegate` for role/model/worktree/read-only subagent delegation, `pstack_config` for model settings, and `pstack_sessions` for workspace session history.",
+    "Use `pstack_delegate` for role/model/worktree/read-only subagent delegation, `pstack_config` for model settings, and `pstack_sessions` for workspace-scoped session transcripts and history.",
     "Read leaf `principle-*` skills on demand whenever you apply a principle.",
   ].join("\n");
 }
@@ -85,7 +85,7 @@ function buildRuntimeContextBlock(catalog: PstackCatalog, effective: EffectiveCo
     "- AskQuestion -> OpenCode built-in `question` tool.",
     "- Run another skill -> built-in `skill` tool or read `<pstack_root>/skills/<name>/SKILL.md`.",
     "- setup-pstack / pstack-models.mdc -> `pstack_config` tool (or Desktop Settings > pstack).",
-    "- agent-transcripts -> `pstack_sessions` tool (workspace-scoped).",
+    "- agent-transcripts -> `pstack_sessions`: `list` finds workspace sessions and direct child sessions with `parent_session_id`; `read` returns structured transcripts (omit `session_id` for the current session; page with `offset` / `max_messages`; bound output with `max_part_chars` / `max_chars`).",
     "- cursor-team-kit -> bundled under `<pstack_root>/cursor-team-kit`; its skills (deslop, control-cli, control-ui, verify-this, etc.) work via the skill tool or slash commands, and its agents (ci-watcher, thermo-nuclear-code-quality-review) work via `pstack_delegate`.",
     "- Cursor-only features (Cursor Automations, active Bugbot triggers, Cursor Cloud dashboard) -> output `Skipped in OpenCode: <step>. <reason>.` and continue.",
     "",

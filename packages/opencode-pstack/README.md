@@ -8,7 +8,7 @@
 - **5 个原生 Agent**：提供主 Agent `Poteto`（常驻工作流模式）与四个子 Agent `poteto-agent`、`comment-sicko`、`ci-watcher`、`thermo-nuclear-code-quality-review`，模型配置随角色设置自动同步。
 - **54 个工作流斜杠命令与会话级常驻模式**：注册 `/poteto-mode`、`/setup-pstack`、`/poteto-help`、`/arena`、`/swarm`、`/interrogate`、`/no-comments`、`/deslop`、`/control-cli`、`/control-ui`、`/verify-this`、`/fix-ci`、`/loop-on-ci`、`/review-and-ship`、`/pr-review-canvas`、`/how`、`/why`、`/recall` 等 54 个工作流命令，并通过 `/poteto-mode on | off | status` 在当前会话内持久化开关常驻模式。
 - **内置 `cursor-team-kit` 能力**：打包 `deslop`、`control-cli`、`control-ui`、`verify-this`、CI / PR 工作流、代码质量审查等 18 个 Skill、2 个 Agent 与 2 条规则；`workflow-from-chats` 已映射到 `pstack_sessions`，`pr-review-canvas` / `control-ui` 已映射到 OpenCode `browser` 或本地验证 harness。规则文件随包附带，可按需加入 `AGENTS.md`。
-- **3 个原生工具**：`pstack_delegate`、`pstack_config`、`pstack_sessions`，原生解决跨 Provider 多模型子 Agent 委派、隔离 Git Worktree、只读委派、真实可用模型探测与当前工作区历史会话检索。
+- **3 个原生工具**：`pstack_delegate`、`pstack_config`、`pstack_sessions`，原生解决跨 Provider 多模型子 Agent 委派、隔离 Git Worktree、只读委派、真实可用模型探测与工作区会话 transcript 审计。
 - **Desktop 配置页（`Settings › pstack`）**：支持多服务器切换、推理预算（`large` / `medium` / `small`）一键调整，以及单模型角色与评审面板（Panel）的逐项模型与 Variant 配置。
 - **非 pstack 会话零 Token 开销**：仅当会话处于 pstack 激活态时才注入 `<pstack-runtime>` 角色模型路由上下文，普通对话不增加任何额外提示词开销。
 
@@ -156,12 +156,24 @@ pnpm --filter @saltfishpr/opencode-pstack build
 
 #### `pstack_sessions`
 
-- **用途**：为 `/recall` 等需要回顾近期工程决策的工作流提供工作区级历史会话检索能力，替代 Cursor 的 `agent-transcripts`。
+- **用途**：为 `/show-me-your-work`、`/reflect`、`/recall`、`/automate-me`、`/session-pickup` 等工作流提供当前工作区内的会话元数据与结构化 transcript 读取能力，替代 Cursor 的 `agent-transcripts`。
 - **主要参数**：
   - `action`（必填）：
-    - `"list"`：列出当前工作区 / 项目下近期非子会话列表，支持 `days`、`search`、`limit` 过滤。
-    - `"read"`：按 `session_id` 读取该会话的精简消息摘要。
-- **隔离保证**：严格限定在当前 `directory` / `project` 范围内查询，不会读取或泄露其他项目的会话数据。
+    - `"list"`：
+      - 不传 `parent_session_id` 时列出当前工作区 / 项目下的顶层会话，支持 `days`、`search`、`limit` 过滤，并返回 `current_session_id`。
+      - 传入 `parent_session_id` 时列出该会话的直接子会话，不递归。
+    - `"read"`：
+      - `session_id`（可选）：省略时读取当前会话。
+      - `offset`（可选）：不传时返回最近 `max_messages` 条消息；传入时从该索引开始向后分页。
+      - `max_messages`：每次最多返回的消息数，默认 `50`，最大 `500`。
+      - `max_part_chars`：单个文本、工具参数、工具结果、错误体或 shell 输出的字符上限，默认 `20000`，最大 `200000`。
+      - `max_chars`：本次响应总字符预算，默认 `120000`，最大 `500000`。
+- **输出**：
+  - `list` 返回会话元数据（`session_id`、`parent_session_id`、标题、目录、Agent、模型、结果与时间）。
+  - `read` 返回 `session`、`pagination`、`truncated` 与归一化后的 `messages`，包含 `user`、`assistant`、按顺序排列的 `text` / `tool` 内容、完整工具参数、工具结果与错误、`shell` 输出、`skill` / `system` / `synthetic` / `compaction` 及切换事件。
+  - 不返回 reasoning、metadata、provider `native` 或 inline 附件原始数据；被截断的文本会返回 `truncated` 与 `original_chars`。
+  - `pagination` 提供 `start_offset`、`end_offset`、`total_messages`、`older_offset`、`newer_offset`。
+- **隔离保证**：严格限定在当前 `directory` / `project` 范围内查询，不会读取或泄露其他项目的会话数据；当前 workspace 根会话派生的 worktree 子会话可通过父会话链读取。
 
 ### Commands
 

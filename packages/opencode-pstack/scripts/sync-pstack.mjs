@@ -64,7 +64,7 @@ pstack skills use Cursor names. In OpenCode, read this file once per session, th
 | Run another pstack skill (\`/name\` or "the **name** skill") | Call OpenCode's built-in \`skill\` tool with \`{ id: "<name>" }\`, or \`read\` \`<pstack>/skills/<name>/SKILL.md\` and follow it. Workflow skills are also registered as \`/<name>\` slash commands. |
 | \`cursor-team-kit\` skills and agents | Bundled under \`<pstack>/cursor-team-kit/\`. Use its skills like pstack skills with the \`skill\` tool or \`/<name>\` slash commands (\`/deslop\`, \`/control-cli\`, \`/control-ui\`, \`/verify-this\`, \`/pr-review-canvas\`, \`/fix-ci\`, etc.), and delegate to its agents (\`ci-watcher\`, \`thermo-nuclear-code-quality-review\`) with \`pstack_delegate({ agent })\` or OpenCode's built-in \`subagent\`. |
 | Open the \`in-app browser\` | Use OpenCode's built-in \`browser\` tool (or the project's existing browser harness) to open the URL. |
-| \`Cursor chats\` / transcripts | Call the native \`pstack_sessions\` tool (\`action: "list"\` then \`"read"\`) to inspect recent sessions in the current workspace and their child messages. Do not read Cursor transcript paths. |
+| \`Cursor chats\` / transcripts | Call the native \`pstack_sessions\` tool. Use \`list\` for recent sessions or direct child sessions (\`parent_session_id\`), and \`read\` for structured transcripts. Omit \`session_id\` to read the current session, page with \`offset\` and \`max_messages\`, and bound large output with \`max_part_chars\` and \`max_chars\`. Do not read Cursor transcript paths. |
 | \`Grep\`, \`Glob\` | OpenCode's built-in \`grep\` and \`glob\` tools (or \`bash\` with \`rg\` when needed). |
 
 ## Subagent fields
@@ -109,7 +109,15 @@ In OpenCode, \`/setup-pstack\` configures the plugin's native model settings ins
 | \`~/.cursor/plugins/\`, \`.cursor-plugin/plugin.json\` | Bundled inside \`<pstack>/\` (exact path provided in \`<pstack-runtime>\`). |
 | \`.cursor/rules/\`, \`.cursor/rules/*.mdc\`, always-applied rules | OpenCode does not read \`.mdc\` files automatically. Always-applied \`cursor-team-kit\` rules are bundled under \`<pstack>/cursor-team-kit/rules/\`; read them or copy them into \`AGENTS.md\` when the project wants them always applied. Model role configuration is handled natively via \`pstack_config\` / Desktop **Settings › pstack** (see Models). |
 | \`https://github.com/cursor/plugins/blob/main/pstack/<path>\` | \`<pstack>/<path>\` when that file exists locally. Read the bundled copy instead of fetching it from the web; give the user the GitHub URL only when sharing an external link. |
-| Transcripts in \`~/.cursor/projects/<slug>/agent-transcripts/\` | Call the native \`pstack_sessions\` tool (\`action: "list"\` to find recent sessions in the current workspace/project, \`action: "read"\` with \`session_id\` to inspect messages). It enforces strict workspace scoping. |
+| Transcripts in \`~/.cursor/projects/<slug>/agent-transcripts/\` | Call the native \`pstack_sessions\` tool. \`list\` returns current workspace/project sessions (direct child sessions with \`parent_session_id\`); \`read\` returns structured transcripts with tool calls, inputs, outputs, errors, and shell output. Omit \`session_id\` for the current session; page with \`offset\` / \`max_messages\`; bound output with \`max_part_chars\` / \`max_chars\`. It enforces strict workspace scoping. |
+
+## Session transcripts
+
+Use \`pstack_sessions\` to replace Cursor's transcript files:
+
+- Current run: \`read({ action: "read" })\` with no \`session_id\`. Use \`older_offset\` / \`newer_offset\` to page.
+- Delegated agents: use \`list({ action: "list", parent_session_id: "<session_id>" })\` to list direct child sessions, then \`read\` each child.
+- History: \`list({ action: "list", days, search, limit })\` returns top-level sessions plus \`current_session_id\`; read candidates with bounded output and delegate bulk reading to subagents.
 
 ## Cursor-only features
 

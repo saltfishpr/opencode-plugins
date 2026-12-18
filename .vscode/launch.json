@@ -7,7 +7,6 @@
       "description": "要加载的 Desktop 插件",
       "options": [
         "opencode-acp",
-        "opencode-auto-archive",
         "opencode-footer",
         "opencode-navigation-rail",
         "opencode-project-sessions",

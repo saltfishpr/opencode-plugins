@@ -2,7 +2,7 @@
   "name": "@saltfishpr/opencode-acp",
   "version": "0.2.1",
   "type": "module",
-  "description": "",
+  "description": "Configure external ACP agents and view live delegated ACP task timelines.",
   "license": "MIT",
   "publishConfig": {
     "access": "public",
@@ -15,33 +15,27 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs",
-    "./tool-call-renderer": "./src/gui/definition.ts"
+    "./gui-experimental": "./dist/gui/plugin.toml"
   },
   "files": [
     "src",
     "dist"
   ],
   "scripts": {
-    "build": "vite build",
-    "dev": "vite build --watch",
-    "typecheck": "tsc --noEmit",
+    "build": "node ../../scripts/build-gui.mjs",
+    "dev": "node ../../scripts/build-gui.mjs --watch",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/gui/tsconfig.json",
     "prepack": "pnpm run build"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
-    "@ai-sdk/provider": "3.0.19",
     "@opencode/plugin": "catalog:",
-    "diff": "9.0.0",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@opencode/client": "catalog:",
     "@saltfishpr/opencode-shared-gui": "workspace:*",
     "@types/node": "catalog:",
-    "solid-js": "catalog:",
-    "typescript": "catalog:",
-    "vite": "catalog:",
-    "vite-plugin-solid": "catalog:"
+    "typescript": "catalog:"
   }
 }

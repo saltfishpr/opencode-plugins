@@ -1,0 +1,11 @@
+{
+  "week": "week",
+  "month": "month",
+  "premium": "Premium",
+  "chat": "Chat",
+  "remaining": "Subscription remaining",
+  "balance": "API key balance",
+  "resets": "Resets",
+  "failed": "Read failed",
+  "retry": "Click to retry"
+}

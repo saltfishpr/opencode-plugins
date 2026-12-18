@@ -1,0 +1,15 @@
+id = "opencode-acp"
+name = "ACP"
+version = "0.2.0"
+contract = "1.20"
+description = "Configure external ACP agents and view live delegated ACP task timelines."
+entry = "init.js"
+license = "MIT"
+capabilities = ["server-write"]
+
+[[settings_search]]
+id = "acp-log"
+page = "acp"
+title = "Log level"
+description = "Control ACP plugin logging verbosity on the selected server."
+keywords = "acp log level debug warn error silent"

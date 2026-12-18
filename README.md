@@ -9,7 +9,7 @@
 | [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把任务异步委派给外部 ACP Agent，在 Desktop 查看实时任务时间线并处理权限审批                                                    | Desktop       |
 | [`@saltfishpr/opencode-auto-archive`](./packages/opencode-auto-archive)             | 按可配置的闲置天数自动归档会话，并提供 Desktop 配置页与手动归档入口                                                            | Desktop       |
 | [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话左侧轮次导航条，支持提问预览、阅读进度高亮与键盘操作                                                                       | Desktop       |
-| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话                                                                             | Desktop       |
+| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话（v2.6.0 原生导航重构后暂挂 GUI 迁移）                                       | Desktop       |
 | [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                                                                    | Desktop       |
 | [`@saltfishpr/opencode-footer`](./packages/opencode-footer)                         | 在窗口底部显示服务器连接状态、工作区路径和 Git 分支                                                                            | Desktop       |
 | [`@saltfishpr/opencode-tokenspeed`](./packages/opencode-tokenspeed)                 | 实时显示 LLM 输出速度与首 token 延迟（TTFT）                                                                                   | Desktop / TUI |
@@ -71,7 +71,7 @@ Windows 上通过目录联接（junction）链接插件，不需要开发者模�
 
 ## 开发
 
-本仓库是 pnpm monorepo，每个 `packages/*` 独立发布到 npm（`@saltfishpr/*`）。`shared/gui` 是不发布的内部组件包，由各插件的 Vite 构建直接打包进自己的 GUI 产物。
+本仓库是 pnpm monorepo，每个 `packages/*` 独立发布到 npm（`@saltfishpr/*`）。`shared/gui` 是不发布的内部共享模块，由统一构建脚本 `scripts/build-gui.mjs`（esbuild）打包进各插件的 Psychoscript GUI 产物（`dist/gui/`）。
 
 前置条件：
 
@@ -93,7 +93,12 @@ pnpm --filter @saltfishpr/opencode-tokenspeed dev      # 监听构建 Desktop �
 pnpm --filter @saltfishpr/opencode-tokenspeed build
 ```
 
-本地调试 Desktop 插件时，把包目录的绝对路径加入全局 `~/.config/opencode/opencode.json(c)` 的 `plugins` 数组，并移除同名的 npm 包条目，避免同时加载两份。
+本地调试 Desktop 插件时，可以使用 `scripts/desktop-test.mjs` 启动基于 `RUNE_DIRS_ROOT` 与 `--plugin-dir` / `--plugin-hot` 的隔离实例：
+
+```bash
+node scripts/desktop-test.mjs --list
+node scripts/desktop-test.mjs --plugins opencode-tokenspeed --watch
+```
 
 ## License
 

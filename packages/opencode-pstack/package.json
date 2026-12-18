@@ -12,7 +12,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs",
+    "./gui-experimental": "./dist/gui/plugin.toml",
     "./rpc": "./src/rpc.ts"
   },
   "files": [
@@ -21,9 +21,9 @@
     "pstack"
   ],
   "scripts": {
-    "build": "vite build",
-    "dev": "vite build --watch",
-    "typecheck": "tsc --noEmit",
+    "build": "node ../../scripts/build-gui.mjs",
+    "dev": "node ../../scripts/build-gui.mjs --watch",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/gui/tsconfig.json",
     "prepack": "pnpm run build",
     "sync:pstack": "node scripts/sync-pstack.mjs"
   },
@@ -32,12 +32,8 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@opencode/client": "catalog:",
     "@saltfishpr/opencode-shared-gui": "workspace:*",
     "@types/node": "catalog:",
-    "solid-js": "catalog:",
-    "typescript": "catalog:",
-    "vite": "catalog:",
-    "vite-plugin-solid": "catalog:"
+    "typescript": "catalog:"
   }
 }

@@ -13,7 +13,7 @@
 
 前置条件：
 
-- OpenCode Desktop：最低 2.4.5（仅支持 Desktop）。
+- OpenCode Desktop：最低 2.6.0（仅支持 Desktop）。
 - 源码构建需 Node `>=22.12.0` 与 pnpm 11。
 
 通过 CLI 安装：
@@ -91,18 +91,18 @@ flowchart LR
 | 现象                         | 解决方法                                                                                        |
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | 插件没有加载                 | 确认已安装到全局配置而非仅项目配置，并在 **Settings › Extensions › Plugins** 确认插件已启用     |
-| 版本不兼容                   | 确认 OpenCode Desktop 为 2.4.5 及以上                                                           |
+| 版本不兼容                   | 确认 OpenCode Desktop 为 2.6.0 及以上                                                           |
 | 看不到额度或余额组件         | 确认当前 provider 和登录方式在支持列表中（如 OpenAI 新版 token-sharing、普通 API key 暂不支持） |
 | 悬停提示「读取失败」或需重试 | 检查 OpenCode Server 所在环境的网络连通性与当前账号授权状态，点击组件按钮立即重试               |
 
-调试方法：打开 OpenCode Desktop 开发者工具查看控制台日志，并查看 OpenCode Server 日志中 `opencode-quota-monitor` 的 RPC 返回状态与错误原因（`credential` / `http` / `timeout` / `network`）。
+调试方法：可查看 OpenCode Desktop 运行日志（或使用 `--plugin-index` 检查插件加载状态），并查看 OpenCode Server 日志中 `opencode-quota-monitor` 的 RPC 返回状态与错误原因（`credential` / `http` / `timeout` / `network`）。
 
 ## 开发与贡献
 
 ```bash
 pnpm install
 pnpm --filter @saltfishpr/opencode-quota-monitor typecheck
-pnpm --filter @saltfishpr/opencode-quota-monitor build   # 生成 dist/gui-experimental.cjs
+pnpm --filter @saltfishpr/opencode-quota-monitor build   # 生成 Psychoscript 产物 dist/gui/（plugin.toml + init.js）
 pnpm --filter @saltfishpr/opencode-quota-monitor dev     # 监听变更并重新构建
 ```
 

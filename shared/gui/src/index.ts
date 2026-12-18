@@ -1,2 +1,3 @@
-export { createServerSelection, type ServerSelection } from "./server-selection.js";
-export { ServerSwitcher, type ServerSwitcherLabels, type ServerSwitcherProps } from "./server-switcher.js";
+export { serverIndicatorProps } from "./server-indicator";
+export { createServerSelection, type ServerSelection } from "./server-selection";
+export { renderServerSwitcher, type ServerSwitcherLabels, type ServerSwitcherOptions } from "./server-switcher";

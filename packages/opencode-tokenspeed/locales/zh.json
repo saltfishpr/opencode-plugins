@@ -1,0 +1,5 @@
+{
+  "title": "输出速度",
+  "ttft": "首字延迟：{{value}}",
+  "rate": "{{value}} tok/s"
+}

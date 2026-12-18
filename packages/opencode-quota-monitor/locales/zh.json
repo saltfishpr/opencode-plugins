@@ -1,0 +1,11 @@
+{
+  "week": "周",
+  "month": "月",
+  "premium": "高级",
+  "chat": "聊天",
+  "remaining": "订阅剩余额度",
+  "balance": "API key 余额",
+  "resets": "重置时间",
+  "failed": "读取失败",
+  "retry": "点击重试"
+}

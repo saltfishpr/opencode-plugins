@@ -3,6 +3,5 @@ dist/
 .DS_Store
 *.log
 *.tsbuildinfo
-.vite-temp/
 .context/compound-engineering/
 .compound-engineering/*.local.yaml

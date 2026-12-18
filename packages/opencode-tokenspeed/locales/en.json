@@ -1,0 +1,5 @@
+{
+  "title": "Token Speed",
+  "ttft": "TTFT: {{value}}",
+  "rate": "{{value}} tok/s"
+}

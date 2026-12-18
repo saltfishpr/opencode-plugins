@@ -5,5 +5,10 @@
   "updateInternalDependencies": "patch",
   "fixed": [],
   "linked": [],
-  "ignore": ["@saltfishpr/opencode-shared-gui", "@saltfishpr/opencode-auto-archive", "@saltfishpr/opencode-pstack"]
+  "ignore": [
+    "@saltfishpr/opencode-shared-gui",
+    "@saltfishpr/opencode-auto-archive",
+    "@saltfishpr/opencode-pstack",
+    "@saltfishpr/opencode-project-sessions"
+  ]
 }

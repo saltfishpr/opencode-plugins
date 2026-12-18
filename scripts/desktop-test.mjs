@@ -1,36 +1,40 @@
 #!/usr/bin/env node
 /**
- * Launch an isolated OpenCode Desktop that loads plugins from this workspace.
- *
- * The profile lives under the system temp directory by default. It keeps its
- * own Electron userData, XDG data/config/cache/state, and background service
- * port, so the Desktop you use every day keeps running untouched.
+ * Launch an isolated OpenCode Desktop (v2.6.0+) that loads Psychoscript GUI plugins
+ * from this workspace using native `RUNE_DIRS_ROOT`, `--plugin-dir`, `--plugin-hot`,
+ * and `--plugin-index`.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  cpSync,
+  existsSync,
+  watch as fsWatch,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const APP_BUNDLE = process.env.OPENCODE_DESKTOP_APP ?? "/Applications/OpenCode.app";
-const APP_BIN = join(APP_BUNDLE, "Contents/MacOS/OpenCode");
-const BUNDLED_CLI = join(APP_BUNDLE, "Contents/Resources/opencode-cli");
+const DEFAULT_APP_BUNDLE = "/Applications/OpenCode.app";
 const DEFAULT_ROOT = join(tmpdir(), "opencode-desktop-test");
 const DEFAULT_PORT = 49384;
-const SERVICE_KEYS = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"];
+
 const UNSET_KEYS = [
-  ...SERVICE_KEYS,
   "OPENCODE_CONFIG_DIR",
   "OPENCODE_CONFIG",
   "OPENCODE_CONFIG_CONTENT",
   "OPENCODE_DB",
-  "OPENCODE_DESKTOP_SERVER_CHANNEL",
-  "OPENCODE_DESKTOP_REUSE_SERVER",
-  "OPENCODE_DESKTOP_REUSE_SERVICE_FILE",
-  "OPENCODE_DESKTOP_ISOLATED_SERVER",
-  "OPENCODE_DESKTOP_USER_DATA",
+  "OPENCODE_SERVER_URL",
   "NODE_OPTIONS",
   "VSCODE_INSPECTOR_OPTIONS",
   "NODE_V8_COVERAGE",
@@ -41,7 +45,7 @@ let root;
 
 try {
   options = parseArgs(process.argv.slice(2));
-  root = resolve(options.root ?? process.env.OPENCODE_DESKTOP_TEST_ROOT ?? DEFAULT_ROOT);
+  root = resolve(options.root ?? process.env.RUNE_DIRS_ROOT ?? DEFAULT_ROOT);
   await main();
 } catch (cause) {
   console.error(`\n${cause instanceof Error ? cause.message : String(cause)}`);
@@ -49,31 +53,50 @@ try {
 }
 
 async function main() {
-  const action = options.action;
-
-  if (action === "help") printHelp();
-  else if (action === "list") listPlugins();
-  else if (action === "stop") await stopInstance();
-  else if (action === "status") status();
-  else if (action === "logs") logs();
-  else if (action === "restart-server") restartServer();
-  else await startInstance();
+  switch (options.action) {
+    case "help":
+      printHelp();
+      return;
+    case "list":
+      listPlugins();
+      return;
+    case "stop":
+      await stopInstance();
+      return;
+    case "status":
+      status();
+      return;
+    case "logs":
+      logs();
+      return;
+    default:
+      await startInstance();
+  }
 }
 
 function parseArgs(argv) {
-  const parsed = { action: "start", watch: false };
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
+  const parsed = {
+    action: "start",
+    watch: false,
+    hot: true,
+    pluginIndex: false,
+    dryRun: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
     if (arg === "--watch") parsed.watch = true;
+    else if (arg === "--hot" || arg === "--plugin-hot") parsed.hot = true;
+    else if (arg === "--no-hot") parsed.hot = false;
+    else if (arg === "--index" || arg === "--plugin-index") parsed.pluginIndex = true;
+    else if (arg === "--dry-run") parsed.dryRun = true;
     else if (arg === "--list") parsed.action = "list";
     else if (arg === "--stop") parsed.action = "stop";
     else if (arg === "--status") parsed.action = "status";
     else if (arg === "--logs") parsed.action = "logs";
-    else if (arg === "--restart-server") parsed.action = "restart-server";
-    else if (arg === "--dry-run") parsed.dryRun = true;
-    else if (arg === "--root") parsed.root = valueOf(argv, ++index, arg);
-    else if (arg === "--plugins") parsed.plugins = valueOf(argv, ++index, arg);
-    else if (arg === "--port") parsed.port = Number(valueOf(argv, ++index, arg));
+    else if (arg === "--root") parsed.root = valueOf(argv, ++i, arg);
+    else if (arg === "--plugins") parsed.plugins = valueOf(argv, ++i, arg);
+    else if (arg === "--port") parsed.port = Number(valueOf(argv, ++i, arg));
+    else if (arg === "--server") parsed.server = valueOf(argv, ++i, arg);
     else if (arg === "--help" || arg === "-h") parsed.action = "help";
     else throw new Error(`Unknown argument: ${arg}`);
   }
@@ -82,32 +105,55 @@ function parseArgs(argv) {
 
 function valueOf(argv, index, name) {
   const value = argv[index];
-  if (value === undefined || value.startsWith("--")) throw new Error(`${name} requires a value`);
+  if (value === undefined || value.startsWith("--")) {
+    throw new Error(`${name} requires a value`);
+  }
   return value;
 }
 
 function printHelp() {
   console.log(`Usage: node scripts/desktop-test.mjs [options]
 
-Launches an isolated OpenCode Desktop and points it at plugins from packages/.
+Launches an isolated OpenCode Desktop (v2.6.0+) using RUNE_DIRS_ROOT and --plugin-dir.
 
 Options:
-  --plugins <list>   Package directory names, comma or space separated (all = every GUI plugin)
-  --watch            Keep rebuilding the selected plugins (vite build --watch)
-  --root <dir>       Test profile directory (default: ${DEFAULT_ROOT})
-  --port <port>      Background service port (default: ${DEFAULT_PORT} or a free port)
-  --dry-run          Prepare the profile without building or launching
-  --list             Print the GUI plugin package names
-  --stop             Stop the isolated instance
-  --status           Show the isolated instance and its background service
-  --logs             Follow the isolated background service log
-  --restart-server   Restart the isolated background service
-  --help             Show this help
+  --plugins <list>   Package directory names or npm names, comma/space separated (or "all")
+  --watch            Keep rebuilding selected plugins (pnpm --filter <pkg> dev) with --plugin-hot
+  --hot              Pass --plugin-hot to Desktop (default: on)
+  --no-hot           Disable --plugin-hot
+  --plugin-index     Pass --plugin-index to Desktop to print loaded plugins and contributions
+  --root <dir>       Isolated RUNE_DIRS_ROOT directory (default: ${DEFAULT_ROOT})
+  --port <port>      Isolated local server port (default: ${DEFAULT_PORT} or a free port)
+  --server <url>     Connect Desktop to an explicit server URL instead of local sidecar
+  --dry-run          Prepare profile and print launch plan without building or launching
+  --list             List discovered Psychoscript GUI plugins (exports["./gui-experimental"] -> plugin.toml)
+  --stop             Stop the isolated Desktop instance and isolated service
+  --status           Show isolated profile, Desktop PID, and service status
+  --logs             Follow the isolated Desktop log
+  --help, -h         Show this help
 
-Set OPENCODE_DESKTOP_APP to use another Desktop bundle (default: ${APP_BUNDLE}).
+Environment:
+  OPENCODE_DESKTOP_BIN   Direct path to opencode-desktop executable (overrides OPENCODE_DESKTOP_APP)
+  OPENCODE_DESKTOP_APP   macOS .app bundle path (default: ${DEFAULT_APP_BUNDLE})
+  RUNE_DIRS_ROOT         Default isolated profile directory when --root is not passed
 `);
 }
 
+function guiExportPath(pkg) {
+  const exp = pkg.exports;
+  if (typeof exp !== "object" || exp === null) return undefined;
+  const entry = exp["./gui-experimental"];
+  if (typeof entry === "string") return entry;
+  if (typeof entry === "object" && entry !== null && typeof entry.default === "string") {
+    return entry.default;
+  }
+  return undefined;
+}
+
+/**
+ * Discovers workspace packages whose `exports["./gui-experimental"]` points to a Psychoscript
+ * `plugin.toml` manifest (e.g. `./dist/gui/plugin.toml`).
+ */
 function discoverPlugins() {
   const packagesDir = join(REPO, "packages");
   const plugins = [];
@@ -116,81 +162,38 @@ function discoverPlugins() {
     if (!entry.isDirectory()) continue;
 
     const dir = join(packagesDir, entry.name);
-    const manifest = join(dir, "package.json");
-    if (!existsSync(manifest)) continue;
+    const manifestPath = join(dir, "package.json");
+    if (!existsSync(manifestPath)) continue;
 
-    const pkg = JSON.parse(readFileSync(manifest, "utf8"));
-    const exports = pkg.exports;
-    const hasGui = typeof exports === "object" && exports !== null && exports["./gui-experimental"] !== undefined;
-    if (!hasGui) continue;
+    const pkg = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const guiExport = guiExportPath(pkg);
+    if (guiExport === undefined || !guiExport.endsWith("plugin.toml")) continue;
 
-    plugins.push({ label: entry.name, name: pkg.name, dir });
+    const guiDir = resolve(dir, dirname(guiExport));
+    const hasServerEntry = typeof pkg.exports === "object" && pkg.exports !== null && pkg.exports["."] !== undefined;
+
+    plugins.push({
+      label: entry.name,
+      name: pkg.name,
+      dir,
+      guiExport,
+      guiDir,
+      hasServerEntry,
+    });
   }
 
   return plugins.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-async function startInstance() {
-  if (process.platform !== "darwin")
-    throw new Error("This launcher currently supports the packaged macOS Desktop only");
-
-  const plugins = discoverPlugins();
-  if (plugins.length === 0) throw new Error("No package under packages/ exports ./gui-experimental");
-  if (!existsSync(APP_BIN)) throw new Error(`OpenCode Desktop not found at ${APP_BIN}`);
-  ensurePnpm();
-
-  const running = livePid();
-  if (running !== undefined) {
-    console.log(`Stopping the isolated instance already running (pid ${running})…`);
-    await stopInstance();
-  }
-
-  if (options.plugins === undefined) {
-    throw new Error("Pass --plugins <name,...> (or all); run --list to see the packages");
-  }
-  const selected = resolvePlugins(plugins, options.plugins);
-  stopService();
-  clearRegistration();
-  const port = await selectPort();
-  prepareProfile(selected, port);
-
-  console.log(`\nProfile: ${root}`);
-  console.log(`Plugins: ${selected.map((plugin) => plugin.label).join(", ")}`);
-  console.log(`Server port: ${port}\n`);
-
-  if (options.dryRun) {
-    console.log("Dry run: the profile is ready; nothing was built or launched.");
-    return;
-  }
-
-  build(selected);
-  const pid = launch();
-  await reportService(port);
-
-  if (!alive(pid)) {
-    console.log("\nThe Desktop exited during startup. Check Console.app or run again with --logs.");
-    return;
-  }
-
-  if (options.watch) {
-    const watchers = watch(selected);
-    const stopWatchers = () => {
-      for (const watcher of watchers) watcher.kill("SIGTERM");
-    };
-    process.once("SIGINT", stopWatchers);
-    process.once("SIGTERM", stopWatchers);
-    console.log("\nWatching for changes (Ctrl+C stops the watchers; the Desktop keeps running).");
-    await new Promise((resolveSignal) => {
-      process.once("SIGINT", resolveSignal);
-      process.once("SIGTERM", resolveSignal);
-    });
-  } else {
-    console.log("\nThe Desktop keeps running. Use --stop to quit it, or --watch next time for live reload.");
-  }
-}
-
 function listPlugins() {
-  for (const plugin of discoverPlugins()) console.log(`${plugin.label}\t${plugin.name}`);
+  const plugins = discoverPlugins();
+  if (plugins.length === 0) {
+    console.log('No Psychoscript GUI plugins found (exports["./gui-experimental"] pointing to plugin.toml).');
+    return;
+  }
+  for (const plugin of plugins) {
+    console.log(`${plugin.label}\t${plugin.name}\t${plugin.guiExport}`);
+  }
 }
 
 function resolvePlugins(plugins, raw) {
@@ -201,68 +204,234 @@ function resolvePlugins(plugins, raw) {
 
   return values.map((value) => {
     const plugin = plugins.find((item) => item.label === value || item.name === value);
-    if (plugin === undefined) throw new Error(`Unknown plugin: ${value}`);
+    if (plugin === undefined) throw new Error(`Unknown GUI plugin: ${value}`);
     return plugin;
   });
 }
 
-function clearRegistration() {
-  for (const name of ["service.json", "service-local.json"]) {
-    rmSync(join(root, "state", "opencode", name), { force: true });
+function resolveDesktopBin() {
+  if (process.env.OPENCODE_DESKTOP_BIN) {
+    const bin = resolve(process.env.OPENCODE_DESKTOP_BIN);
+    if (!existsSync(bin)) throw new Error(`OPENCODE_DESKTOP_BIN not found: ${bin}`);
+    return bin;
   }
+
+  if (process.platform === "darwin") {
+    const bundle = resolve(process.env.OPENCODE_DESKTOP_APP ?? DEFAULT_APP_BUNDLE);
+    const candidates = [
+      join(bundle, "Contents/MacOS/OpenCode"),
+      join(bundle, "Contents/MacOS/OpenCode Dev"),
+      join(bundle, "Contents/MacOS/opencode-desktop"),
+    ];
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate;
+    }
+    throw new Error(
+      `OpenCode Desktop executable not found under ${bundle} (set OPENCODE_DESKTOP_APP or OPENCODE_DESKTOP_BIN)`,
+    );
+  }
+
+  return "opencode-desktop";
+}
+
+async function startInstance() {
+  const plugins = discoverPlugins();
+  if (plugins.length === 0) {
+    throw new Error('No package under packages/ exports "./gui-experimental" pointing to plugin.toml');
+  }
+  if (options.plugins === undefined) {
+    throw new Error("Pass --plugins <name,...> (or all); run --list to see available GUI plugins");
+  }
+
+  const selected = resolvePlugins(plugins, options.plugins);
+  const bin = options.dryRun ? tryResolveDesktopBin() : resolveDesktopBin();
+
+  if (!options.dryRun) {
+    ensurePnpm();
+    const running = livePid();
+    if (running !== undefined) {
+      console.log(`Stopping the isolated Desktop already running (pid ${running})…`);
+      await stopInstance();
+    }
+    stopService();
+    clearRegistration();
+  }
+
+  const port = options.server === undefined ? await selectPort() : undefined;
+  prepareProfile(selected, port);
+
+  const canonicalRoot = realpathSync(root);
+  const pluginDir = selected.length === 1 ? canonicalIfExists(selected[0].guiDir) : join(canonicalRoot, "plugins");
+  const args = desktopArgs(pluginDir);
+
+  console.log(`\nRUNE_DIRS_ROOT: ${canonicalRoot}`);
+  console.log(`Plugins:        ${selected.map((p) => p.label).join(", ")}`);
+  console.log(`--plugin-dir:   ${pluginDir}`);
+  console.log(`Desktop binary: ${bin}`);
+  console.log(`Desktop args:   ${args.join(" ")}`);
+  if (port !== undefined) console.log(`Server port:    ${port}`);
+  if (options.server !== undefined) console.log(`Explicit server: ${options.server}`);
+  console.log("");
+
+  if (options.dryRun) {
+    console.log("Dry run: profile prepared; nothing was built or launched.");
+    return;
+  }
+
+  build(selected);
+  const livePluginDir = preparePluginDir(selected, canonicalRoot);
+  const liveArgs = desktopArgs(livePluginDir);
+
+  const pid = launch(bin, liveArgs, canonicalRoot);
+  if (port !== undefined) {
+    await reportService(port);
+  }
+
+  if (!alive(pid)) {
+    console.log(`\nThe Desktop exited during startup. Check ${desktopLogFile()}.`);
+    return;
+  }
+
+  if (options.watch) {
+    const watchers = watch(selected);
+    const syncWatchers = selected.length > 1 ? watchPluginSync(selected, join(canonicalRoot, "plugins")) : [];
+    const cleanup = () => {
+      for (const watcher of watchers) watcher.kill("SIGTERM");
+      for (const syncWatcher of syncWatchers) syncWatcher.close();
+    };
+    process.once("SIGINT", cleanup);
+    process.once("SIGTERM", cleanup);
+    console.log("\nWatching for changes (Ctrl+C stops the watchers; Desktop keeps running).");
+    await new Promise((done) => {
+      process.once("SIGINT", done);
+      process.once("SIGTERM", done);
+    });
+  } else {
+    console.log(`\nDesktop is running (log: ${desktopLogFile()}). Use --stop to quit it.`);
+  }
+}
+
+function tryResolveDesktopBin() {
+  try {
+    return resolveDesktopBin();
+  } catch {
+    return (
+      process.env.OPENCODE_DESKTOP_BIN ??
+      join(process.env.OPENCODE_DESKTOP_APP ?? DEFAULT_APP_BUNDLE, "Contents/MacOS/OpenCode")
+    );
+  }
+}
+
+function desktopArgs(pluginDir) {
+  const args = ["--plugin-dir", pluginDir];
+  if (options.hot || options.watch) args.push("--plugin-hot");
+  if (options.pluginIndex) args.push("--plugin-index");
+  if (options.server !== undefined) args.push("--server", options.server);
+  return args;
 }
 
 function prepareProfile(plugins, port) {
-  const configDir = join(root, "config", "opencode");
+  const configDir = join(root, "xdg", "config", "opencode");
   mkdirSync(configDir, { recursive: true });
+  for (const dir of ["data", "cache", "state"]) {
+    mkdirSync(join(root, "xdg", dir), { recursive: true });
+  }
 
+  const serverPlugins = plugins.filter((p) => p.hasServerEntry).map((p) => p.dir);
   const configFile = join(configDir, "opencode.json");
-  const config = readJson(configFile) ?? {};
+  const existing = readJson(configFile) ?? {};
   writeFileSync(
     configFile,
-    `${JSON.stringify({ $schema: "https://opencode.ai/config.json", ...config, plugins: plugins.map((p) => p.dir) }, null, 2)}\n`,
+    `${JSON.stringify({ $schema: "https://opencode.ai/config.json", ...existing, plugins: serverPlugins }, null, 2)}\n`,
   );
 
-  const serviceFile = join(configDir, "service.json");
-  const service = readJson(serviceFile) ?? {};
-  writeFileSync(serviceFile, `${JSON.stringify({ ...service, port }, null, 2)}\n`);
-
-  for (const dir of ["data", "cache", "state", "desktop", "session"]) {
-    mkdirSync(join(root, dir), { recursive: true });
+  if (port !== undefined) {
+    const serviceFile = join(configDir, "service.json");
+    const service = readJson(serviceFile) ?? {};
+    writeFileSync(serviceFile, `${JSON.stringify({ ...service, port }, null, 2)}\n`);
   }
+
+  writeFileSync(
+    join(root, "profile.json"),
+    `${JSON.stringify({ plugins: plugins.map((p) => p.label), port: port ?? null, server: options.server ?? null }, null, 2)}\n`,
+  );
 }
 
-async function selectPort() {
-  if (options.port !== undefined) {
-    if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) {
-      throw new Error(`Invalid port: ${options.port}`);
+/**
+ * Single plugin: passes `<pkg>/dist/gui` directly so `--plugin-hot` watches the build output in place.
+ * Multiple plugins: copies each `<pkg>/dist/gui` into `<root>/plugins/<label>/` (avoiding symlinks
+ * because FSEvents canonical paths must start with the watched folder in `opencode-plugin-runtime/src/hot.rs`).
+ */
+function preparePluginDir(selected, canonicalRoot) {
+  for (const plugin of selected) {
+    const manifest = join(plugin.guiDir, "plugin.toml");
+    if (!existsSync(manifest)) {
+      throw new Error(`Missing built plugin manifest: ${manifest}`);
     }
-    if (!(await portAvailable(options.port))) throw new Error(`Port ${options.port} is already in use`);
-    return options.port;
   }
 
-  const configured = readJson(join(root, "config", "opencode", "service.json"))?.port;
-  if (Number.isInteger(configured) && (await portAvailable(configured))) return configured;
+  if (selected.length === 1) {
+    return realpathSync(selected[0].guiDir);
+  }
 
-  if (await portAvailable(DEFAULT_PORT)) return DEFAULT_PORT;
-  return freePort();
+  const stageRoot = join(canonicalRoot, "plugins");
+  rmSync(stageRoot, { recursive: true, force: true });
+  mkdirSync(stageRoot, { recursive: true });
+  for (const plugin of selected) {
+    cpSync(plugin.guiDir, join(stageRoot, plugin.label), { recursive: true });
+  }
+  return stageRoot;
 }
 
-function portAvailable(port) {
-  return new Promise((done) => {
-    const server = createServer();
-    server.once("error", () => done(false));
-    server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
-  });
+function syncDirInPlace(srcDir, dstDir) {
+  mkdirSync(dstDir, { recursive: true });
+  const expected = new Set();
+
+  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = join(srcDir, entry.name);
+    const dstPath = join(dstDir, entry.name);
+    expected.add(entry.name);
+
+    if (entry.isDirectory()) {
+      if (existsSync(dstPath) && !lstatSync(dstPath).isDirectory()) {
+        rmSync(dstPath, { recursive: true, force: true });
+      }
+      syncDirInPlace(srcPath, dstPath);
+      continue;
+    }
+
+    if (!entry.isFile()) continue;
+    const next = readFileSync(srcPath);
+    if (existsSync(dstPath) && lstatSync(dstPath).isFile()) {
+      if (readFileSync(dstPath).equals(next)) continue;
+    } else if (existsSync(dstPath)) {
+      rmSync(dstPath, { recursive: true, force: true });
+    }
+    writeFileSync(dstPath, next);
+  }
+
+  for (const entry of readdirSync(dstDir, { withFileTypes: true })) {
+    if (!expected.has(entry.name)) {
+      rmSync(join(dstDir, entry.name), { recursive: true, force: true });
+    }
+  }
 }
 
-function freePort() {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const port = server.address().port;
-      server.close(() => done(port));
+function watchPluginSync(selected, stageRoot) {
+  return selected.map((plugin) => {
+    let timer;
+    return fsWatch(plugin.guiDir, { recursive: true }, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        try {
+          const target = join(stageRoot, plugin.label);
+          syncDirInPlace(plugin.guiDir, target);
+        } catch (cause) {
+          console.error(
+            `[${plugin.label}] sync to ${stageRoot} failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          );
+        }
+      }, 60);
     });
   });
 }
@@ -312,30 +481,37 @@ function pipeLines(stream, label) {
   });
 }
 
-function launch() {
-  const child = spawn(APP_BIN, [], {
-    cwd: homedir(),
-    detached: true,
-    stdio: "ignore",
-    env: instanceEnv(),
-  });
+function launch(bin, args, canonicalRoot) {
+  const logPath = desktopLogFile();
+  const logFd = openSync(logPath, "w");
+  let child;
+  try {
+    child = spawn(bin, args, {
+      cwd: homedir(),
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
+      env: instanceEnv(canonicalRoot),
+    });
+  } finally {
+    closeSync(logFd);
+  }
   child.unref();
 
   const pid = child.pid;
   if (pid === undefined) throw new Error("Failed to start OpenCode Desktop");
   writeFileSync(join(root, "desktop.pid"), `${pid}\n`);
-  console.log(`Started the isolated Desktop (pid ${pid}).`);
+  console.log(`Started isolated OpenCode Desktop (pid ${pid}).`);
   return pid;
 }
 
-function instanceEnv() {
+function instanceEnv(canonicalRoot) {
   const env = {
     ...process.env,
-    OPENCODE_DESKTOP_TEST_ROOT: root,
-    // Desktop probes the login shell for its environment. If that probe times out,
-    // it drops XDG_STATE_HOME and adopts the user's running background service
-    // instead of the isolated one. A fast shell keeps the probe inside its deadline.
-    SHELL: process.env.OPENCODE_DESKTOP_TEST_SHELL ?? "/bin/bash",
+    RUNE_DIRS_ROOT: canonicalRoot,
+    XDG_CONFIG_HOME: join(canonicalRoot, "xdg", "config"),
+    XDG_DATA_HOME: join(canonicalRoot, "xdg", "data"),
+    XDG_CACHE_HOME: join(canonicalRoot, "xdg", "cache"),
+    XDG_STATE_HOME: join(canonicalRoot, "xdg", "state"),
   };
   for (const key of UNSET_KEYS) delete env[key];
   return env;
@@ -343,26 +519,60 @@ function instanceEnv() {
 
 function toolEnv() {
   const env = { ...process.env };
-  for (const key of ["NODE_OPTIONS", "VSCODE_INSPECTOR_OPTIONS", "NODE_V8_COVERAGE"]) delete env[key];
+  for (const key of ["NODE_OPTIONS", "VSCODE_INSPECTOR_OPTIONS", "NODE_V8_COVERAGE"]) {
+    delete env[key];
+  }
   return env;
 }
 
-function cliEnv() {
-  const env = {
-    ...instanceEnv(),
-    XDG_CONFIG_HOME: join(root, "config"),
-    XDG_DATA_HOME: join(root, "data"),
-    XDG_CACHE_HOME: join(root, "cache"),
-    XDG_STATE_HOME: join(root, "state"),
-  };
-  return env;
+function clearRegistration() {
+  for (const name of ["service.json", "service-local.json"]) {
+    rmSync(join(root, "xdg", "state", "opencode", name), { force: true });
+  }
+}
+
+async function selectPort() {
+  if (options.port !== undefined) {
+    if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) {
+      throw new Error(`Invalid port: ${options.port}`);
+    }
+    if (!(await portAvailable(options.port))) {
+      throw new Error(`Port ${options.port} is already in use`);
+    }
+    return options.port;
+  }
+
+  const configured = readJson(join(root, "xdg", "config", "opencode", "service.json"))?.port;
+  if (Number.isInteger(configured) && (await portAvailable(configured))) return configured;
+
+  if (await portAvailable(DEFAULT_PORT)) return DEFAULT_PORT;
+  return freePort();
+}
+
+function portAvailable(port) {
+  return new Promise((done) => {
+    const server = createServer();
+    server.once("error", () => done(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
+  });
+}
+
+function freePort() {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      server.close(() => done(port));
+    });
+  });
 }
 
 async function reportService(port) {
-  const file = join(root, "state", "opencode", "service.json");
+  const file = join(root, "xdg", "state", "opencode", "service.json");
   console.log("Waiting for the isolated background service…");
 
-  for (let attempt = 0; attempt < 600; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     const service = readJson(file);
     if (service?.url !== undefined) {
       if (service.url.endsWith(`:${port}`)) {
@@ -376,7 +586,7 @@ async function reportService(port) {
   }
 
   console.log(`! No service registration at ${file}`);
-  console.log(`  Follow the log with: node scripts/desktop-test.mjs ${optionsArg()}--logs`);
+  console.log(`  Inspect logs with: node scripts/desktop-test.mjs ${optionsArg()}--logs`);
 }
 
 async function stopInstance() {
@@ -385,7 +595,7 @@ async function stopInstance() {
 
   if (pid === undefined || !alive(pid)) {
     if (pid !== undefined) rmSync(pidFile, { force: true });
-    console.log("No isolated desktop is running.");
+    console.log("No isolated Desktop is running.");
     stopService();
     return;
   }
@@ -394,7 +604,9 @@ async function stopInstance() {
   signal(pid, "SIGTERM");
   if (!(await waitExit(pid))) {
     signal(pid, "SIGKILL");
-    if (!(await waitExit(pid, 2000))) console.log(`! Process ${pid} did not exit; stop it manually.`);
+    if (!(await waitExit(pid, 2000))) {
+      console.log(`! Process ${pid} did not exit; stop it manually.`);
+    }
   }
 
   rmSync(pidFile, { force: true });
@@ -402,56 +614,64 @@ async function stopInstance() {
   console.log("Stopped.");
 }
 
-function stopService() {
-  const service = readJson(join(root, "state", "opencode", "service.json"));
-  if (service === undefined) return;
-
-  try {
-    execFileSync(findCli(), ["service", "stop"], { env: cliEnv(), stdio: "ignore", timeout: 10_000 });
-  } catch {
-    // The app already stopped it, or the service is gone.
+function resolveCliBin() {
+  if (process.platform === "darwin") {
+    const candidates = [];
+    if (process.env.OPENCODE_DESKTOP_BIN) {
+      candidates.push(resolve(dirname(process.env.OPENCODE_DESKTOP_BIN), "../Resources/opencode-cli"));
+    }
+    const bundle = resolve(process.env.OPENCODE_DESKTOP_APP ?? DEFAULT_APP_BUNDLE);
+    candidates.push(join(bundle, "Contents/Resources/opencode-cli"));
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate;
+    }
   }
+  return "opencode";
 }
 
-function restartServer() {
-  const service = readJson(join(root, "state", "opencode", "service.json"));
-  if (service === undefined) {
-    console.log("The isolated background service is not running. Start the desktop first.");
-    return;
+function stopService() {
+  const service = readJson(join(root, "xdg", "state", "opencode", "service.json"));
+  if (service === undefined) return;
+  const canonicalRoot = existsSync(root) ? realpathSync(root) : root;
+  try {
+    execFileSync(resolveCliBin(), ["service", "stop"], {
+      env: instanceEnv(canonicalRoot),
+      stdio: "ignore",
+      timeout: 10_000,
+    });
+  } catch {
+    // CLI may not be available or the service already exited.
   }
-
-  console.log(`Restarting the isolated background service (${service.url})…`);
-  execFileSync(findCli(), ["service", "restart"], { env: cliEnv(), stdio: "inherit" });
 }
 
 function status() {
-  console.log(`Profile: ${root}`);
+  console.log(`RUNE_DIRS_ROOT: ${root}`);
 
-  const config = readJson(join(root, "config", "opencode", "opencode.json"));
-  const plugins = config?.plugins;
-  console.log(`Plugins: ${Array.isArray(plugins) && plugins.length > 0 ? plugins.join(", ") : "(not prepared)"}`);
+  const profile = readJson(join(root, "profile.json"));
+  const plugins = profile?.plugins;
+  console.log(
+    `Plugins:        ${Array.isArray(plugins) && plugins.length > 0 ? plugins.join(", ") : "(not prepared)"}`,
+  );
 
   const pid = livePid();
-  console.log(`Desktop: ${pid === undefined ? "not running" : `running (pid ${pid})`}`);
+  console.log(`Desktop:        ${pid === undefined ? "not running" : `running (pid ${pid})`}`);
 
-  const configured = readJson(join(root, "config", "opencode", "service.json"))?.port;
-  const service = readJson(join(root, "state", "opencode", "service.json"));
+  const configured = readJson(join(root, "xdg", "config", "opencode", "service.json"))?.port;
+  const service = readJson(join(root, "xdg", "state", "opencode", "service.json"));
   if (service === undefined) {
-    console.log(`Service: not registered (configured port ${configured ?? "unknown"})`);
+    console.log(`Service:        not registered (configured port ${configured ?? "unknown"})`);
   } else {
-    console.log(`Service: ${service.url} (pid ${service.pid}, version ${service.version})`);
-    if (configured !== undefined && !service.url.endsWith(`:${configured}`)) {
-      console.log(`! The registered service does not use the configured port ${configured}`);
-    }
+    console.log(`Service:        ${service.url} (pid ${service.pid}, version ${service.version})`);
   }
 
-  console.log(`Log: ${logFile()}`);
+  console.log(`Desktop log:    ${desktopLogFile()}`);
+  console.log(`Server log:     ${serverLogFile()}`);
 }
 
 function logs() {
-  const file = logFile();
+  const file = existsSync(desktopLogFile()) ? desktopLogFile() : serverLogFile();
   if (!existsSync(file)) {
-    console.log(`No log yet at ${file}. Start the isolated desktop first.`);
+    console.log(`No log yet at ${desktopLogFile()}. Start the isolated Desktop first.`);
     return;
   }
 
@@ -460,19 +680,16 @@ function logs() {
   tail.once("exit", (code) => process.exit(code ?? 0));
 }
 
-function logFile() {
-  return join(root, "data", "opencode", "log", "opencode.log");
+function desktopLogFile() {
+  return join(root, "desktop.log");
 }
 
-function findCli() {
-  const staged = join(root, "desktop", "cli");
-  if (existsSync(staged)) {
-    for (const entry of readdirSync(staged)) {
-      const candidate = join(staged, entry, "opencode-cli");
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  return BUNDLED_CLI;
+function serverLogFile() {
+  return join(root, "xdg", "data", "opencode", "log", "opencode.log");
+}
+
+function canonicalIfExists(dir) {
+  return existsSync(dir) ? realpathSync(dir) : dir;
 }
 
 function livePid() {

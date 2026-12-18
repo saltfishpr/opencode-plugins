@@ -17,6 +17,7 @@
   "devDependencies": {
     "@changesets/cli": "3.1.0",
     "@ianvs/prettier-plugin-sort-imports": "^4.7.1",
+    "esbuild": "catalog:",
     "prettier": "3.10.1"
   }
 }

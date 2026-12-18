@@ -54,6 +54,7 @@ interface TokenCounts {
 
 interface StepState {
   startedAt: number | null;
+  receivedAt: number | null;
   ttft: number | null;
   totalChars: number;
   samples: [number, number][];
@@ -67,17 +68,24 @@ interface TurnState {
 }
 
 function freshStep(): StepState {
-  return { startedAt: null, ttft: null, totalChars: 0, samples: [], lastDeltaAt: 0, speed: 0 };
+  return { startedAt: null, receivedAt: null, ttft: null, totalChars: 0, samples: [], lastDeltaAt: 0, speed: 0 };
 }
 
 function updateRate(step: StepState, now: number): void {
   // A gap longer than the window means the old samples describe a past burst;
   // restart the window on the current delta instead of diluting the rate.
-  if (step.samples.length > 1 && now - step.samples[0][0] > WINDOW_MS) step.samples.length = 0;
+  const first = step.samples[0];
+  if (step.samples.length > 1 && first && now - first[0] > WINDOW_MS) step.samples.length = 0;
   step.samples.push([now, step.totalChars]);
-  while (step.samples.length > 2 && now - step.samples[0][0] > WINDOW_MS) step.samples.shift();
+  while (step.samples.length > 2) {
+    const oldest = step.samples[0];
+    if (!oldest || now - oldest[0] <= WINDOW_MS) break;
+    step.samples.shift();
+  }
 
-  const [t0, c0] = step.samples[0];
+  const head = step.samples[0];
+  if (!head) return;
+  const [t0, c0] = head;
   const span = now - t0;
   if (span < MIN_SPAN_MS) return;
   const instantaneous = (((step.totalChars - c0) / span) * 1000) / CHARS_PER_TOKEN;
@@ -97,9 +105,11 @@ export class SpeedTracker {
    */
   onEvent(event: { type: string; created?: number; data?: unknown }): string | null {
     const data = event.data as
-      { sessionID?: string; delta?: string; started?: number; tokens?: TokenCounts } | undefined;
+      { sessionID?: string; delta?: string; started?: number; eventCreated?: number; tokens?: TokenCounts } | undefined;
     if (!data?.sessionID) return null;
-    const now = event.created ?? Date.now();
+    const clientNow = Date.now();
+    const serverNow = event.created ?? data.eventCreated;
+    const now = serverNow ?? clientNow;
     const sessionID = data.sessionID;
 
     switch (event.type) {
@@ -136,12 +146,18 @@ export class SpeedTracker {
         // `started` is the actual request start; `created` is the event's
         // delivery time, which can trail the first token by seconds.
         step.startedAt = data.started ?? now;
+        // Record client receipt time separately so GUI `step.ended`/`step.failed`
+        // (which lack a server timestamp) never mix client and server clocks.
+        step.receivedAt = clientNow;
         this.steps.set(sessionID, step);
         return sessionID;
       }
       case "session.step.first-token": {
         const step = this.steps.get(sessionID);
-        if (step?.startedAt != null) step.ttft ??= now - step.startedAt;
+        if (step?.startedAt != null && step.ttft === null) {
+          const ttft = now - step.startedAt;
+          if (ttft > 0) step.ttft = ttft;
+        }
         return sessionID;
       }
       case "session.step.ended":
@@ -154,9 +170,9 @@ export class SpeedTracker {
           // that only writes tool arguments. Record its exact rate here so the
           // session keeps showing its own number during tool execution, before
           // any turn average exists.
-          this.recordStepRate(sessionID, step, now, data.tokens);
+          this.recordStepRate(sessionID, step, serverNow, clientNow, data.tokens);
         }
-        this.steps.set(sessionID, { ...freshStep(), startedAt: null, ttft: step.ttft });
+        this.steps.set(sessionID, { ...freshStep(), ttft: step.ttft });
         return sessionID;
       }
       case "session.text.delta":
@@ -169,7 +185,10 @@ export class SpeedTracker {
         this.steps.set(sessionID, step);
         // First observed delta doubles as the first token when the
         // session.step.first-token event is unavailable.
-        if (step.ttft === null && step.startedAt !== null) step.ttft = now - step.startedAt;
+        if (step.ttft === null && step.startedAt !== null) {
+          const ttft = now - step.startedAt;
+          if (ttft > 0) step.ttft = ttft;
+        }
         step.totalChars += delta.length;
         step.lastDeltaAt = now;
         updateRate(step, now);
@@ -200,9 +219,21 @@ export class SpeedTracker {
     if (turn) turn.tokens += tokens.output + tokens.reasoning;
   }
 
-  private recordStepRate(sessionID: string, step: StepState, now: number, tokens: TokenCounts): void {
-    if (step.startedAt == null) return;
-    const elapsed = now - step.startedAt;
+  private recordStepRate(
+    sessionID: string,
+    step: StepState,
+    serverNow: number | undefined,
+    clientNow: number,
+    tokens: TokenCounts,
+  ): void {
+    const elapsed =
+      serverNow !== undefined
+        ? step.startedAt !== null
+          ? serverNow - step.startedAt
+          : 0
+        : step.receivedAt !== null
+          ? clientNow - step.receivedAt
+          : 0;
     const produced = tokens.output + tokens.reasoning;
     if (produced > 0 && elapsed > 0) this.stepRates.set(sessionID, (produced / elapsed) * 1000);
   }

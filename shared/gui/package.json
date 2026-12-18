@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Shared Desktop GUI components for this repository's OpenCode plugins.",
+  "description": "Shared Psychoscript Desktop GUI helpers for this repository's OpenCode plugins.",
   "exports": {
     ".": "./src/index.ts"
   },
@@ -13,14 +13,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "@kobalte/core": "catalog:"
-  },
   "devDependencies": {
     "@opencode/plugin": "catalog:",
-    "@types/node": "catalog:",
-    "solid-js": "catalog:",
-    "typescript": "catalog:",
-    "vite": "catalog:"
+    "typescript": "catalog:"
   }
 }

@@ -1,0 +1,78 @@
+id = "opencode-pstack"
+name = "pstack"
+version = "0.1.0"
+contract = "1.20"
+description = "Configure reasoning effort and per-role models for pstack workflows."
+entry = "init.js"
+license = "MIT"
+capabilities = ["server-write"]
+
+[[settings_search]]
+id = "pstack-budget"
+page = "pstack"
+title = "Reasoning preset"
+description = "Set the reasoning level for all configured roles at once. Individual roles can still be adjusted below."
+keywords = "pstack reasoning budget xhigh high medium small large"
+
+[[settings_search]]
+id = "pstack-role-feature-refactoring"
+page = "pstack"
+title = "Feature & refactoring"
+description = "Primary coding model for new features and refactors."
+keywords = "pstack model feature refactoring"
+
+[[settings_search]]
+id = "pstack-role-bug-fix"
+page = "pstack"
+title = "Bug fix"
+description = "Debugging, root-cause analysis, and targeted fixes."
+keywords = "pstack model bug-fix"
+
+[[settings_search]]
+id = "pstack-role-perf-issue"
+page = "pstack"
+title = "Performance"
+description = "Profiling, benchmarking, and performance optimization."
+keywords = "pstack model perf-issue"
+
+[[settings_search]]
+id = "pstack-role-hillclimb"
+page = "pstack"
+title = "Hillclimb"
+description = "Iterative experiment-and-eval optimization loops."
+keywords = "pstack model hillclimb"
+
+[[settings_search]]
+id = "pstack-role-judgment-and-prose"
+page = "pstack"
+title = "Judgment & prose"
+description = "Code review, comment cleanup, documentation, and trade-offs."
+keywords = "pstack model judgment and prose"
+
+[[settings_search]]
+id = "pstack-role-swarm-workers"
+page = "pstack"
+title = "Swarm workers"
+description = "Parallel workers spawned during /swarm orchestration."
+keywords = "pstack model swarm workers"
+
+[[settings_search]]
+id = "pstack-role-arena-runners"
+page = "pstack"
+title = "Arena runners"
+description = "Models that independently solve tasks in parallel during /arena."
+keywords = "pstack model arena runners"
+
+[[settings_search]]
+id = "pstack-role-arena-cross-judge-pool"
+page = "pstack"
+title = "Arena cross-judge pool"
+description = "Priority-ordered judges for scoring /arena runs (top entries preferred)."
+keywords = "pstack model arena cross-judge pool"
+
+[[settings_search]]
+id = "pstack-role-interrogate-reviewers"
+page = "pstack"
+title = "Interrogate reviewers"
+description = "Independent reviewers that critique plans and changes in /interrogate."
+keywords = "pstack model interrogate reviewers"

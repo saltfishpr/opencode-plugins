@@ -19,7 +19,7 @@ TTFT 1.2s ↯ 42 tok/s
 
 前置条件：
 
-- OpenCode Desktop：最低 2.4.5。
+- OpenCode Desktop：最低 2.6.0。
 - 源码构建需 Node `>=22.12.0` 与 pnpm 11；TUI 依赖宿主提供的 `@opentui/core >=0.8.0`、`@opentui/solid >=0.8.0` 与 `solid-js >=1.9.0`。
 
 通过 CLI 安装：
@@ -52,7 +52,7 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 本插件不注册自定义 Tool 或斜杠命令，提供以下界面扩展点：
 
 - **TUI Slot (`prompt.footer.status`)**：在 TUI 底部状态区追加 TTFT 与实时 token 速度文本。
-- **Desktop GUI Slot (`session.header`)**：在会话标题栏最左侧（`order: 11`）渲染速度指示按钮与悬停提示。
+- **Desktop GUI Slot (`session.header`)**：在会话标题栏最左侧（`order: 11`）渲染速度指示器与悬停提示。
 
 ## 工作原理
 
@@ -70,17 +70,17 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 | 现象                        | 解决方法                                                                                                                     |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | 插件没有加载 / 看不到指示器 | 确认已安装到全局配置并在会话执行中观察（idle 时自动隐藏）；Desktop 请检查 **Settings › Extensions › Plugins** 是否启用       |
-| 版本不兼容                  | Desktop 需 2.4.5 及以上；升级 Desktop 后同步更新插件                                                                         |
+| 版本不兼容                  | Desktop 需 2.6.0 及以上；升级 Desktop 后同步更新插件                                                                         |
 | 速度显示为 `- tok/s`        | 该会话首轮第一个 step 尚未结束、还没有可测算的 token 数时才会出现；step 结束后即显示该 step 的精确速度，有流式输出时立即更新 |
 
-调试方法：Desktop 端可打开开发者工具查看控制台日志；TUI 端可查看 OpenCode CLI 运行日志以确认插件加载状态。
+调试方法：Desktop 端可查看 OpenCode Desktop 运行日志（或使用 `--plugin-index` 检查插件加载状态）；TUI 端可查看 OpenCode CLI 运行日志以确认插件加载状态。
 
 ## 开发与贡献
 
 ```bash
 pnpm install
 pnpm --filter @saltfishpr/opencode-tokenspeed typecheck
-pnpm --filter @saltfishpr/opencode-tokenspeed build   # 生成 Desktop 端 dist/gui-experimental.cjs
+pnpm --filter @saltfishpr/opencode-tokenspeed build   # 生成 Desktop 端 Psychoscript 产物 dist/gui/（plugin.toml + init.js）
 pnpm --filter @saltfishpr/opencode-tokenspeed dev     # 监听变更并重新构建
 ```
 

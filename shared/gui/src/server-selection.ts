@@ -1,75 +1,123 @@
-import type { Context, ServerRef } from "@opencode/plugin/gui";
-import { createEffect, createSignal } from "solid-js";
-
-// The host resolves per-server settings pages as URL server → the server Settings opened from → local → first. Plugins
-// can read the URL and the mounted session but cannot write the route, so this selection follows the same order and
-// keeps the page's own switcher as an override bound to the URL it was made under.
-type Choice = {
-  readonly id: string;
-  readonly url: string | undefined;
-};
-
 export interface ServerSelection {
-  /** Ids of the servers the app lists. Reactive. */
-  ids(): readonly string[];
-  /** The server this page should show; follows the host's own resolution order. Reactive. */
-  selectedID(): string | undefined;
-  /** The selected server's live ref. Reactive. */
-  selected(): ServerRef | undefined;
-  /** Switches the page to a server, overriding the host's resolution until the Settings visit ends. */
-  select(id: string): void;
+  /** Listed servers from `Servers.List()`. */
+  list(): ServerInfo[];
+  /** Keys of all listed servers, in host order. */
+  keys(): string[];
+  /** Selected server key following manual override -> `Servers.Current()` -> local -> first. */
+  selectedKey(): string | undefined;
+  /** Selected server's `ServerInfo`, if listed. */
+  selected(): ServerInfo | undefined;
+  /** Latest health check for `key` (defaults to the selected server). */
+  health(key?: string): ServerHealth | null;
+  /** True when `key` (defaults to the selected server) is ready and compatible for RPC requests. */
+  isReady(key?: string): boolean;
+  /** Switches to `key` until the routed session changes, the window's active server changes, the server is removed, or `reset()` is called. */
+  select(key: string): void;
+  /** Clears the manual override so host server resolution applies again. */
+  reset(): void;
+  /** Monotonic counter for `view.Memo` keys; increments whenever server state or selection changes. */
+  version(): number;
+  /** Fires whenever the server list, server state, or effective selection changes. */
+  readonly changed: Signal<[]>;
 }
 
-function settingsServer(path: string): string | undefined {
-  const query = path.indexOf("?");
-  if (query === -1) return undefined;
-  return new URLSearchParams(path.slice(query + 1)).get("server") ?? undefined;
-}
+/**
+ * Follows the host's active server for a server-scoped settings page, with a page-local override.
+ * Call once during window setup (`plugin.defineWindow`).
+ */
+export function createServerSelection(ctx: WindowContext): ServerSelection {
+  const Server = ctx.GetService("Server");
+  const Servers = ctx.GetService("Servers");
+  const Sessions = ctx.GetService("Sessions");
+  const changed = ctx.CreateSignal<[]>();
 
-/** Follows the host's server selection for a server-scoped settings page. Call once during setup. */
-export function createServerSelection(ctx: Context): ServerSelection {
-  let lastSessionServer: string | undefined;
-  let lastUrlServer: string | undefined;
-  const [chosen, setChosen] = createSignal<Choice>();
+  let lastSessionId = Sessions.Routed()?.id ?? "";
+  let lastCurrentKey = Servers.Current() ?? "";
+  let overrideKey: string | undefined;
 
-  createEffect(() => {
-    const path = ctx.router.path();
-    const session = ctx.sessions.current();
+  function resolveKey(servers: ServerInfo[]): string | undefined {
+    const has = (key: string | null | undefined): key is string =>
+      typeof key === "string" && key !== "" && servers.some((s) => s.key === key);
 
-    // Settings replaces the session screen before the page renders, so remember the last routed session's server.
-    if (session !== undefined) lastSessionServer = session.server.id;
+    if (has(overrideKey)) return overrideKey;
+    const current = Servers.Current();
+    if (has(current)) return current;
 
-    if (path !== "") {
-      const urlServer = settingsServer(path);
-      // The host's own switcher writes the URL, so a change there ends the page-local override.
-      if (urlServer !== lastUrlServer) {
-        lastUrlServer = urlServer;
-        setChosen(undefined);
-      }
+    return servers.find((s) => s.isLocal)?.key ?? servers[0]?.key;
+  }
+
+  let lastEffectiveKey = resolveKey(Servers.List());
+
+  function notify(force: boolean, servers = Servers.List()): void {
+    const nextKey = resolveKey(servers);
+    if (!force && nextKey === lastEffectiveKey) return;
+    lastEffectiveKey = nextKey;
+    changed.Fire();
+  }
+
+  function syncHost(listChanged: boolean, sessionId = lastSessionId): void {
+    if (task.signal.aborted) return;
+    const current = Servers.Current() ?? "";
+    const servers = Servers.List();
+    if (
+      current !== lastCurrentKey ||
+      sessionId !== lastSessionId ||
+      (overrideKey !== undefined && !servers.some((s) => s.key === overrideKey))
+    ) {
+      overrideKey = undefined;
     }
-    // The host's Settings server lives in the URL, so a page choice ends with the Settings visit.
-    if (path !== "" && !path.startsWith("/settings")) setChosen(undefined);
-  });
+    lastCurrentKey = current;
+    lastSessionId = sessionId;
+    notify(listChanged, servers);
+  }
 
-  const ids = () => ctx.servers.list();
+  Servers.Changed.Connect(() => syncHost(true));
+  Server.Connected.Connect(() => syncHost(false));
+  Sessions.RoutedChanged.Connect((session) => syncHost(false, session?.id ?? ""));
 
-  const selectedID = () => {
-    const available = ids();
-    const url = settingsServer(ctx.router.path());
-    const choice = chosen();
-    const pageChoice = choice !== undefined && choice.url === url ? choice.id : undefined;
-    const selected = [pageChoice, url, lastSessionServer].find((id) => id !== undefined && available.includes(id));
-    if (selected !== undefined) return selected;
+  function selectedKey(): string | undefined {
+    return resolveKey(Servers.List());
+  }
 
-    return available.find((id) => ctx.servers.get(id)?.local) ?? available[0];
-  };
+  function selected(): ServerInfo | undefined {
+    const servers = Servers.List();
+    const key = resolveKey(servers);
+    return key === undefined ? undefined : servers.find((s) => s.key === key);
+  }
+
+  function health(key?: string): ServerHealth | null {
+    const target = key ?? selectedKey();
+    return target === undefined ? null : Servers.Health(target);
+  }
+
+  function isReady(key?: string): boolean {
+    const servers = Servers.List();
+    const targetKey = key ?? resolveKey(servers);
+    if (targetKey === undefined) return false;
+    const info = servers.find((s) => s.key === targetKey);
+    if (info === undefined || info.state !== "ready") return false;
+    const status = Servers.Health(targetKey);
+    return status?.incompatible !== true && status?.healthy !== false;
+  }
 
   return {
-    ids,
-    selectedID,
-    selected: () => ctx.servers.get(selectedID() ?? ""),
-    select(id) {
-      setChosen({ id, url: settingsServer(ctx.router.path()) });
+    list: () => Servers.List(),
+    keys: () => Servers.List().map((s) => s.key),
+    selectedKey,
+    selected,
+    health,
+    isReady,
+    select(key: string) {
+      if (task.signal.aborted || key === "" || !Servers.List().some((s) => s.key === key)) return;
+      overrideKey = key;
+      notify(false);
     },
+    reset() {
+      if (task.signal.aborted || overrideKey === undefined) return;
+      overrideKey = undefined;
+      notify(false);
+    },
+    version: () => changed.Version(),
+    changed,
   };
 }

@@ -15,7 +15,7 @@
 
 前置条件：
 
-- OpenCode Desktop：最低 2.4.5（仅支持 Desktop）。
+- OpenCode Desktop：最低 2.6.0（仅支持 Desktop）。
 - 运行 ACP Agent 的服务器上已安装对应的可执行程序（如 `agy`）。
 - 源码构建需 Node `>=22.12.0` 与 pnpm 11。
 
@@ -62,7 +62,7 @@ Agent 支持启用、停用、编辑与移除；移除仅删除配置，不影�
 
 - **Composer Pill**：位于输入框上方，显示当前会话运行中的 ACP 任务数。
 - **ACP 任务入口**：右侧 Session Panel「新建标签页」中，位于「打开文件」下方。在单个 Tab 内就地切换任务列表与任务详情，详情页以实时时间线为优先，可手动停止任务。
-- **流式回复**：新版 Markdown 排版期间保留已显示的正文，就绪后再替换。无法确认排版就绪时，使用宿主默认渲染。
+- **流式回复**：使用 Desktop 原生 Markdown 流式渲染，时间线自动跟随最新输出。
 - **任务状态**：运行中、等待权限、已完成、失败、已取消。
 
 ## Tools / Commands / Hooks
@@ -125,20 +125,20 @@ flowchart LR
 | 现象                       | 解决方法                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------- |
 | 插件没有加载 / 没有 ACP 页 | 确认已安装到全局配置，并在 **Settings › Extensions › Plugins** 确认插件已启用。       |
-| 版本不兼容                 | 确认 OpenCode Desktop 版本不低于 2.4.5；升级 Desktop 后同步更新插件。                 |
+| 版本不兼容                 | 确认 OpenCode Desktop 版本不低于 2.6.0；升级 Desktop 后同步更新插件。                 |
 | 模型提示没有可用 Agent     | 在 **Settings › ACP** 添加并启用 Agent，确认所选服务器正确。                          |
 | Agent 无法启动             | 确认可执行文件在服务器 `PATH` 中，参数与环境变量正确；将日志级别调为 `debug` 后重试。 |
 | 重启后无法查看任务历史     | 历史由 ACP Agent 保存并按需 `session/load`；该 Agent 不支持加载会话时无法恢复。       |
 | 服务器离线或不兼容         | 重新连接服务器，并更新该服务器上的 ACP 插件。                                         |
 
-调试方法：在 **Settings › ACP** 把 Log level 调为 `debug`，并查看 OpenCode Server 日志与 Desktop 开发者工具控制台。
+调试方法：在 **Settings › ACP** 把 Log level 调为 `debug`，并查看 OpenCode Server 日志与 Desktop 插件运行日志。
 
 ## 开发与贡献
 
 ```bash
 pnpm install
 pnpm --filter @saltfishpr/opencode-acp typecheck
-pnpm --filter @saltfishpr/opencode-acp build   # 生成 dist/gui-experimental.cjs
+pnpm --filter @saltfishpr/opencode-acp build   # 生成 dist/gui/（plugin.toml 与 init.js）
 pnpm --filter @saltfishpr/opencode-acp dev     # 监听变更并重新构建
 ```
 

@@ -1,0 +1,53 @@
+id = "opencode-footer"
+name = "Footer"
+version = "0.2.0"
+contract = "1.15"
+description = "Server connection, workspace path, and Git branch in the OpenCode Desktop footer."
+entry = "init.js"
+license = "MIT"
+
+[[stores]]
+name = "display"
+scope = "global"
+
+[[settings_search]]
+id = "visible"
+page = "opencode-footer"
+title = "Show footer"
+description = "Display the status bar at the bottom of the window."
+keywords = "footer status bar bottom show hide toggle"
+
+[[settings_search]]
+id = "server"
+page = "opencode-footer"
+title = "Server"
+description = "The connection status indicator and the server name."
+keywords = "footer server status connection"
+
+[[settings_search]]
+id = "path"
+page = "opencode-footer"
+title = "Workspace path"
+description = "The session's workspace directory, folded to ~ under the home directory."
+keywords = "footer path directory workspace home"
+
+[[settings_search]]
+id = "branch"
+page = "opencode-footer"
+title = "Git branch"
+description = "The current branch of the workspace repository."
+keywords = "footer git branch vcs"
+
+[[settings_search]]
+id = "font-size"
+page = "opencode-footer"
+title = "Font size"
+description = "Text size of the footer."
+keywords = "footer font size text"
+
+[[settings_search]]
+id = "height"
+page = "opencode-footer"
+title = "Height"
+description = "Height of the footer bar."
+keywords = "footer height bar size"

@@ -14,29 +14,19 @@
     "directory": "packages/opencode-project-sessions"
   },
   "exports": {
-    ".": "./src/index.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    ".": "./src/index.ts"
   },
   "files": [
-    "src",
-    "dist"
+    "src"
   ],
   "scripts": {
-    "build": "vite build",
-    "dev": "vite build --watch",
-    "typecheck": "tsc --noEmit",
-    "prepack": "pnpm run build"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@opencode/plugin": "catalog:",
-    "effect": "catalog:"
+    "@opencode/plugin": "catalog:"
   },
   "devDependencies": {
-    "@opencode/client": "catalog:",
     "@types/node": "catalog:",
-    "solid-js": "catalog:",
-    "typescript": "catalog:",
-    "vite": "catalog:",
-    "vite-plugin-solid": "catalog:"
+    "typescript": "catalog:"
   }
 }

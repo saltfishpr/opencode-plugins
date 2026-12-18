@@ -1,5 +1,7 @@
 # OpenCode Project Sessions
 
+> **状态说明**：因 OpenCode Desktop v2.6.0 重构了原生导航与插件运行时，本插件的 Desktop GUI 迁移暂挂（先评估原生会话导航体验后再决定后续投入）；原有 `src/` 源码保留供参考，暂不导出 `./gui-experimental`。
+
 在 OpenCode Desktop 中按项目浏览、搜索和切换本机与远程服务器上的会话。
 
 ## 特性
@@ -11,7 +13,7 @@
 
 ## 安装
 
-需要 OpenCode Desktop 2.4.0 或更高版本。桌面插件界面只从全局配置加载。
+本插件原面向 OpenCode Desktop 2.4.x–2.5.x；v2.6.0 起因宿主重构已暂缓 Desktop GUI 迁移，当前版本暂不导出 `./gui-experimental`。桌面插件界面只从全局配置加载。
 
 ```bash
 opencode plugin add @saltfishpr/opencode-project-sessions@latest
@@ -49,9 +51,9 @@ opencode plugin add @saltfishpr/opencode-project-sessions@latest
 ```bash
 pnpm install
 pnpm --filter @saltfishpr/opencode-project-sessions typecheck
-pnpm --filter @saltfishpr/opencode-project-sessions build
-pnpm --filter @saltfishpr/opencode-project-sessions dev
 ```
+
+> 当前暂缓 v2.6.0 Desktop GUI 迁移，已移除原有的 `build` / `dev` 打包脚本。
 
 ## License
 

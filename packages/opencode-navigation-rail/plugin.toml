@@ -2,56 +2,6 @@ id = "opencode-navigation-rail"
 name = "Navigation Rail"
 version = "0.1.2"
 contract = "1.15"
-description = "Floating turn navigation rail on the right side of the session timeline with hover previews and draggable right offset."
+description = "Minimal floating turn navigation rail on the right side of the session timeline with hover previews."
 entry = "init.js"
 license = "MIT"
-
-[[stores]]
-name = "offset-x"
-scope = "global"
-
-[[stores]]
-name = "settings"
-scope = "global"
-
-[[settings_search]]
-id = "navigation-rail-enabled"
-page = "navigation-rail"
-title = "Show navigation rail"
-description = "Float a turn navigation strip on the right side of active sessions"
-keywords = "rail turns timeline overlay show hide right"
-
-[[settings_search]]
-id = "navigation-rail-display-mode"
-page = "navigation-rail"
-title = "Display mode"
-description = "Choose between minimal tick marks or numbered compact capsules"
-keywords = "ticks compact pills numbers density style"
-
-[[settings_search]]
-id = "navigation-rail-vertical-align"
-page = "navigation-rail"
-title = "Vertical alignment"
-description = "Where the floating rail sits vertically beside the timeline"
-keywords = "align position top center bottom"
-
-[[settings_search]]
-id = "navigation-rail-min-turns"
-page = "navigation-rail"
-title = "Minimum turns to show"
-description = "Hide the rail until a session has at least this many user turns"
-keywords = "threshold count turns short session"
-
-[[settings_search]]
-id = "navigation-rail-show-replies"
-page = "navigation-rail"
-title = "Show reply preview"
-description = "Include the latest assistant reply excerpt in turn hover tooltips"
-keywords = "reply preview tooltip assistant summary"
-
-[[settings_search]]
-id = "navigation-rail-offset-x"
-page = "navigation-rail"
-title = "Right offset"
-description = "Drag the rail handle to adjust the right offset, or reset it to default"
-keywords = "position right drag offset reset x"

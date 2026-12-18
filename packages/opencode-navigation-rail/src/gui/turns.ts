@@ -6,33 +6,46 @@ export interface RailTurn {
   readonly messageId: string;
   readonly index: number;
   readonly prompt: string;
-  reply?: string;
-  readonly timestamp: number;
-  steps: number;
-  completed: boolean;
+  readonly reply?: string;
 }
 
 export interface RailTurns {
-  turns: RailTurn[];
-  indexByMessage: Map<string, number>;
+  readonly turns: readonly RailTurn[];
+  readonly indexByMessage: ReadonlyMap<string, number>;
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function truncateWithEllipsis(text: string, maxLength: number, fromTail: boolean): string {
+  if (text.length <= maxLength) return text;
+  if (!fromTail) {
+    let end = maxLength;
+    if (isHighSurrogate(text.charCodeAt(end - 1))) end--;
+    return `${text.slice(0, end).trimEnd()}…`;
+  }
+  let start = text.length - maxLength;
+  if (isLowSurrogate(text.charCodeAt(start))) start++;
+  return `…${text.slice(start).trimStart()}`;
 }
 
 function excerpt(text: string, maxLength: number, fromTail = false): string {
-  const normalized = text.replace(/\s+/gu, " ").trim();
-  if (normalized.length <= maxLength) return normalized;
-  if (fromTail) {
-    return `…${normalized.slice(-maxLength).trimStart()}`;
-  }
-  return `${normalized.slice(0, maxLength).trimEnd()}…`;
+  return truncateWithEllipsis(text.replace(/\s+/gu, " ").trim(), maxLength, fromTail);
 }
 
 /**
  * Pairs each user prompt in `Timeline.Turns()` with any following assistant reply
- * summaries so clicking jumps to the prompt while reading either prompt or reply
- * highlights the same turn in the rail.
+ * summaries. Only the latest non-empty reply of a turn is kept.
  */
 export function buildRailTurns(summaries: readonly TurnSummary[], emptyPromptLabel: string): RailTurns {
-  const turns: RailTurn[] = [];
+  type MutableRailTurn = Omit<RailTurn, "reply"> & { reply?: string };
+
+  const turns: MutableRailTurn[] = [];
   const indexByMessage = new Map<string, number>();
 
   for (const item of summaries) {
@@ -42,21 +55,17 @@ export function buildRailTurns(summaries: readonly TurnSummary[], emptyPromptLab
         messageId: item.messageId,
         index: turns.length + 1,
         prompt: excerpt(item.text, PROMPT_EXCERPT_LENGTH) || emptyPromptLabel,
-        timestamp: item.timestamp,
-        steps: 0,
-        completed: item.completed,
       });
     } else {
       const current = turns[turns.length - 1];
-      if (!current) continue;
-      current.steps += item.steps;
-      current.completed = item.completed;
-      if (item.text.trim() !== "") {
-        current.reply = excerpt(item.text, REPLY_EXCERPT_LENGTH, true);
-      }
+      if (current === undefined) continue;
+      const reply = excerpt(item.text, REPLY_EXCERPT_LENGTH, true);
+      if (reply !== "") current.reply = reply;
     }
 
-    indexByMessage.set(item.messageId, turns.length - 1);
+    if (item.messageId !== "") {
+      indexByMessage.set(item.messageId, turns.length - 1);
+    }
   }
 
   return { turns, indexByMessage };

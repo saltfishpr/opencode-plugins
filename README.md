@@ -8,7 +8,7 @@
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------- |
 | [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把任务异步委派给外部 ACP Agent，在 Desktop 查看实时任务时间线并处理权限审批                                                    | Desktop       |
 | [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话左侧轮次导航条，支持提问预览、阅读进度高亮与键盘操作                                                                       | Desktop       |
-| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话（v2.6.0 原生导航重构后暂挂 GUI 迁移）                                       | Desktop       |
+| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话，支持隐藏、恢复和永久删除项目                                               | Desktop       |
 | [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                                                                    | Desktop       |
 | [`@saltfishpr/opencode-footer`](./packages/opencode-footer)                         | 在窗口底部显示服务器连接状态、工作区路径和 Git 分支                                                                            | Desktop       |
 | [`@saltfishpr/opencode-tokenspeed`](./packages/opencode-tokenspeed)                 | 实时显示 LLM 输出速度与首 token 延迟（TTFT）                                                                                   | Desktop / TUI |

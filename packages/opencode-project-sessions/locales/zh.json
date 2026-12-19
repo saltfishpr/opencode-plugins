@@ -36,7 +36,6 @@
   "unavailable": "部分服务器不可用，其会话列表可能不是最新内容。",
   "failed": "无法加载会话，请重试。",
   "openFailed": "无法打开此会话，请重试。",
-  "archived": "此会话已归档，已从列表中移除。",
   "working": "运行中",
   "approval": "待授权",
   "input": "待输入",

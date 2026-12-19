@@ -3,7 +3,7 @@ import type { Prefs } from "./prefs";
 import { NOT_FOUND, type ServerApi } from "./server-api";
 import { isServerAvailable, type SessionStore } from "./session-store";
 
-export type BusyAction = "open" | "archive" | "delete" | "deleteProject";
+export type BusyAction = "archive" | "delete" | "deleteProject";
 export type BusyState = { readonly key: string; readonly action: BusyAction };
 export type ActionError = { readonly key: string; readonly message: string };
 
@@ -12,13 +12,9 @@ export type Actions = {
   busy(): BusyState | undefined;
   /** The last failure and the row key (an entry or a project group) it belongs to. */
   error(): ActionError | undefined;
-  /** Changes whenever `busy` or `error` does. */
-  version(): number;
   /** An action is running; every other action waits for it. */
   locked(): boolean;
-  /** No action is running and `server` is connected and compatible. */
-  writable(server: string): boolean;
-  open(entry: Entry): Promise<void>;
+  open(entry: Entry): void;
   /** Opens a new session draft in the project's directory. */
   create(group: ProjectGroup): void;
   archive(entry: Entry): Promise<void>;
@@ -50,14 +46,12 @@ export function createActions(
 
   let busy: BusyState | undefined;
   let error: ActionError | undefined;
-  let version = 0;
   // Bumped on reset, so a closed navigator ignores what its requests answer later.
   let epoch = 0;
 
   function update(next: { busy?: BusyState; error?: ActionError }): void {
     busy = next.busy;
     error = next.error;
-    version++;
     deps.notify();
   }
 
@@ -80,23 +74,21 @@ export function createActions(
 
   async function listRootSessionIDs(group: ProjectGroup, projectID: string | undefined): Promise<string[] | undefined> {
     const ids = new Set<string>();
-    for (const archived of [false, true]) {
-      const seenCursors = new Set<string>();
-      let cursor: string | undefined;
-      do {
-        if (task.signal.aborted) return undefined;
-        const page = await api.listSessions(group.server, {
-          archived,
-          project: projectID,
-          directory: projectID ? undefined : group.directory,
-          cursor,
-        });
-        if (!page.ok) return undefined;
-        for (const session of page.value.sessions) ids.add(session.id);
-        cursor = page.value.next && !seenCursors.has(page.value.next) ? page.value.next : undefined;
-        if (cursor) seenCursors.add(cursor);
-      } while (cursor);
-    }
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      if (task.signal.aborted) return undefined;
+      // Omitting `archived` returns both active and archived root sessions in one pass.
+      const page = await api.listSessions(group.server, {
+        project: projectID,
+        directory: projectID ? undefined : group.directory,
+        cursor,
+      });
+      if (!page.ok) return undefined;
+      for (const session of page.value.sessions) ids.add(session.id);
+      cursor = page.value.next && !seenCursors.has(page.value.next) ? page.value.next : undefined;
+      if (cursor) seenCursors.add(cursor);
+    } while (cursor);
     return [...ids];
   }
 
@@ -180,53 +172,34 @@ export function createActions(
     }
   }
 
+  function openTab(key: string, server: string, spec: TabOpenSpec, errorKey: string): void {
+    if (busy) return;
+    if (!isServerAvailable(Servers, server) || !Tabs.Open(spec)) {
+      fail(key, errorKey);
+      return;
+    }
+    update({});
+    deps.opened();
+  }
+
   return {
     busy: () => busy,
     error: () => error,
-    version: () => version,
     locked: () => busy !== undefined,
-    writable: (server) => busy === undefined && isServerAvailable(Servers, server),
-
-    async open(entry) {
-      if (busy) return;
-      const token = epoch;
-      update({ busy: { key: entry.key, action: "open" } });
-      if (!isServerAvailable(Servers, entry.server)) {
-        fail(entry.key, "openFailed");
-        return;
-      }
-      const res = await api.getSession(entry.server, entry.session.id);
-      if (res.ok && !task.signal.aborted) store.update(entry.server, res.value);
-      if (token !== epoch) return;
-      if (!res.ok) {
-        fail(entry.key, "openFailed");
-        return;
-      }
-      if (res.value.time.archived !== undefined) {
-        fail(entry.key, "archived");
-        return;
-      }
-      if (!Tabs.Open({ server: entry.server, sessionId: res.value.id, focus: true })) {
-        fail(entry.key, "openFailed");
-        return;
-      }
-      update({});
-      deps.opened();
-    },
-
-    create(group) {
-      if (busy) return;
-      if (
-        !isServerAvailable(Servers, group.server) ||
-        !Tabs.Open({ server: group.server, directory: group.directory, focus: true })
-      ) {
-        fail(group.key, "createFailed");
-        return;
-      }
-      update({});
-      deps.opened();
-    },
-
+    open: (entry) =>
+      openTab(
+        entry.key,
+        entry.server,
+        { server: entry.server, sessionId: entry.session.id, focus: true },
+        "openFailed",
+      ),
+    create: (group) =>
+      openTab(
+        group.key,
+        group.server,
+        { server: group.server, directory: group.directory, focus: true },
+        "createFailed",
+      ),
     archive: (entry) => changeSession(entry, "archive"),
     remove: (entry) => changeSession(entry, "delete"),
     hideProject: (group) => changeHidden(group, true),
@@ -257,7 +230,6 @@ export function createActions(
       epoch++;
       busy = undefined;
       error = undefined;
-      version++;
     },
   };
 }

@@ -7,7 +7,7 @@ export type ApiResult<T> = { readonly ok: true; readonly value: T } | ApiFailure
 export type SessionPage = { readonly sessions: readonly SessionRecord[]; readonly next?: string };
 
 export type SessionQuery = {
-  readonly archived: boolean;
+  readonly archived?: boolean;
   readonly project?: string;
   readonly directory?: string;
   readonly cursor?: string;
@@ -18,7 +18,6 @@ export type Worktree = { readonly directory: string; readonly strategy?: string 
 export type ServerApi = {
   listSessions(server: string, query: SessionQuery): Promise<ApiResult<SessionPage>>;
   listProjects(server: string, archived?: boolean): Promise<ApiResult<readonly ProjectRecord[]>>;
-  getSession(server: string, sessionID: string): Promise<ApiResult<SessionRecord>>;
   archiveSession(server: string, sessionID: string): Promise<ApiResult<void>>;
   deleteSession(server: string, sessionID: string): Promise<ApiResult<void>>;
   listWorktrees(server: string, projectID: string): Promise<ApiResult<readonly Worktree[]>>;
@@ -27,7 +26,7 @@ export type ServerApi = {
 
 export const NOT_FOUND = 404;
 const MALFORMED: ApiFailure = { ok: false, status: 0 };
-const PAGE_SIZE = 200;
+const PAGE_SIZE = 500;
 const TIMEOUT_SECONDS = 15;
 
 function unwrapData(json: unknown): unknown {
@@ -58,7 +57,7 @@ export function createServerApi(Server: ServerService): ServerApi {
         ? [`limit=${PAGE_SIZE}`, `cursor=${encode(query.cursor)}`]
         : [
             "parentID=null",
-            `archived=${query.archived}`,
+            ...(query.archived !== undefined ? [`archived=${query.archived}`] : []),
             `limit=${PAGE_SIZE}`,
             "order=desc",
             ...(query.project ? [`project=${encode(query.project)}`] : []),
@@ -86,13 +85,6 @@ export function createServerApi(Server: ServerService): ServerApi {
         return project ? [project] : [];
       });
       return { ok: true, value: projects };
-    },
-
-    async getSession(server, sessionID) {
-      const res = await request(server, "GET", `/api/session/${encode(sessionID)}`);
-      if (!res.ok) return res;
-      const session = parseSession(unwrapData(res.value));
-      return session ? { ok: true, value: session } : MALFORMED;
     },
 
     async archiveSession(server, sessionID) {

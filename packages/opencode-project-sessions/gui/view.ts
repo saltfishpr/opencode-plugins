@@ -270,9 +270,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
       const buttons =
         scope === "hidden"
           ? [
-              actionButton("restore", own("project-restore"), T("restore"), false, locked, () =>
-                actions.restoreProject(group),
-              ),
+              actionButton("restore", own("undo-2"), T("restore"), false, locked, () => actions.restoreProject(group)),
               actionButton(
                 "delete",
                 "outline-trash",
@@ -283,10 +281,8 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
               ),
             ]
           : [
-              actionButton("create", own("session-new"), T("create"), false, !canWrite, () => actions.create(group)),
-              actionButton("hide", own("project-hide"), T("hideProject"), false, locked, () =>
-                actions.hideProject(group),
-              ),
+              actionButton("create", own("square-pen"), T("create"), false, !canWrite, () => actions.create(group)),
+              actionButton("hide", own("eye-off"), T("hideProject"), false, locked, () => actions.hideProject(group)),
             ];
       const node = ui.row(
         PROJECT_ROW,
@@ -361,7 +357,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
                     ui.text(age, META_TEXT, { textAlign: "end" }),
                   ]),
               ui.row(ACTIONS, { revealOnHover: !pinned }, [
-                actionButton("archive", own("session-archive"), T("archive"), running === "archive", !canWrite, () => {
+                actionButton("archive", own("archive"), T("archive"), running === "archive", !canWrite, () => {
                   void actions.archive(entry);
                 }),
                 actionButton("delete", "outline-trash", T("delete"), running === "delete", !canWrite, () => {

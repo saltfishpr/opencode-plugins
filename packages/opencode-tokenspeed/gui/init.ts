@@ -216,7 +216,7 @@ export default plugin.defineWindow((ctx) => {
                 label: `${title}: ${rateText}, ${ttftText}`,
               },
               [
-                ui.icon("speed-test", INDICATOR_ICON_STYLE),
+                ui.icon("zap", INDICATOR_ICON_STYLE),
                 !props.compact &&
                   ui.metric({
                     value: rate,

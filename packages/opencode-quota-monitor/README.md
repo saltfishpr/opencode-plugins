@@ -13,25 +13,12 @@
 
 前置条件：
 
-- OpenCode Desktop：最低 2.6.0（仅支持 Desktop）。
-- 源码构建需 Node `>=22.12.0` 与 pnpm 11。
-
-通过 CLI 安装：
+- OpenCode Desktop `>= 2.6.0`（仅支持 Desktop）。
+- 使用远端服务器上的会话时，需在对应服务器也安装本插件并连接账号。
 
 ```bash
 opencode plugin add @saltfishpr/opencode-quota-monitor@latest
 ```
-
-或在全局配置 `~/.config/opencode/opencode.json(c)` 中添加：
-
-```json
-{
-  "plugins": ["@saltfishpr/opencode-quota-monitor@latest"]
-}
-```
-
-- Desktop 仅从内置本地服务器加载插件界面，需安装到全局配置；保存后自动加载，无需重启或额外配置。
-- 本地开发时可将 `packages/opencode-quota-monitor` 绝对路径加入全局 `plugins` 数组；可在 **Settings › Extensions › Plugins** 中停用。
 
 ## 快速上手
 
@@ -57,56 +44,18 @@ opencode plugin add @saltfishpr/opencode-quota-monitor@latest
 - provider 不受支持、登录方式不兼容（如 OpenAI 新版 token-sharing、OpenAI/Anthropic 普通 API key、GitHub Enterprise）或无有效额度时组件自动隐藏。
 - DeepSeek 余额包含赠金与充值余额，余额为零或负数时也会显示；同时存在 CNY 与 USD 时点击切换，不合并金额。
 
-## Tools / Commands / Hooks
+## 数据与隐私
 
-本插件不注册自定义 Tool 或斜杠命令，提供以下扩展点：
-
-- **Server RPC (`Quota`)**：暴露 `read({ providerID })` 方法，由服务端读取并解析对应 provider 的额度或余额。
-- **GUI Slot**：在 Performance Meter 右侧渲染额度进度环或余额按钮，按应用保存手动切换的窗口/币种偏好。
-
-## 工作原理
-
-```mermaid
-flowchart LR
-  GUI[Desktop GUI 组件] -->|RPC read(providerID)| Server[OpenCode Server 插件]
-  Server -->|读取当前连接凭据| Auth[OpenCode Integration]
-  Server --> Cache{当前连接的额度缓存有效？}
-  Cache -->|是| GUI
-  Cache -->|否，合并并发请求| Upstream[各 Provider 官方 Usage / Balance API]
-  Upstream -->|返回有效额度| Server
-```
-
-- **共享缓存**：同一 OpenCode Server 进程内的项目、窗口和会话按 provider 共享内存缓存。额度从成功获取起有效 60 秒，读取不会延长有效期。切换连接后，下次读取时旧缓存失效。
-- **按需刷新**：会话激活时 GUI 立即读取额度，之后按缓存剩余有效期安排下一次读取。缓存过期后，只有收到新的读取请求时 Server 才会重新查询。并发读取共用同一次查询，切换 Tab 不会中断已发出的查询。失败不缓存，GUI 会在 60 秒后重试，也可点击立即重试。
-- **网络请求范围**：缓存未命中或失效时，OpenCode Server 向当前选中 provider 的官方只读接口发起 HTTPS 请求（超时 15 秒，禁止重定向）：
-  - OpenAI：`https://chatgpt.com/backend-api/wham/usage`
-  - Anthropic：`https://api.anthropic.com/api/oauth/usage`
-  - GitHub Copilot：`https://api.github.com/copilot_internal/user`
-  - OpenCode Go：`https://opencode.ai/console/api/go/status`
-  - DeepSeek：`https://api.deepseek.com/user/balance`
-- **隐私与凭据前提**：仅使用当前 OpenCode 会话已授权的登录凭据，不读取其他应用的认证文件，不修改登录状态，也不将任何认证信息传给前端界面；不执行外部程序。
+插件在 OpenCode Server 端使用当前 OpenCode 会话的登录凭据，向所支持 provider 的官方只读接口查询额度和余额。认证信息不会传给前端界面，不读取其他应用的认证文件，也不执行外部程序。同一服务器进程内按 provider 缓存 60 秒，切换连接后缓存失效；查询失败不缓存，会在 60 秒后重试，也可以点击立即重试。
 
 ## 常见问题
 
-| 现象                         | 解决方法                                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| 插件没有加载                 | 确认已安装到全局配置而非仅项目配置，并在 **Settings › Extensions › Plugins** 确认插件已启用     |
-| 版本不兼容                   | 确认 OpenCode Desktop 为 2.6.0 及以上                                                           |
-| 看不到额度或余额组件         | 确认当前 provider 和登录方式在支持列表中（如 OpenAI 新版 token-sharing、普通 API key 暂不支持） |
-| 悬停提示「读取失败」或需重试 | 检查 OpenCode Server 所在环境的网络连通性与当前账号授权状态，点击组件按钮立即重试               |
+| 现象                         | 解决方法                                                                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 看不到额度或余额组件         | 确认当前 provider 和登录方式在支持列表中（如 OpenAI 新版 token-sharing、普通 API key 暂不支持）；远端会话确认目标服务器已安装插件并连接账号 |
+| 悬停提示「读取失败」或需重试 | 检查 OpenCode Server 所在环境的网络连通性与当前账号授权状态，点击组件按钮立即重试                                                           |
 
-调试方法：可查看 OpenCode Desktop 运行日志（或使用 `--plugin-index` 检查插件加载状态），并查看 OpenCode Server 日志中 `opencode-quota-monitor` 的 RPC 返回状态与错误原因（`credential` / `http` / `timeout` / `network`）。
-
-## 开发与贡献
-
-```bash
-pnpm install
-pnpm --filter @saltfishpr/opencode-quota-monitor typecheck
-pnpm --filter @saltfishpr/opencode-quota-monitor build   # 生成与 OpenCode Desktop 匹配的 Psychoscript 入口 gui/init.js
-pnpm --filter @saltfishpr/opencode-quota-monitor dev     # 监听变更并重新构建
-```
-
-修改支持的 provider 或行为后请同步更新本 README 并运行 `pnpm format`。
+调试方法：查看 OpenCode Server 日志中 `opencode-quota-monitor` 的错误信息。
 
 ## License
 

@@ -332,7 +332,10 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
   }
 
   const children: UiNode[] = [
-    ui.row({ key: `acp-tool-head-${item.seq}`, w: "full", align: "center", gap: 4, hoverGroup: true }, headerRowChildren),
+    ui.row(
+      { key: `acp-tool-head-${item.seq}`, w: "full", align: "center", gap: 4, hoverGroup: true },
+      headerRowChildren,
+    ),
   ];
 
   if (expanded) {

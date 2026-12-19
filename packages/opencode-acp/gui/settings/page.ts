@@ -1,4 +1,10 @@
-import { renderServerSwitcher, type ServerSelection } from "@saltfishpr/opencode-shared-gui";
+import {
+  createServerSettingsStore,
+  formatServerName,
+  renderServerSwitcher,
+  type ServerSelection,
+  type ServerSettingsMutationResult,
+} from "@saltfishpr/opencode-shared-gui";
 
 import type { AgentInput, AgentView, MutationResult, SettingsView } from "../../src/rpc";
 import { callAcpRpc, type RpcCallResult } from "../rpc-client";
@@ -32,130 +38,81 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
   const Menu = ctx.GetService("Menu");
   const Theme = ctx.GetService("Theme");
 
-  const changed = ctx.CreateSignal<[]>();
-
-  function notify(): void {
-    if (!task.signal.aborted) changed.Fire();
-  }
-
-  let loadedServerKey: string | undefined;
-  let settings: SettingsView | undefined;
-  let loadError: LoadError | undefined;
-  let loading = false;
-  let loadGen = 0;
-  let deferredLoad: TaskHandle | undefined;
-
-  const pendingServers = new Set<string>();
   let actionError: string | undefined;
-
-  const probes = createAgentProbes(Server, I18n, isCurrentReadyServer, notify);
+  let pageContribution: Contribution | undefined;
 
   function isCurrentReadyServer(serverKey: string): boolean {
-    return (
-      !task.signal.aborted &&
-      loadedServerKey === serverKey &&
-      selection.selectedKey() === serverKey &&
-      selection.isReady(serverKey)
-    );
+    return !task.signal.aborted && selection.selectedKey() === serverKey && selection.isReady(serverKey);
   }
 
-  function isPending(serverKey: string): boolean {
-    return pendingServers.has(serverKey) || (loadedServerKey === serverKey && loading);
-  }
+  const probes = createAgentProbes(Server, I18n, isCurrentReadyServer, () => store.notify());
 
-  function applySettings(serverKey: string, next: SettingsView): void {
-    if (!isCurrentReadyServer(serverKey)) return;
-    deferredLoad?.cancel();
-    deferredLoad = undefined;
-    loadGen += 1;
-    loading = false;
-    loadError = undefined;
-    settings = next;
-    probes.sync(serverKey, next);
-    notify();
-  }
+  const store = createServerSettingsStore<SettingsView, LoadError>(ctx, {
+    selection,
+    async load({ serverKey, isCancelled }) {
+      const result = await callAcpRpc(Server, "getSettings", {}, { server: serverKey, isCancelled });
+      if (!result.ok) {
+        const error: LoadError =
+          result.type === "rpc.unavailable"
+            ? "unavailable"
+            : result.type === "rpc.method_not_found" || result.status === 404
+              ? "updatePlugin"
+              : "loadFailed";
+        return { ok: false, error };
+      }
+      return { ok: true, settings: result.output };
+    },
+    onSettings(serverKey, settings) {
+      if (isCurrentReadyServer(serverKey)) {
+        probes.sync(serverKey, settings);
+      }
+    },
+  });
 
-  async function loadSettings(serverKey: string, force = false): Promise<void> {
-    if ((!force && loading) || !isCurrentReadyServer(serverKey)) return;
-
-    deferredLoad?.cancel();
-    deferredLoad = undefined;
-    const gen = ++loadGen;
-    loading = true;
-    loadError = undefined;
-    notify();
-
-    const isCancelled = () => loadGen !== gen || !isCurrentReadyServer(serverKey);
-    const result = await callAcpRpc(Server, "getSettings", {}, { server: serverKey, isCancelled });
-    if (isCancelled()) return;
-
-    if (!result.ok) {
-      loading = false;
-      settings = undefined;
-      loadError =
-        result.type === "rpc.unavailable"
-          ? "unavailable"
-          : result.type === "rpc.method_not_found" || result.status === 404
-            ? "updatePlugin"
-            : "loadFailed";
-      notify();
-      return;
-    }
-
-    applySettings(serverKey, result.output);
-  }
-
-  function syncSelectedServer(key: string | undefined): void {
-    const readyKey = key !== undefined && selection.isReady(key) ? key : undefined;
-    if (readyKey === loadedServerKey) return;
-    deferredLoad?.cancel();
-    deferredLoad = undefined;
-    loadGen += 1;
-    loadedServerKey = readyKey;
-    settings = undefined;
-    loadError = undefined;
-    loading = false;
-    actionError = undefined;
-    probes.reset();
+  function isBusy(serverKey: string): boolean {
+    const snap = store.snapshot(serverKey);
+    return snap.status === "ready" && (snap.mutating || snap.reloading);
   }
 
   async function runMutation(
     serverKey: string,
     call: () => Promise<RpcCallResult<MutationResult>>,
     onSuccess?: () => void,
-  ): Promise<MutationResult> {
-    if (task.signal.aborted || pendingServers.has(serverKey) || !selection.isReady(serverKey)) {
-      return { status: "saveFailed" };
-    }
-    pendingServers.add(serverKey);
-    notify();
-    try {
-      const res = await call();
-      const outcome: MutationResult = res.ok ? res.output : { status: "saveFailed" };
-      if (outcome.status === "ok") onSuccess?.();
-      if ((outcome.status === "ok" || outcome.status === "conflict") && isCurrentReadyServer(serverKey)) {
-        if (outcome.settings !== undefined) applySettings(serverKey, outcome.settings);
-        else void loadSettings(serverKey, true);
-      }
-      return outcome;
-    } finally {
-      pendingServers.delete(serverKey);
-      notify();
-    }
+    tag?: string,
+  ): Promise<ServerSettingsMutationResult<MutationResult>> {
+    return store.mutate(
+      serverKey,
+      async (m) => {
+        const res = await call();
+        const outcome: MutationResult = res.ok ? res.output : { status: "saveFailed" };
+        if (outcome.status === "ok") onSuccess?.();
+        if (outcome.status === "ok" || outcome.status === "conflict") {
+          if (outcome.settings !== undefined) m.apply(outcome.settings);
+          else await m.reload();
+        }
+        return outcome;
+      },
+      tag !== undefined ? { tag } : undefined,
+    );
   }
 
-  async function runAction(serverKey: string, call: () => Promise<RpcCallResult<MutationResult>>): Promise<void> {
-    if (isPending(serverKey) || !isCurrentReadyServer(serverKey)) return;
+  async function runAction(
+    serverKey: string,
+    call: () => Promise<RpcCallResult<MutationResult>>,
+    tag?: string,
+  ): Promise<void> {
+    if (!isCurrentReadyServer(serverKey) || isBusy(serverKey)) return;
     actionError = undefined;
-    const outcome = await runMutation(serverKey, call);
-    if (outcome.status !== "ok" && isCurrentReadyServer(serverKey)) {
-      actionError = I18n.T(outcome.status === "conflict" ? "changed" : `error.${outcome.status}`);
-      notify();
+    const result = await runMutation(serverKey, call, undefined, tag);
+    if (!result.ok) return;
+    if (result.value.status !== "ok" && isCurrentReadyServer(serverKey)) {
+      actionError = I18n.T(result.value.status === "conflict" ? "changed" : `error.${result.value.status}`);
+      store.notify();
     }
   }
 
-  const agentDialog = registerAgentDialog(ctx, (target, input) =>
-    runMutation(
+  const agentDialog = registerAgentDialog(ctx, async (target, input) => {
+    const result = await runMutation(
       target.serverKey,
       () =>
         callAcpRpc(
@@ -167,18 +124,14 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
       () => {
         if (isCurrentReadyServer(target.serverKey)) probes.invalidate(input.id);
       },
-    ),
-  );
+      "saveAgent",
+    );
+    return result.ok ? result.value : { status: "saveFailed" };
+  });
 
   function openAgentForm(serverKey: string, revision: number, initial?: AgentInput | AgentView): void {
-    if (!isCurrentReadyServer(serverKey) || isPending(serverKey)) return;
+    if (!isCurrentReadyServer(serverKey) || isBusy(serverKey)) return;
     agentDialog.open(serverKey, revision, initial);
-  }
-
-  function serverDisplayName(server: ServerInfo): string {
-    const name = server.name || server.key;
-    const hint = server.key === "local" && server.isLocal ? I18n.T("thisComputer") : "";
-    return hint && hint !== name ? `${name} · ${hint}` : name;
   }
 
   async function openAgentMenu(
@@ -211,27 +164,58 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
     } else if (picked === "refresh") {
       probes.probeOne(server.key, agent, true);
     } else if (picked === "toggle") {
-      void runAction(server.key, () =>
-        callAcpRpc(Server, "setEnabled", { revision, id: agent.id, enabled: !agent.enabled }, { server: server.key }),
+      void runAction(
+        server.key,
+        () =>
+          callAcpRpc(Server, "setEnabled", { revision, id: agent.id, enabled: !agent.enabled }, { server: server.key }),
+        "setEnabled",
       );
     } else if (picked === "remove") {
       const confirmed = await Dialog.ConfirmAsync({
-        title: I18n.T("removeTitle", { name: agent.name, server: serverDisplayName(server) }),
+        title: I18n.T("removeTitle", {
+          name: agent.name,
+          server: formatServerName(server, I18n.T("thisComputer")),
+        }),
         body: I18n.T("removeDescription"),
         confirmLabel: I18n.T("remove"),
         cancelLabel: I18n.T("cancel"),
         destructive: true,
       });
       if (confirmed) {
-        void runAction(server.key, () =>
-          callAcpRpc(Server, "removeAgent", { revision, id: agent.id }, { server: server.key }),
+        void runAction(
+          server.key,
+          () => callAcpRpc(Server, "removeAgent", { revision, id: agent.id }, { server: server.key }),
+          "removeAgent",
         );
       }
     }
   }
 
+  let activeReadyKey = (() => {
+    const key = selection.selectedKey();
+    return key !== undefined && selection.isReady(key) ? key : undefined;
+  })();
+
+  const selectionConn = selection.changed.Connect(() => {
+    if (task.signal.aborted) return;
+    const key = selection.selectedKey();
+    const nextReadyKey = key !== undefined && selection.isReady(key) ? key : undefined;
+    if (nextReadyKey === activeReadyKey) return;
+    activeReadyKey = nextReadyKey;
+    actionError = undefined;
+    probes.reset();
+    if (nextReadyKey !== undefined) {
+      const snap = store.snapshot(nextReadyKey);
+      if (snap.status === "ready") {
+        probes.sync(nextReadyKey, snap.settings);
+      }
+    }
+    store.notify();
+  });
+
   function registerPage(): void {
-    ctx.AddSettingsPage({
+    pageContribution?.Withdraw();
+    pageContribution = ctx.AddSettingsPage({
       id: "acp",
       icon: "task",
       title: I18n.T("title"),
@@ -245,44 +229,28 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
         },
       ],
       renderActions: (view) =>
-        view.Memo(
-          "acp-settings-actions",
-          `${selection.version()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}`,
-          () => renderServerSwitcher(ctx, view, { selection, key: "acp-server-switcher" }),
-        ),
+        renderServerSwitcher(ctx, view, { selection: store.selection, key: "acp-server-switcher" }),
       render: (view) => {
-        const selected = selection.selected();
-        const selectedKey = selected?.key;
-        syncSelectedServer(selectedKey);
-        if (
-          loadedServerKey !== undefined &&
-          settings === undefined &&
-          !loading &&
-          loadError === undefined &&
-          deferredLoad === undefined
-        ) {
-          const serverKey = loadedServerKey;
-          deferredLoad = task.defer(() => {
-            deferredLoad = undefined;
-            void loadSettings(serverKey);
-          });
-        }
-
-        const memoVersion = `${changed.Version()}|${selection.version()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}`;
+        store.ensureLoaded();
+        const memoVersion = `${store.version()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}`;
         return view.Memo("acp-settings-page", memoVersion, () => {
-          const current = settings;
-          const pending = selectedKey !== undefined && isPending(selectedKey);
-          const serverHealth = selected !== undefined ? selection.health(selected.key) : null;
+          const snap = store.snapshot();
+          const selected = snap.server;
+          const selectedKey = snap.serverKey;
+          const current = snap.status === "ready" ? snap.settings : undefined;
+          const pending = snap.status === "ready" && (snap.mutating || snap.reloading);
 
           let statusMessage: string | undefined;
-          if (selected === undefined) {
-            statusMessage = selection.keys().length === 0 ? undefined : I18n.T("offline");
-          } else if (selected.state === "incompatible" || serverHealth?.incompatible === true) {
-            statusMessage = I18n.T("incompatible");
-          } else if (!selection.isReady(selected.key)) {
-            statusMessage = I18n.T("offline");
-          } else if (loadError !== undefined) {
-            statusMessage = I18n.T(loadError);
+          if (snap.status === "unavailable") {
+            if (snap.reason === "no-servers") {
+              statusMessage = undefined;
+            } else if (snap.reason === "incompatible") {
+              statusMessage = I18n.T("incompatible");
+            } else {
+              statusMessage = I18n.T("offline");
+            }
+          } else if (snap.status === "error") {
+            statusMessage = I18n.T(snap.error);
           }
 
           const agents = current?.agents ?? [];
@@ -347,8 +315,7 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
 
           let listRows: UiNode[];
           if (current === undefined || selected === undefined) {
-            const canRetry =
-              selected !== undefined && selection.isReady(selected.key) && loadError !== undefined && !loading;
+            const canRetry = snap.status === "error";
             listRows = [
               ui.row({ key: "acp-agents-status", w: "full", py: 18, gap: 8, align: "center", justify: "center" }, [
                 statusMessage === undefined ? ui.loader({ size: 14 }) : null,
@@ -366,7 +333,7 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
                       size: "small",
                       variant: "neutral",
                       onPress: view.Handler(() => {
-                        void loadSettings(selected.key);
+                        void store.reload(snap.serverKey);
                       }),
                     })
                   : null,
@@ -399,6 +366,8 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
             );
           }
 
+          const reloadError = snap.status === "ready" ? snap.reloadError : undefined;
+
           return ui.col({ key: "acp-settings-content", w: "full", gap: 32 }, [
             ui.col({ key: "acp-agents-section", w: "full", gap: 16 }, [
               ui.col({ key: "acp-agents-card-group", w: "full", gap: 8 }, [
@@ -408,16 +377,39 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
                 ]),
                 ui.settingsList({ key: "acp-agents-list", catalog: true, w: "full" }, listRows),
               ]),
-              actionError !== undefined
-                ? ui.text(actionError, {
-                    key: "acp-action-error",
-                    size: 12,
-                    lineHeight: 16,
-                    color: "status-danger",
-                    wrap: true,
-                    role: "alert",
-                  })
-                : null,
+              reloadError !== undefined
+                ? ui.row({ key: "acp-refresh-error", w: "full", gap: 12, align: "center" }, [
+                    ui.text(I18n.T(reloadError), {
+                      grow: 1,
+                      shrink: true,
+                      minW: 0,
+                      size: 12,
+                      lineHeight: 16,
+                      color: "status-danger",
+                      wrap: true,
+                      role: "alert",
+                    }),
+                    ui.button({
+                      key: "acp-refresh-retry",
+                      text: I18n.T("tasks.retry"),
+                      size: "small",
+                      variant: "neutral",
+                      disabled: pending,
+                      onPress: view.Handler(() => {
+                        if (selectedKey !== undefined) void store.reload(selectedKey);
+                      }),
+                    }),
+                  ])
+                : actionError !== undefined
+                  ? ui.text(actionError, {
+                      key: "acp-action-error",
+                      size: 12,
+                      lineHeight: 16,
+                      color: "status-danger",
+                      wrap: true,
+                      role: "alert",
+                    })
+                  : null,
             ]),
             ui.settingsList({ key: "acp-log-section", w: "full" }, [
               ui.settingsRow(
@@ -440,13 +432,16 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
                     if (selected === undefined || current === undefined) return;
                     const nextLevel = ev.value as LogLevel | undefined;
                     if (nextLevel === undefined || nextLevel === current.logLevel) return;
-                    void runAction(selected.key, () =>
-                      callAcpRpc(
-                        Server,
-                        "setLogLevel",
-                        { revision: current.revision, logLevel: nextLevel },
-                        { server: selected.key },
-                      ),
+                    void runAction(
+                      selected.key,
+                      () =>
+                        callAcpRpc(
+                          Server,
+                          "setLogLevel",
+                          { revision: current.revision, logLevel: nextLevel },
+                          { server: selected.key },
+                        ),
+                      "setLogLevel",
                     );
                   }),
                 }),
@@ -458,22 +453,17 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
     });
   }
 
-  selection.changed.Connect(() => {
-    if (task.signal.aborted) return;
-    syncSelectedServer(selection.selectedKey());
-  });
-
   registerPage();
 
-  I18n.Changed.Connect(() => {
+  const i18nConn = I18n.Changed.Connect(() => {
     if (task.signal.aborted) return;
     registerPage();
   });
 
   ctx.Disposing.Connect(() => {
-    deferredLoad?.cancel();
-    deferredLoad = undefined;
-    loadGen += 1;
+    selectionConn.Disconnect();
+    i18nConn.Disconnect();
+    pageContribution = undefined;
     probes.reset();
   });
 }

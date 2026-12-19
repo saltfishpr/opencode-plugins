@@ -371,7 +371,7 @@ function renderModelSpecControls(
   );
 }
 
-export function registerPstackSettings(ctx: WindowContext, servers: ServerSelection, state: PstackState): void {
+export function registerPstackSettings(ctx: WindowContext, selection: ServerSelection, state: PstackState): void {
   const I18n = ctx.GetService("I18n");
   const Theme = ctx.GetService("Theme");
   let catalog: ModelCatalog | undefined;
@@ -432,7 +432,7 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
           variant: "neutral",
           size: "small",
           disabled: busy || rolesDirty,
-          loading: form.pending === "budget",
+          loading: form.pendingAction === "budget",
           help: rolesDirty ? I18n.T("budget.applyDisabledHint") : undefined,
           helpSide: "top",
           onPress: view.Handler(() => {
@@ -641,7 +641,7 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
   }
 
   function renderActionsSection(view: View, form: Readonly<ServerForm>, busy: boolean): UiNode {
-    const { pending, actionError } = form;
+    const { pendingAction, actionError } = form;
     const dirty = form.draft !== undefined;
     const actionButtons: UiNode[] = [
       ui.button({
@@ -651,7 +651,7 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
         variant: "ghost-muted",
         size: "small",
         disabled: busy,
-        loading: pending === "reset",
+        loading: pendingAction === "reset",
         onPress: view.Handler(() => {
           void state.resetToDefaults();
         }),
@@ -680,7 +680,7 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
         variant: "contrast",
         size: "small",
         disabled: !dirty || busy,
-        loading: pending === "save",
+        loading: pendingAction === "save",
         onPress: view.Handler(() => {
           void state.saveChanges();
         }),
@@ -699,11 +699,11 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
       ]),
     ];
 
-    if (form.loadError) {
+    if (form.reloadError) {
       sectionItems.push(
         ui.row(LOAD_ERROR_ROW_STYLE, { key: "pstack-load-error" }, [
-          ui.text(I18n.T(form.loadError), ERROR_TEXT, { grow: 1, shrink: true, minW: 0 }),
-          retryButton(view, form.request !== undefined),
+          ui.text(I18n.T(form.reloadError), ERROR_TEXT, { grow: 1, shrink: true, minW: 0 }),
+          retryButton(view, form.reloading || form.mutating),
         ]),
       );
     } else if (actionError !== undefined) {
@@ -725,7 +725,7 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
       } else if (form?.loadError) {
         statusItems = [
           ui.text(msg, MUTED, { grow: 1, shrink: true, minW: 0, role: "alert" }),
-          retryButton(view, form.request !== undefined),
+          retryButton(view, form.reloading),
         ];
       } else {
         statusItems = [ui.text(msg, MUTED)];
@@ -744,13 +744,13 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
     }
     const activeRoles = form.draft?.roles ?? current.roles;
     const rolesDirty = hasRoleEdits(form.draft);
-    const busy = form.pending !== undefined || form.loadError !== undefined;
+    const busy = form.mutating || form.reloading || form.reloadError !== undefined;
     const settingsVersion = `${form.settingsVersion}|${look}|${busy}`;
 
     return ui.col(PAGE_COL_STYLE, { key: "pstack-page" }, [
       view.Memo(
         "overview",
-        `${settingsVersion}|${form.draft?.budget ?? current.budget}|${rolesDirty}|${form.pending}`,
+        `${settingsVersion}|${form.draft?.budget ?? current.budget}|${rolesDirty}|${form.pendingAction}`,
         () => renderOverviewSection(view, current, form, rolesDirty, busy),
       ),
       renderSingleRolesSection(view, activeRoles, catalog, settingsVersion, busy),
@@ -760,10 +760,11 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
         JSON.stringify([
           settingsVersion,
           !!form.draft,
-          form.pending,
+          form.pendingAction,
           form.actionError,
-          form.loadError,
-          form.loadError !== undefined && form.request !== undefined,
+          form.reloadError,
+          form.mutating,
+          form.reloading,
         ]),
         () => renderActionsSection(view, form, busy),
       ),
@@ -792,19 +793,15 @@ export function registerPstackSettings(ctx: WindowContext, servers: ServerSelect
         })),
       ],
       renderActions: (view) =>
-        view.Memo("actions", `${servers.version()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}`, () =>
-          renderServerSwitcher(ctx, view, {
-            selection: servers,
-            key: "pstack-server-switcher",
-          }),
-        ),
+        renderServerSwitcher(ctx, view, {
+          selection,
+          key: "pstack-server-switcher",
+        }),
       render: (view) => {
         state.ensureLoaded();
         const localeId = I18n.Locale().id;
         const look = `${localeId}|${Theme.Current().id}|${view.dark}`;
-        return view.Memo("page", `${state.version()}|${servers.version()}|${look}`, () =>
-          renderPage(view, localeId, look),
-        );
+        return view.Memo("page", `${state.version()}|${look}`, () => renderPage(view, localeId, look));
       },
     });
   }

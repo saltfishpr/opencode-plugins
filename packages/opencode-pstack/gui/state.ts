@@ -1,4 +1,8 @@
-import type { ServerSelection } from "@saltfishpr/opencode-shared-gui";
+import {
+  createServerSettingsStore,
+  type ServerSelection,
+  type ServerSettingsLoadResult,
+} from "@saltfishpr/opencode-shared-gui";
 
 import type { MutationResult } from "../src/rpc";
 import { callPstackRpc, type RpcFailure, type RpcResult } from "./rpc-client";
@@ -18,11 +22,11 @@ import {
 } from "./shared";
 
 const RPC_TIMEOUT_SEC = 10;
-const REFRESH_IDLE_MS = 15_000;
 const RETRY_DELAYS_SEC = [0.5, 1, 2] as const;
 const HOT_STATE_VERSION = 2;
 
 type FormValues = Pick<SettingsView, "budget" | "roles">;
+type LoadError = "unavailable" | "updatePlugin" | "loadFailed";
 
 interface Draft extends FormValues {
   readonly baseRevision: number;
@@ -40,14 +44,16 @@ type ActionError =
   { key: "unavailable" | "updatePlugin" | "saveFailed" | "changed" } | { key: "invalid"; message: string };
 
 export interface ServerForm {
-  readonly key: string;
-  settings?: SettingsView;
-  settingsVersion: number;
-  draft?: Draft;
-  request?: number;
-  loadError?: "unavailable" | "updatePlugin" | "loadFailed";
-  pending?: Action;
-  actionError?: ActionError;
+  readonly serverKey: string;
+  readonly settings?: SettingsView;
+  readonly settingsVersion: number;
+  readonly draft?: Draft;
+  readonly loadError?: LoadError;
+  readonly reloadError?: LoadError;
+  readonly reloading: boolean;
+  readonly mutating: boolean;
+  readonly pendingAction?: Action;
+  readonly actionError?: ActionError;
 }
 
 export interface PstackState {
@@ -139,164 +145,157 @@ function rpcErrorKey(err: RpcFailure): "unavailable" | "updatePlugin" | undefine
   if (err.type === "rpc.method_not_found") return "updatePlugin";
 }
 
-export function createPstackState(ctx: WindowContext, servers: ServerSelection): PstackState {
+function isAction(tag: string | undefined): tag is Action {
+  return tag === "save" || tag === "budget" || tag === "reset";
+}
+
+export function createPstackState(ctx: WindowContext, selection: ServerSelection): PstackState {
   const I18n = ctx.GetService("I18n");
   const Server = ctx.GetService("Server");
   const Dialog = ctx.GetService("Dialog");
   const Toast = ctx.GetService("Toast");
-  const rev = ctx.CreateSignal<[]>();
-  const forms = new Map<string, ServerForm>();
-  let lastRenderedAt = 0;
-  let deferredFetch: TaskHandle | undefined;
-  let requestSeq = 0;
+  const drafts = new Map<string, Draft>();
+  const actionErrors = new Map<string, ActionError>();
 
-  function formFor(key: string): ServerForm {
-    let form = forms.get(key);
-    if (!form) {
-      form = { key, settingsVersion: 0 };
-      forms.set(key, form);
-    }
-    return form;
-  }
-
-  function currentForm(): ServerForm | undefined {
-    const key = servers.selectedKey();
-    return key !== undefined && servers.isReady(key) ? formFor(key) : undefined;
-  }
-
-  function notifyUi(): void {
-    if (!task.signal.aborted) rev.Fire();
-  }
-
-  function cancelDeferredFetch(): void {
-    deferredFetch?.cancel();
-    deferredFetch = undefined;
-  }
-
-  async function fetchSettings(form: ServerForm, replaceDraft: boolean): Promise<void> {
-    const seq = ++requestSeq;
-    form.request = seq;
-    const stale = () => task.signal.aborted || form.request !== seq;
-    try {
-      for (let attempt = 0; !stale(); attempt += 1) {
-        const res = await callPstackRpc(Server, form.key, "getSettings", {}, RPC_TIMEOUT_SEC);
-        if (stale()) return;
+  const store = createServerSettingsStore<SettingsView, LoadError>(ctx, {
+    selection,
+    async load({ serverKey, isCancelled }): Promise<ServerSettingsLoadResult<SettingsView, LoadError>> {
+      for (let attempt = 0; !isCancelled(); attempt += 1) {
+        const res = await callPstackRpc(Server, serverKey, "getSettings", {}, RPC_TIMEOUT_SEC);
+        if (isCancelled()) return { ok: false, error: "loadFailed" };
         if (res.ok) {
-          // An idle refresh can already be in flight when the user makes the first edit.
-          if (form.settings && form.draft && !replaceDraft) return;
-          form.settings = res.output;
-          form.settingsVersion = seq;
-          form.loadError = undefined;
-          if (replaceDraft || (form.draft && valuesEqual(form.draft, res.output))) form.draft = undefined;
-          return;
+          return { ok: true, settings: res.output };
         }
         const delay = RETRY_DELAYS_SEC[attempt];
         if (res.error.type === "rpc.unavailable" && delay !== undefined) {
           await task.wait(delay);
           continue;
         }
-        if (!form.settings || replaceDraft) form.loadError = rpcErrorKey(res.error) ?? "loadFailed";
-        return;
+        return { ok: false, error: rpcErrorKey(res.error) ?? "loadFailed" };
       }
-    } finally {
-      if (form.request === seq) {
-        form.request = undefined;
-        notifyUi();
+      return { ok: false, error: "loadFailed" };
+    },
+    onSettings(serverKey, settings) {
+      const draft = drafts.get(serverKey);
+      if (draft !== undefined && valuesEqual(draft, settings)) {
+        drafts.delete(serverKey);
       }
-    }
-  }
-
-  let selected = currentForm();
-  servers.changed.Connect(() => {
-    const next = currentForm();
-    if (next !== selected) {
-      selected = next;
-      lastRenderedAt = 0;
-      cancelDeferredFetch();
-    }
-    const listed = new Set(servers.keys());
-    for (const [key, form] of forms) {
-      if (!listed.has(key)) {
-        form.request = undefined;
-        forms.delete(key);
-      }
-    }
-    notifyUi();
+    },
   });
 
-  function ensureLoaded(): void {
-    const form = currentForm();
-    if (!form || task.signal.aborted) return;
-    const now = Date.now();
-    const refresh = lastRenderedAt === 0 || now - lastRenderedAt >= REFRESH_IDLE_MS;
-    lastRenderedAt = now;
-    if (form.request !== undefined || form.pending || deferredFetch) return;
-    if (!refresh && (form.settings || form.loadError)) return;
-    deferredFetch = task.defer(() => {
-      deferredFetch = undefined;
-      if (
-        !task.signal.aborted &&
-        currentForm() === form &&
-        form.request === undefined &&
-        !form.pending &&
-        (!form.settings || !form.draft || form.loadError)
-      ) {
-        void fetchSettings(form, form.settings !== undefined && form.loadError !== undefined);
-      }
-    });
+  const selectionConn = selection.changed.Connect(() => {
+    if (task.signal.aborted) return;
+    const listed = new Set(selection.keys());
+    for (const key of drafts.keys()) {
+      if (!listed.has(key)) drafts.delete(key);
+    }
+    for (const key of actionErrors.keys()) {
+      if (!listed.has(key)) actionErrors.delete(key);
+    }
+  });
+
+  ctx.Disposing.Connect(() => {
+    selectionConn.Disconnect();
+  });
+
+  function currentForm(): Readonly<ServerForm> | undefined {
+    const snap = store.snapshot();
+    if (snap.status === "unavailable") return undefined;
+    const draft = drafts.get(snap.serverKey);
+    const actionError = actionErrors.get(snap.serverKey);
+    if (snap.status === "ready") {
+      return {
+        serverKey: snap.serverKey,
+        settings: snap.settings,
+        settingsVersion: snap.settingsVersion,
+        draft,
+        reloadError: snap.reloadError,
+        reloading: snap.reloading,
+        mutating: snap.mutating,
+        pendingAction: isAction(snap.mutationTag) ? snap.mutationTag : undefined,
+        actionError,
+      };
+    }
+    if (snap.status === "error") {
+      return {
+        serverKey: snap.serverKey,
+        settingsVersion: 0,
+        draft,
+        loadError: snap.error,
+        reloading: false,
+        mutating: false,
+        actionError,
+      };
+    }
+    return {
+      serverKey: snap.serverKey,
+      settingsVersion: 0,
+      draft,
+      reloading: true,
+      mutating: false,
+      actionError,
+    };
+  }
+
+  function readyEditableSnapshot() {
+    const snap = store.snapshot();
+    if (snap.status !== "ready" || snap.mutating || snap.reloading || snap.reloadError !== undefined) {
+      return undefined;
+    }
+    return snap;
   }
 
   function retry(): void {
-    const form = currentForm();
-    if (!form?.loadError || form.request !== undefined || form.pending || task.signal.aborted) return;
-    cancelDeferredFetch();
-    if (!form.settings) form.loadError = undefined;
-    void fetchSettings(form, form.settings !== undefined);
-    notifyUi();
+    void store.reload();
   }
 
   ctx.BindHotState(
     (): HotStateSnapshot => {
-      const drafts: HotStateSnapshot["drafts"] = [];
-      for (const form of forms.values()) {
-        if (form.draft && !(form.settings && form.loadError)) drafts.push({ serverKey: form.key, ...form.draft });
+      const savedDrafts: HotStateSnapshot["drafts"] = [];
+      for (const [serverKey, draft] of drafts) {
+        const snap = store.snapshot(serverKey);
+        if (snap.status === "ready" && snap.reloadError !== undefined) continue;
+        savedDrafts.push({ serverKey, ...draft });
       }
-      const serverKey = servers.selectedKey();
-      return { version: HOT_STATE_VERSION, ...(serverKey !== undefined ? { serverKey } : {}), drafts };
+      const serverKey = selection.selectedKey();
+      return { version: HOT_STATE_VERSION, ...(serverKey !== undefined ? { serverKey } : {}), drafts: savedDrafts };
     },
     (raw: unknown) => {
       if (!isHotState(raw)) return;
       for (const { serverKey, ...draft } of raw.drafts) {
-        if (!valuesEqual(draft, draft.base)) formFor(serverKey).draft = draft;
+        if (!valuesEqual(draft, draft.base)) drafts.set(serverKey, draft);
       }
-      if (raw.serverKey !== undefined && raw.serverKey !== servers.selectedKey()) servers.select(raw.serverKey);
-      notifyUi();
+      if (raw.serverKey !== undefined && raw.serverKey !== selection.selectedKey()) selection.select(raw.serverKey);
+      store.notify();
     },
   );
 
   function statusMessage(): string | undefined {
-    const server = servers.selected();
-    if (server === undefined) return servers.keys().length === 0 ? undefined : I18n.T("offline");
-    if (server.state === "incompatible" || servers.health(server.key)?.incompatible === true)
-      return I18n.T("incompatible");
-    if (!servers.isReady(server.key)) return I18n.T("offline");
-    const loadError = forms.get(server.key)?.loadError;
-    return loadError && I18n.T(loadError);
+    const snap = store.snapshot();
+    if (snap.status === "unavailable") {
+      if (snap.reason === "no-servers") return undefined;
+      if (snap.reason === "incompatible") return I18n.T("incompatible");
+      return I18n.T("offline");
+    }
+    if (snap.status === "error") return I18n.T(snap.error);
+    return undefined;
   }
 
   function editDraft(edit: (values: FormValues) => FormValues | undefined): void {
-    const form = currentForm();
-    if (!form?.settings || form.pending || form.loadError) return;
-    const { draft, settings } = form;
+    const snap = readyEditableSnapshot();
+    if (!snap) return;
+    const settings = snap.settings;
+    const draft = drafts.get(snap.serverKey);
     const next = edit(draft ?? settings);
     if (!next) return;
     const base = draft?.base ?? { budget: settings.budget, roles: settings.roles };
-    form.draft =
-      valuesEqual(next, base) || valuesEqual(next, settings)
-        ? undefined
-        : { ...next, base, baseRevision: draft?.baseRevision ?? settings.revision };
-    form.actionError = undefined;
-    notifyUi();
+    if (valuesEqual(next, base) || valuesEqual(next, settings)) {
+      drafts.delete(snap.serverKey);
+    } else {
+      drafts.set(snap.serverKey, { ...next, base, baseRevision: draft?.baseRevision ?? settings.revision });
+    }
+    actionErrors.delete(snap.serverKey);
+    store.notify();
   }
 
   function editPanel(key: ListRoleKey, edit: (entries: readonly string[]) => string[] | undefined): void {
@@ -307,81 +306,86 @@ export function createPstackState(ctx: WindowContext, servers: ServerSelection):
   }
 
   function discardDraft(): void {
-    const form = currentForm();
-    if (!form?.draft || form.pending || form.loadError) return;
-    form.draft = undefined;
-    form.actionError = undefined;
-    lastRenderedAt = 0;
-    notifyUi();
+    const snap = readyEditableSnapshot();
+    if (!snap || !drafts.has(snap.serverKey)) return;
+    drafts.delete(snap.serverKey);
+    actionErrors.delete(snap.serverKey);
+    store.notify();
   }
 
   async function runMutation(
-    form: ServerForm,
+    serverKey: string,
     action: Action,
     request: () => Promise<RpcResult<MutationResult>>,
     successToast: () => string,
   ): Promise<void> {
-    form.request = undefined;
-    form.pending = action;
-    form.actionError = undefined;
-    notifyUi();
-    try {
-      const res = await request();
-      if (task.signal.aborted || forms.get(form.key) !== form) return;
-      if (!res.ok) {
-        form.actionError = { key: rpcErrorKey(res.error) ?? "saveFailed" };
-        return;
-      }
-      switch (res.output.status) {
-        case "invalid":
-          form.actionError = { key: "invalid", message: res.output.message };
+    await store.mutate(
+      serverKey,
+      async (m) => {
+        actionErrors.delete(serverKey);
+        const res = await request();
+        if (task.signal.aborted || !selection.keys().includes(serverKey)) return;
+        if (!res.ok) {
+          actionErrors.set(serverKey, { key: rpcErrorKey(res.error) ?? "saveFailed" });
           return;
-        case "saveFailed":
-          form.actionError = { key: "saveFailed" };
-          return;
-        case "conflict":
-          form.actionError = { key: "changed" };
-          break;
-        case "ok":
-          if (currentForm() === form) Toast.Success(successToast());
-          break;
-      }
-      await fetchSettings(form, true);
-    } finally {
-      form.pending = undefined;
-      notifyUi();
-    }
+        }
+        switch (res.output.status) {
+          case "invalid":
+            actionErrors.set(serverKey, { key: "invalid", message: res.output.message });
+            return;
+          case "saveFailed":
+            actionErrors.set(serverKey, { key: "saveFailed" });
+            return;
+          case "conflict":
+            actionErrors.set(serverKey, { key: "changed" });
+            drafts.delete(serverKey);
+            break;
+          case "ok":
+            drafts.delete(serverKey);
+            if (selection.selectedKey() === serverKey && selection.isReady(serverKey)) {
+              Toast.Success(successToast());
+            }
+            break;
+        }
+        await m.reload();
+      },
+      { tag: action },
+    );
   }
 
   async function saveChanges(): Promise<void> {
-    const form = currentForm();
-    if (!form?.settings || !form.draft || form.pending || form.loadError) return;
-    const { baseRevision: revision, budget, roles } = form.draft;
+    const snap = readyEditableSnapshot();
+    if (!snap) return;
+    const draft = drafts.get(snap.serverKey);
+    if (!draft) return;
+    const { baseRevision: revision, budget, roles } = draft;
     await runMutation(
-      form,
+      snap.serverKey,
       "save",
-      () => callPstackRpc(Server, form.key, "updateSettings", { revision, budget, roles }, RPC_TIMEOUT_SEC),
+      () => callPstackRpc(Server, snap.serverKey, "updateSettings", { revision, budget, roles }, RPC_TIMEOUT_SEC),
       () => I18n.T("actions.saved"),
     );
   }
 
   async function applyBudget(): Promise<void> {
-    const form = currentForm();
-    if (!form?.settings || form.pending || form.loadError || hasRoleEdits(form.draft)) return;
-    const budget = form.draft?.budget ?? form.settings.budget;
-    const revision = form.draft?.baseRevision ?? form.settings.revision;
+    const snap = readyEditableSnapshot();
+    if (!snap) return;
+    const draft = drafts.get(snap.serverKey);
+    if (hasRoleEdits(draft)) return;
+    const budget = draft?.budget ?? snap.settings.budget;
+    const revision = draft?.baseRevision ?? snap.settings.revision;
     await runMutation(
-      form,
+      snap.serverKey,
       "budget",
-      () => callPstackRpc(Server, form.key, "applyBudget", { revision, budget }, RPC_TIMEOUT_SEC),
+      () => callPstackRpc(Server, snap.serverKey, "applyBudget", { revision, budget }, RPC_TIMEOUT_SEC),
       () => I18n.T("budget.applied", { budget: I18n.T(`budget.${budget}`) }),
     );
   }
 
   async function resetToDefaults(): Promise<void> {
-    const form = currentForm();
-    if (!form?.settings || form.pending || form.loadError) return;
-    const revision = form.draft?.baseRevision ?? form.settings.revision;
+    const snap = readyEditableSnapshot();
+    if (!snap) return;
+    const revision = drafts.get(snap.serverKey)?.baseRevision ?? snap.settings.revision;
     const confirmed = await Dialog.ConfirmAsync({
       title: I18n.T("reset.title"),
       body: I18n.T("reset.description"),
@@ -389,24 +393,24 @@ export function createPstackState(ctx: WindowContext, servers: ServerSelection):
       cancelLabel: I18n.T("reset.cancel"),
       destructive: true,
     });
-    if (!confirmed || task.signal.aborted || currentForm() !== form || form.pending || form.loadError) return;
+    if (!confirmed || task.signal.aborted) return;
+    const latest = readyEditableSnapshot();
+    if (!latest || latest.serverKey !== snap.serverKey) return;
     await runMutation(
-      form,
+      snap.serverKey,
       "reset",
-      () => callPstackRpc(Server, form.key, "resetSettings", { revision }, RPC_TIMEOUT_SEC),
+      () => callPstackRpc(Server, snap.serverKey, "resetSettings", { revision }, RPC_TIMEOUT_SEC),
       () => I18n.T("reset.done"),
     );
   }
-
-  ctx.Disposing.Connect(cancelDeferredFetch);
 
   return {
     currentForm,
     statusMessage,
     retry,
-    version: () => rev.Version(),
-    notifyUi,
-    ensureLoaded,
+    version: () => store.version(),
+    notifyUi: () => store.notify(),
+    ensureLoaded: () => store.ensureLoaded(),
     setBudgetDraft: (budget) => editDraft(({ roles }) => ({ budget, roles })),
     updateSingleRole: (key, spec) => editDraft(({ budget, roles }) => ({ budget, roles: { ...roles, [key]: spec } })),
     updatePanelEntry: (key, index, spec) =>

@@ -1,3 +1,5 @@
+import { isServerReady } from "./server-status";
+
 export interface ServerSelection {
   /** Listed servers from `Servers.List()`. */
   list(): ServerInfo[];
@@ -15,15 +17,15 @@ export interface ServerSelection {
   select(key: string): void;
   /** Clears the manual override so host server resolution applies again. */
   reset(): void;
-  /** Monotonic counter for `view.Memo` keys; increments whenever server state or selection changes. */
+  /** Monotonic counter for `view.Memo` keys; increments whenever server list, effective selection, or effective availability changes. */
   version(): number;
-  /** Fires whenever the server list, server state, or effective selection changes. */
+  /** Fires whenever the server list, effective selection, or effective availability changes. */
   readonly changed: Signal<[]>;
 }
 
 /**
  * Follows the host's active server for a server-scoped settings page, with a page-local override.
- * Call once during window setup (`plugin.defineWindow`).
+ * Call once during window setup (`plugin.defineWindow`); host listeners disconnect on `ctx.Disposing`.
  */
 export function createServerSelection(ctx: WindowContext): ServerSelection {
   const Server = ctx.GetService("Server");
@@ -31,9 +33,11 @@ export function createServerSelection(ctx: WindowContext): ServerSelection {
   const Sessions = ctx.GetService("Sessions");
   const changed = ctx.CreateSignal<[]>();
 
+  let disposed = false;
   let lastSessionId = Sessions.Routed()?.id ?? "";
   let lastCurrentKey = Servers.Current() ?? "";
   let overrideKey: string | undefined;
+  let lastSignature = selectedSignature(Servers.List(), resolveKey(Servers.List()));
 
   function resolveKey(servers: ServerInfo[]): string | undefined {
     const has = (key: string | null | undefined): key is string =>
@@ -46,17 +50,24 @@ export function createServerSelection(ctx: WindowContext): ServerSelection {
     return servers.find((s) => s.isLocal)?.key ?? servers[0]?.key;
   }
 
-  let lastEffectiveKey = resolveKey(Servers.List());
+  function selectedSignature(servers: ServerInfo[], key: string | undefined): string {
+    if (key === undefined) return "";
+    const server = servers.find((s) => s.key === key);
+    if (server === undefined) return key;
+    const health = Servers.Health(key);
+    return `${key}|${server.state}|${health?.healthy ?? ""}|${health?.incompatible ?? ""}|${health?.checking ?? ""}`;
+  }
 
-  function notify(force: boolean, servers = Servers.List()): void {
-    const nextKey = resolveKey(servers);
-    if (!force && nextKey === lastEffectiveKey) return;
-    lastEffectiveKey = nextKey;
+  function syncChanged(force = false, servers = Servers.List()): void {
+    if (disposed || task.signal.aborted) return;
+    const nextSignature = selectedSignature(servers, resolveKey(servers));
+    if (!force && nextSignature === lastSignature) return;
+    lastSignature = nextSignature;
     changed.Fire();
   }
 
   function syncHost(listChanged: boolean, sessionId = lastSessionId): void {
-    if (task.signal.aborted) return;
+    if (disposed || task.signal.aborted) return;
     const current = Servers.Current() ?? "";
     const servers = Servers.List();
     if (
@@ -68,12 +79,8 @@ export function createServerSelection(ctx: WindowContext): ServerSelection {
     }
     lastCurrentKey = current;
     lastSessionId = sessionId;
-    notify(listChanged, servers);
+    syncChanged(listChanged, servers);
   }
-
-  Servers.Changed.Connect(() => syncHost(true));
-  Server.Connected.Connect(() => syncHost(false));
-  Sessions.RoutedChanged.Connect((session) => syncHost(false, session?.id ?? ""));
 
   function selectedKey(): string | undefined {
     return resolveKey(Servers.List());
@@ -94,11 +101,20 @@ export function createServerSelection(ctx: WindowContext): ServerSelection {
     const servers = Servers.List();
     const targetKey = key ?? resolveKey(servers);
     if (targetKey === undefined) return false;
-    const info = servers.find((s) => s.key === targetKey);
-    if (info === undefined || info.state !== "ready") return false;
-    const status = Servers.Health(targetKey);
-    return status?.incompatible !== true && status?.healthy !== false;
+    const server = servers.find((s) => s.key === targetKey);
+    return server !== undefined && isServerReady(server, Servers.Health(targetKey));
   }
+
+  const conns: Connection[] = [
+    Servers.Changed.Connect(() => syncHost(true)),
+    Server.Connected.Connect(() => syncHost(false)),
+    Sessions.RoutedChanged.Connect((session) => syncHost(false, session?.id ?? "")),
+  ];
+
+  ctx.Disposing.Connect(() => {
+    disposed = true;
+    for (const conn of conns) conn.Disconnect();
+  });
 
   return {
     list: () => Servers.List(),
@@ -108,14 +124,14 @@ export function createServerSelection(ctx: WindowContext): ServerSelection {
     health,
     isReady,
     select(key: string) {
-      if (task.signal.aborted || key === "" || !Servers.List().some((s) => s.key === key)) return;
+      if (disposed || task.signal.aborted || key === "" || !Servers.List().some((s) => s.key === key)) return;
       overrideKey = key;
-      notify(false);
+      syncChanged();
     },
     reset() {
-      if (task.signal.aborted || overrideKey === undefined) return;
+      if (disposed || task.signal.aborted || overrideKey === undefined) return;
       overrideKey = undefined;
-      notify(false);
+      syncChanged();
     },
     version: () => changed.Version(),
     changed,

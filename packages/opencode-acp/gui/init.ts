@@ -12,14 +12,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export default plugin.defineWindow((ctx) => {
-  const servers = createServerSelection(ctx);
+  const selection = createServerSelection(ctx);
   const state = createAcpState(ctx);
-  registerSettingsPage(ctx, servers);
+  registerSettingsPage(ctx, selection);
 
   ctx.BindHotState(
     () => ({
       version: 1,
-      serverKey: servers.selectedKey() ?? null,
+      serverKey: selection.selectedKey() ?? null,
       ...state.saveHotState(),
     }),
     (raw: unknown) => {
@@ -28,9 +28,9 @@ export default plugin.defineWindow((ctx) => {
         typeof raw.serverKey === "string" &&
         raw.serverKey.length > 0 &&
         raw.serverKey.length <= 512 &&
-        raw.serverKey !== servers.selectedKey()
+        raw.serverKey !== selection.selectedKey()
       ) {
-        servers.select(raw.serverKey);
+        selection.select(raw.serverKey);
       }
       state.loadHotState(raw);
     },

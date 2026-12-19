@@ -48,7 +48,10 @@ export function registerAgentDialog(
   const idEditor = ctx.CreateEditor("");
   const commandEditor = ctx.CreateEditor("");
   // Reuse dynamic Editors across dialog opens and row edits because host Editor slots have no destroy API.
-  const editorPool: Editor[] = [];
+  // Keep secure fields separate: the host keeps masking state on a reused Editor, so a value Editor
+  // that once rendered with `secure: true` would mask plain arg and env-key fields.
+  const plainEditorPool: Editor[] = [];
+  const secureEditorPool: Editor[] = [];
 
   let currentTarget: DialogTarget | null = null;
   let argRows: ArgRow[] = [];
@@ -73,16 +76,17 @@ export function registerAgentDialog(
     editor.SetText("");
   }
 
-  function acquireEditor(initial: string): Editor {
-    const editor = editorPool.pop() ?? ctx.CreateEditor("");
+  function acquireEditor(initial: string, secure = false): Editor {
+    const pool = secure ? secureEditorPool : plainEditorPool;
+    const editor = pool.pop() ?? ctx.CreateEditor("");
     // Always overwrite explicitly: after hot reload, host EditorStore::ensure keeps prior slot text.
     editor.SetText(initial);
     return editor;
   }
 
-  function releaseEditor(editor: Editor): void {
+  function releaseEditor(editor: Editor, secure = false): void {
     clearEditor(editor);
-    editorPool.push(editor);
+    (secure ? secureEditorPool : plainEditorPool).push(editor);
   }
 
   function bindErrorClear(editor: Editor, field: string): Connection {
@@ -109,7 +113,7 @@ export function registerAgentDialog(
     row.onKeyChange.Disconnect();
     row.onValueChange.Disconnect();
     releaseEditor(row.keyEditor);
-    releaseEditor(row.valueEditor);
+    releaseEditor(row.valueEditor, true);
   }
 
   function clearDynamicRows(): void {
@@ -136,7 +140,7 @@ export function registerAgentDialog(
 
   function makeEnvRow(key: string, savedKey: string | null = null): EnvRow {
     const keyEditor = acquireEditor(key);
-    const valueEditor = acquireEditor("");
+    const valueEditor = acquireEditor("", true);
     let matchesSaved = savedKey !== null && key.trim() === savedKey;
     const onKeyChange =
       savedKey === null

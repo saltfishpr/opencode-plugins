@@ -1,5 +1,11 @@
 # @saltfishpr/opencode-quota-monitor
 
+## 0.2.0
+
+### Minor Changes
+
+- 0e39eec: Migrate the Desktop GUI to the OpenCode Desktop 2.6.0 native Psychoscript runtime (`./gui-experimental` now points to `gui/plugin.toml`) and update `@opencode/plugin` to 2.6.0. Requires OpenCode Desktop 2.6.0 or newer, declares the `server-write` capability and global `selection` store, and drops the legacy SolidJS UI and `effect` dependency.
+
 ## 0.1.3
 
 ### Patch Changes

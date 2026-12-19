@@ -161,6 +161,22 @@ for package_dir in "$SOURCE_DIR"/packages/*; do
   linked=$((linked + 1))
 done
 
+# Remove links to packages that were deleted or renamed in this repository.
+# The directory itself may still exist after `git reset --hard` because of
+# untracked build artifacts (node_modules, dist), so check for package.json.
+for link in "$PLUGIN_DIR"/*; do
+  [ -L "$link" ] || continue
+  target="$(readlink "$link")"
+  case "$target" in
+    "$SOURCE_DIR"/packages/*) ;;
+    *) continue ;;
+  esac
+  if [ ! -f "$target/package.json" ]; then
+    rm -f "$link"
+    echo "  已移除插件: $(basename "$link")"
+  fi
+done
+
 [ "$linked" -gt 0 ] || die "没有在 $SOURCE_DIR/packages 下找到插件"
 
 echo

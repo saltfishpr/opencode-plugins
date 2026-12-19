@@ -140,17 +140,17 @@ export default plugin.defineWindow((ctx) => {
     Server.OnEvent(prefix, { server: "*" }).Connect(handleEvent);
   }
 
-  function updateRoute(session: Session | null | undefined): void {
+  function updateRoute(): void {
     const previous = routedSnapshot();
-    routed = session ?? null;
+    routed = Sessions.Routed() ?? null;
     if (routedSnapshot() !== previous) changed.Fire();
   }
 
-  Sessions.RoutedChanged.Connect(updateRoute);
+  Sessions.RoutedChanged.Connect(() => updateRoute());
 
   Server.Connected.Connect((connected) => {
     if (task.signal.aborted) return;
-    updateRoute(Sessions.Routed());
+    updateRoute();
     if (!connected) clearServerState(Servers.Current() ?? "local");
   });
 

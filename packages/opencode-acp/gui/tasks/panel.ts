@@ -313,13 +313,13 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
 
           const title = selected !== undefined ? formatTaskTitle(selected, I18n) : I18n.T("panel.newTabEntry");
           const tabIcon = isWaiting
-            ? ui.icon("circle-exclamation", { size: 14, color: "status-warning" })
+            ? ui.icon("circle-exclamation", { size: 16, color: "status-warning" })
             : isRunning
-              ? ui.loader({ size: 13 })
-              : ui.icon("task", { size: 14, color: "icon-base" });
-          return ui.row({ key: "acp-tab-label-row", gap: 6, align: "center", minW: 0, maxW: 180 }, [
+              ? ui.loader({ size: 16 })
+              : ui.icon("task", { size: 16, color: "icon-base" });
+          return ui.row({ key: "acp-tab-label-row", gap: 6, align: "center", minW: 0 }, [
             tabIcon,
-            ui.text(title, { size: 12, color: "text-base", truncate: true, shrink: true, dir: "auto" }),
+            ui.text(title, { size: 13, color: "text-base", truncate: true, shrink: true, dir: "auto" }),
           ]);
         });
       },

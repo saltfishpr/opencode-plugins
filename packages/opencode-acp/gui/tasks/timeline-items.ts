@@ -226,7 +226,7 @@ export function renderAgentThought(ctx: TimelineRenderContext, item: TimelineAge
       [
         ui.text(I18n.T("timeline.thought"), { size: 12, weight: "medium", color: "text-weak", noWrap: true }),
         !expanded && preview.length > 0
-          ? ui.text(preview, { size: 12, color: "text-muted", truncate: true, grow: 1, shrink: true, dir: "auto" })
+          ? ui.text(preview, { size: 12, color: "text-muted", truncate: true, shrink: true, minW: 0, dir: "auto" })
           : null,
         ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
       ],

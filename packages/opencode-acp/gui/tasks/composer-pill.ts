@@ -82,11 +82,13 @@ export function registerComposerPill(ctx: WindowContext, state: AcpState): void 
             [
               ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
                 ui.text(title, TITLE_STYLE, { dir: "auto", help: title }),
-                ui.text(formatTaskStatus(taskItem.status, I18n), {
-                  size: 11,
-                  color: isWaiting ? "status-warning" : "text-weak",
-                  noWrap: true,
-                }),
+                isWaiting
+                  ? ui.text(formatTaskStatus(taskItem.status, I18n), {
+                      size: 11,
+                      color: "status-warning",
+                      noWrap: true,
+                    })
+                  : null,
               ]),
               ui.row({ gap: 4, align: "center", shrink: false }, [
                 ui.text(formatTaskElapsed(taskItem.startedAt ?? taskItem.createdAt, now, I18n), TIME_STYLE, {

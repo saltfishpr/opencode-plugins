@@ -317,20 +317,22 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
 
   if (primaryTarget !== undefined) {
     headerRowChildren.push(
-      ui.iconButton({
-        key: `acp-tool-open-${item.seq}`,
-        icon: "arrow-up-right",
-        size: "small",
-        variant: "ghost-muted",
-        label: I18n.T("timeline.tool.openFile"),
-        help: I18n.T("timeline.tool.openFile"),
-        onPress: view.Handler(() => openTarget(Links, target.sessionId, primaryTarget)),
-      }),
+      ui.row({ key: `acp-tool-open-wrap-${item.seq}`, revealOnHover: true, shrink: false }, [
+        ui.iconButton({
+          key: `acp-tool-open-${item.seq}`,
+          icon: "arrow-up-right",
+          size: "small",
+          variant: "ghost-muted",
+          label: I18n.T("timeline.tool.openFile"),
+          help: I18n.T("timeline.tool.openFile"),
+          onPress: view.Handler(() => openTarget(Links, target.sessionId, primaryTarget)),
+        }),
+      ]),
     );
   }
 
   const children: UiNode[] = [
-    ui.row({ key: `acp-tool-head-${item.seq}`, w: "full", align: "center", gap: 4 }, headerRowChildren),
+    ui.row({ key: `acp-tool-head-${item.seq}`, w: "full", align: "center", gap: 4, hoverGroup: true }, headerRowChildren),
   ];
 
   if (expanded) {
@@ -367,7 +369,7 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
           const removed = totals?.removed ?? 0;
 
           const diffCardChildren: UiNode[] = [
-            ui.row({ key: `${bKey}-head`, w: "full", align: "center", gap: 4 }, [
+            ui.row({ key: `${bKey}-head`, w: "full", align: "center", gap: 4, hoverGroup: true }, [
               ui.row(
                 {
                   key: `${bKey}-toggle`,
@@ -402,15 +404,17 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
                   ui.icon(diffExpanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
                 ],
               ),
-              ui.iconButton({
-                key: `${bKey}-open`,
-                icon: "arrow-up-right",
-                size: "small",
-                variant: "ghost-muted",
-                label: I18n.T("timeline.tool.openFile"),
-                help: I18n.T("timeline.tool.openFile"),
-                onPress: view.Handler(() => openTarget(Links, target.sessionId, block.target)),
-              }),
+              ui.row({ key: `${bKey}-open-wrap`, revealOnHover: true, shrink: false }, [
+                ui.iconButton({
+                  key: `${bKey}-open`,
+                  icon: "arrow-up-right",
+                  size: "small",
+                  variant: "ghost-muted",
+                  label: I18n.T("timeline.tool.openFile"),
+                  help: I18n.T("timeline.tool.openFile"),
+                  onPress: view.Handler(() => openTarget(Links, target.sessionId, block.target)),
+                }),
+              ]),
             ]),
           ];
 

@@ -78,11 +78,19 @@ export interface RailRenderOptions {
   readonly onStepTurn: (direction: -1 | 1) => void;
 }
 
+// The host wraps text at whitespace and CJK boundaries but lets long Latin tokens run past the
+// 280px preview card, so insert zero-width break opportunities inside long unbroken runs.
+const PREVIEW_BREAK_CHUNK = /\S{16}/gu;
+
+function addSoftBreaks(text: string): string {
+  return text.replace(PREVIEW_BREAK_CHUNK, "$&\u200B");
+}
+
 function renderPreviewContent(turn: RailTurn): UiNode {
-  const children: UiNode[] = [ui.text(turn.prompt, PREVIEW_PROMPT)];
+  const children: UiNode[] = [ui.text(addSoftBreaks(turn.prompt), PREVIEW_PROMPT)];
 
   if (turn.reply !== undefined && turn.reply !== "") {
-    children.push(ui.text(turn.reply, PREVIEW_REPLY_TEXT));
+    children.push(ui.text(addSoftBreaks(turn.reply), PREVIEW_REPLY_TEXT));
   }
 
   return ui.col(PREVIEW_BOX, children);

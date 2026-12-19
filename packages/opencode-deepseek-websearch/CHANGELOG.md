@@ -1,5 +1,11 @@
 # @saltfishpr/opencode-deepseek-websearch
 
+## 0.1.3
+
+### Patch Changes
+
+- 0e39eec: Update `@opencode/plugin` to 2.6.0. No plugin API migration is required and behavior is unchanged.
+
 ## 0.1.2
 
 ### Patch Changes

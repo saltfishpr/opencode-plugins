@@ -1,6 +1,6 @@
 {
   "name": "@saltfishpr/opencode-acp",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "description": "Configure external ACP agents and view live delegated ACP task timelines.",
   "license": "MIT",

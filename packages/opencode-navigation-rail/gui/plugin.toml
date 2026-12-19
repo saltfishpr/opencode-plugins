@@ -1,3 +1,4 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-navigation-rail"
 name = "Navigation Rail"
 version = "0.1.2"

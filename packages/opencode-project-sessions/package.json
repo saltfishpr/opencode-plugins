@@ -14,15 +14,17 @@
     "directory": "packages/opencode-project-sessions"
   },
   "exports": {
+    ".": "./src/index.ts",
     "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
+    "src",
     "gui"
   ],
   "scripts": {
     "build": "node ../../scripts/build-gui.mjs",
     "dev": "node ../../scripts/build-gui.mjs --watch",
-    "typecheck": "tsc --noEmit -p gui/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json",
     "prepack": "pnpm run build"
   },
   "dependencies": {

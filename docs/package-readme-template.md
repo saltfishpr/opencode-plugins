@@ -24,11 +24,11 @@
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugin": ["<npm 包名>"]
+  "plugins": ["<npm 包名>"]
 }
 ```
 
-<!-- 如果支持本地安装，补充 `.opencode/plugin/` 目录的用法。 -->
+<!-- 如果支持本地安装，补充 `.opencode/plugins/` 目录的用法。 -->
 
 ## 快速上手
 

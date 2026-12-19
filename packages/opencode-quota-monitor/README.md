@@ -102,7 +102,7 @@ flowchart LR
 ```bash
 pnpm install
 pnpm --filter @saltfishpr/opencode-quota-monitor typecheck
-pnpm --filter @saltfishpr/opencode-quota-monitor build   # 生成 Psychoscript 产物 dist/gui/（plugin.toml + init.js）
+pnpm --filter @saltfishpr/opencode-quota-monitor build   # 生成与 OpenCode Desktop 匹配的 Psychoscript 入口 gui/init.js
 pnpm --filter @saltfishpr/opencode-quota-monitor dev     # 监听变更并重新构建
 ```
 

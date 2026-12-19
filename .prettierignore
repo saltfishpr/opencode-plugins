@@ -2,6 +2,7 @@ node_modules/
 pnpm-lock.yaml
 **/dist/
 **/*.cjs
+**/gui/init.js
 assets/
 packages/opencode-pstack/pstack/
 

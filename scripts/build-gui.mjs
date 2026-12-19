@@ -3,11 +3,12 @@
  * Unified Psychoscript GUI plugin bundler for OpenCode v2.6.0+.
  *
  * Usage (from a package directory):
- *   node ../../scripts/build-gui.mjs [--watch] [--entry <file>] [--app <file>] [--out <dir>]
+ *   node ../../scripts/build-gui.mjs [--watch] [--entry <file>] [--app <file>]
  *
- * Bundles the package's GUI TypeScript/JavaScript entry into pure CommonJS under dist/gui/,
- * copies plugin.toml, locales/**\/*.json, and icons/*.svg, and enforces OpenCode Desktop's
- * plugin-runtime packaging limits (sources.rs & plugin.schema.json).
+ * Bundles the package's GUI entry into pure CommonJS inside the package's `gui/`
+ * folder, keeps `gui/plugin.toml` version in sync with `package.json`, and
+ * enforces OpenCode Desktop's plugin-runtime packaging limits (sources.rs &
+ * plugin.schema.json).
  */
 import {
   existsSync,
@@ -25,15 +26,8 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import * as esbuild from "esbuild";
 
 const EXTERNALS = ["@opencode/plugin", "@opencode/ui", "@rune/ui", "@rune/signal"];
-const DEFAULT_ENTRIES = [
-  "src/gui/init.ts",
-  "src/gui/init.tsx",
-  "src/gui/init.js",
-  "src/gui.ts",
-  "src/gui.tsx",
-  "src/gui.js",
-];
-const DEFAULT_APP_ENTRIES = ["src/gui/app.ts", "src/gui/app.tsx", "src/gui/app.js", "src/app.ts", "src/app.js"];
+const DEFAULT_ENTRIES = ["gui/init.ts", "gui/init.tsx", "gui/init.js", "gui.ts", "gui.tsx", "gui.js"];
+const DEFAULT_APP_ENTRIES = ["gui/app.ts", "gui/app.tsx", "gui/app.js", "app.ts", "app.js"];
 
 // Limits enforced by opencode-plugin-runtime/src/sources.rs.
 const MAX_WALK_DEPTH = 16;
@@ -63,13 +57,14 @@ async function main() {
   }
 
   const cwd = resolve(options.cwd ?? process.cwd());
-  const outDir = resolve(cwd, options.out ?? "dist/gui");
-  const manifestPath = join(cwd, "plugin.toml");
+  const guiDir = join(cwd, "gui");
+  const manifestPath = join(guiDir, "plugin.toml");
 
   if (!existsSync(manifestPath)) {
-    throw new Error(`Missing plugin.toml in ${cwd}`);
+    throw new Error(`Missing gui/plugin.toml in ${cwd}`);
   }
 
+  syncManifestVersionFile(cwd, manifestPath);
   const manifest = readManifest(manifestPath);
   const entrySource = resolveSourceEntry(cwd, options.entry, DEFAULT_ENTRIES, "GUI window");
   const appSource =
@@ -83,28 +78,25 @@ async function main() {
     throw new Error(`--app was provided (${appSource}) but plugin.toml does not declare an \`app = "*.js"\` field`);
   }
 
-  const targets = [{ src: entrySource, out: join(outDir, manifest.entry) }];
+  const targets = [{ src: entrySource, out: join(guiDir, manifest.entry) }];
   if (appSource !== undefined && manifest.app !== undefined) {
-    targets.push({ src: appSource, out: join(outDir, manifest.app) });
+    targets.push({ src: appSource, out: join(guiDir, manifest.app) });
   }
 
   if (!options.watch) {
-    rmSync(outDir, { recursive: true, force: true });
-    mkdirSync(outDir, { recursive: true });
-    syncAssets(cwd, outDir, manifest, false);
+    mkdirSync(guiDir, { recursive: true });
 
     for (const target of targets) {
       await esbuild.build(buildOptions(cwd, target.src, target.out));
     }
-    const summary = validateBundle(outDir, manifest);
+    const summary = validateBundle(guiDir, manifest);
     console.log(
-      `Built ${relative(cwd, outDir) || outDir} (${summary.fileCount} files, ${formatKiB(summary.totalBytes)})`,
+      `Built ${relative(cwd, guiDir) || guiDir} (${summary.fileCount} files, ${formatKiB(summary.totalBytes)})`,
     );
     return;
   }
 
-  mkdirSync(outDir, { recursive: true });
-  syncAssets(cwd, outDir, manifest, true);
+  mkdirSync(guiDir, { recursive: true });
 
   const builtTargets = new Set();
   const contexts = [];
@@ -118,9 +110,9 @@ async function main() {
           if (builtTargets.size < targets.length) return;
           try {
             const currentManifest = readManifest(manifestPath);
-            const summary = validateBundle(outDir, currentManifest);
+            const summary = validateBundle(guiDir, currentManifest);
             console.log(
-              `[watch] Built ${relative(cwd, outDir) || outDir} (${summary.fileCount} files, ${formatKiB(summary.totalBytes)})`,
+              `[watch] Built ${relative(cwd, guiDir) || guiDir} (${summary.fileCount} files, ${formatKiB(summary.totalBytes)})`,
             );
           } catch (cause) {
             console.error(`[watch] Validation failed: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -133,11 +125,11 @@ async function main() {
   }
   await Promise.all(contexts.map((ctx) => ctx.watch()));
 
-  const assetWatchers = watchAssets(cwd, outDir, manifestPath);
-  console.log(`[watch] Watching ${relative(cwd, entrySource)} and assets...`);
+  const metadataWatchers = watchMetadata(cwd, guiDir, manifestPath);
+  console.log(`[watch] Watching ${relative(cwd, entrySource)} and plugin metadata...`);
 
   const shutdown = async () => {
-    for (const watcher of assetWatchers) watcher.close();
+    for (const watcher of metadataWatchers) watcher.close();
     await Promise.all(contexts.map((ctx) => ctx.dispose()));
     process.exit(0);
   };
@@ -154,7 +146,6 @@ function parseArgs(argv) {
     else if (arg === "--cwd") parsed.cwd = valueOf(argv, ++i, arg);
     else if (arg === "--entry") parsed.entry = valueOf(argv, ++i, arg);
     else if (arg === "--app") parsed.app = valueOf(argv, ++i, arg);
-    else if (arg === "--out") parsed.out = valueOf(argv, ++i, arg);
     else throw new Error(`Unknown argument: ${arg}`);
   }
   return parsed;
@@ -171,13 +162,12 @@ function valueOf(argv, index, name) {
 function printHelp() {
   console.log(`Usage: node scripts/build-gui.mjs [options]
 
-Bundles an OpenCode v2.6.0 Psychoscript GUI plugin into dist/gui/.
+Bundles an OpenCode v2.6.0 Psychoscript GUI plugin into its gui/ folder.
 
 Options:
-  --watch, -w      Rebuild automatically when sources or assets change
-  --entry <file>   Override window-half entry (default: src/gui/init.{ts,tsx,js} or src/gui.{ts,tsx,js})
-  --app <file>     Override app-half entry (when plugin.toml declares \`app\`)
-  --out <dir>      Output directory (default: dist/gui)
+  --watch, -w      Rebuild automatically when sources or metadata change
+  --entry <file>   Override window-half entry (default: gui/init.{ts,tsx,js} or gui.{ts,tsx,js})
+  --app <file>     Override app-half entry (when gui/plugin.toml declares \`app\`)
   --cwd <dir>      Plugin package directory (default: current working directory)
   --help, -h       Show this help
 `);
@@ -312,95 +302,25 @@ function writeBufferIfChanged(dstPath, next) {
   writeFileSync(dstPath, next);
 }
 
-function syncAssets(cwd, outDir, manifest, pruneRoot) {
-  const expectedFiles = new Set([resolve(outDir, "plugin.toml"), resolve(outDir, manifest.entry)]);
-  if (manifest.app !== undefined) {
-    expectedFiles.add(resolve(outDir, manifest.app));
-  }
-
-  const rawManifest = readFileSync(join(cwd, "plugin.toml"), "utf8");
+function syncManifestVersionFile(cwd, manifestPath) {
+  const rawManifest = readFileSync(manifestPath, "utf8");
   const syncedManifest = syncManifestVersion(rawManifest, readPackageVersion(cwd));
-  writeBufferIfChanged(join(outDir, "plugin.toml"), Buffer.from(syncedManifest, "utf8"));
-
-  syncAssetSubdir(join(cwd, "locales"), join(outDir, "locales"), (name) => name.endsWith(".json"), true, expectedFiles);
-  syncAssetSubdir(join(cwd, "icons"), join(outDir, "icons"), (name) => name.endsWith(".svg"), false, expectedFiles);
-
-  if (pruneRoot) {
-    pruneUnexpected(outDir, expectedFiles, true);
-  }
+  writeBufferIfChanged(manifestPath, Buffer.from(syncedManifest, "utf8"));
 }
 
-function syncAssetSubdir(srcDir, dstDir, predicate, recursive, expectedFiles) {
-  if (!existsSync(srcDir)) {
-    if (existsSync(dstDir)) {
-      rmSync(dstDir, { recursive: true, force: true });
-    }
-    return;
-  }
-  const subdirExpected = new Set();
-  copyMatchingFiles(srcDir, dstDir, predicate, recursive, subdirExpected);
-  for (const file of subdirExpected) {
-    expectedFiles.add(file);
-  }
-  if (existsSync(dstDir)) {
-    pruneUnexpected(dstDir, subdirExpected, false);
-  }
-}
-
-function copyMatchingFiles(srcDir, dstDir, predicate, recursive, expectedFiles) {
-  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
-    if (entry.name.startsWith(".")) continue;
-    const srcPath = join(srcDir, entry.name);
-    const dstPath = join(dstDir, entry.name);
-    if (entry.isDirectory()) {
-      if (recursive) copyMatchingFiles(srcPath, dstPath, predicate, true, expectedFiles);
-      continue;
-    }
-    if (!entry.isFile() || !predicate(entry.name)) continue;
-    writeBufferIfChanged(dstPath, readFileSync(srcPath));
-    expectedFiles.add(resolve(dstPath));
-  }
-}
-
-/**
- * Removes files and empty subdirectories under `dir` that are not in `expectedFiles`,
- * keeping `dir` itself intact when `keepSelf` is true so active FS watchers stay attached.
- */
-function pruneUnexpected(dir, expectedFiles, keepSelf) {
-  let keptAny = false;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = resolve(dir, entry.name);
-    const st = lstatSync(fullPath);
-    if (st.isDirectory()) {
-      const childKept = pruneUnexpected(fullPath, expectedFiles, false);
-      if (childKept) keptAny = true;
-      continue;
-    }
-    if (expectedFiles.has(fullPath)) {
-      keptAny = true;
-    } else {
-      rmSync(fullPath, { force: true });
-    }
-  }
-  if (!keptAny && !keepSelf) {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return keptAny;
-}
-
-function watchAssets(cwd, outDir, manifestPath) {
+function watchMetadata(cwd, guiDir, manifestPath) {
   const watchers = [];
   let timer;
   const scheduleSync = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       try {
+        syncManifestVersionFile(cwd, manifestPath);
         const currentManifest = readManifest(manifestPath);
-        syncAssets(cwd, outDir, currentManifest, true);
-        const summary = validateBundle(outDir, currentManifest);
-        console.log(`[watch] Synced assets (${summary.fileCount} files, ${formatKiB(summary.totalBytes)})`);
+        const summary = validateBundle(guiDir, currentManifest);
+        console.log(`[watch] Synced metadata (${summary.fileCount} files, ${formatKiB(summary.totalBytes)})`);
       } catch (cause) {
-        console.error(`[watch] Asset sync failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+        console.error(`[watch] Metadata sync failed: ${cause instanceof Error ? cause.message : String(cause)}`);
       }
     }, 50);
   };
@@ -409,12 +329,6 @@ function watchAssets(cwd, outDir, manifestPath) {
   const pkgPath = join(cwd, "package.json");
   if (existsSync(pkgPath)) {
     watchers.push(fsWatch(pkgPath, scheduleSync));
-  }
-  for (const sub of ["locales", "icons"]) {
-    const dir = join(cwd, sub);
-    if (existsSync(dir)) {
-      watchers.push(fsWatch(dir, { recursive: true }, scheduleSync));
-    }
   }
   return watchers;
 }

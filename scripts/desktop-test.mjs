@@ -152,7 +152,7 @@ function guiExportPath(pkg) {
 
 /**
  * Discovers workspace packages whose `exports["./gui-experimental"]` points to a Psychoscript
- * `plugin.toml` manifest (e.g. `./dist/gui/plugin.toml`).
+ * `plugin.toml` manifest (e.g. `./gui/plugin.toml`).
  */
 function discoverPlugins() {
   const packagesDir = join(REPO, "packages");
@@ -358,8 +358,8 @@ function prepareProfile(plugins, port) {
 }
 
 /**
- * Single plugin: passes `<pkg>/dist/gui` directly so `--plugin-hot` watches the build output in place.
- * Multiple plugins: copies each `<pkg>/dist/gui` into `<root>/plugins/<label>/` (avoiding symlinks
+ * Single plugin: passes `<pkg>/gui` directly so `--plugin-hot` watches the plugin folder in place.
+ * Multiple plugins: copies each `<pkg>/gui` into `<root>/plugins/<label>/` (avoiding symlinks
  * because FSEvents canonical paths must start with the watched folder in `opencode-plugin-runtime/src/hot.rs`).
  */
 function preparePluginDir(selected, canonicalRoot) {

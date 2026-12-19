@@ -138,7 +138,7 @@ flowchart LR
 ```bash
 pnpm install
 pnpm --filter @saltfishpr/opencode-acp typecheck
-pnpm --filter @saltfishpr/opencode-acp build   # 生成 dist/gui/（plugin.toml 与 init.js）
+pnpm --filter @saltfishpr/opencode-acp build   # 生成 gui/init.js
 pnpm --filter @saltfishpr/opencode-acp dev     # 监听变更并重新构建
 ```
 

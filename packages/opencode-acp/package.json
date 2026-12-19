@@ -15,16 +15,16 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./gui-experimental": "./dist/gui/plugin.toml"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
     "src",
-    "dist"
+    "gui"
   ],
   "scripts": {
     "build": "node ../../scripts/build-gui.mjs",
     "dev": "node ../../scripts/build-gui.mjs --watch",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/gui/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json",
     "prepack": "pnpm run build"
   },
   "dependencies": {

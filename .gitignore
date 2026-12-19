@@ -1,5 +1,6 @@
 node_modules/
 dist/
+packages/*/gui/init.js
 .DS_Store
 *.log
 *.tsbuildinfo

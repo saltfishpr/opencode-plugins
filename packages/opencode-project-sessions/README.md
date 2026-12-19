@@ -67,7 +67,7 @@ opencode plugin add @saltfishpr/opencode-project-sessions@latest
 
 ```bash
 pnpm --filter @saltfishpr/opencode-project-sessions typecheck
-pnpm --filter @saltfishpr/opencode-project-sessions build   # 生成 dist/gui/
+pnpm --filter @saltfishpr/opencode-project-sessions build   # 生成 gui/init.js
 pnpm --filter @saltfishpr/opencode-project-sessions dev     # 监听源码与资源变更并重新构建
 node scripts/desktop-test.mjs --plugins opencode-project-sessions --watch
 ```

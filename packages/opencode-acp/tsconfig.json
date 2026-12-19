@@ -7,5 +7,5 @@
     "noUncheckedIndexedAccess": true
   },
   "include": ["src"],
-  "exclude": ["src/gui"]
+  "exclude": ["gui"]
 }

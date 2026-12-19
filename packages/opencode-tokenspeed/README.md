@@ -80,7 +80,7 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 ```bash
 pnpm install
 pnpm --filter @saltfishpr/opencode-tokenspeed typecheck
-pnpm --filter @saltfishpr/opencode-tokenspeed build   # 生成 Desktop 端 Psychoscript 产物 dist/gui/（plugin.toml + init.js）
+pnpm --filter @saltfishpr/opencode-tokenspeed build   # 生成与 OpenCode Desktop 匹配的 Psychoscript 入口 gui/init.js
 pnpm --filter @saltfishpr/opencode-tokenspeed dev     # 监听变更并重新构建
 ```
 

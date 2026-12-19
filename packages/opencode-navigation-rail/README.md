@@ -47,7 +47,7 @@ opencode plugin add @saltfishpr/opencode-navigation-rail@latest
 
 ```bash
 pnpm --filter @saltfishpr/opencode-navigation-rail typecheck
-pnpm --filter @saltfishpr/opencode-navigation-rail build   # 生成 dist/gui/
+pnpm --filter @saltfishpr/opencode-navigation-rail build   # 生成 gui/init.js
 pnpm --filter @saltfishpr/opencode-navigation-rail dev     # 监听变更并重新构建
 ```
 

@@ -69,7 +69,7 @@ Windows 上通过目录联接（junction）链接插件，不需要开发者模�
 
 ## 开发
 
-本仓库是 pnpm monorepo，每个 `packages/*` 独立发布到 npm（`@saltfishpr/*`）。`shared/gui` 是不发布的内部共享模块，由统一构建脚本 `scripts/build-gui.mjs`（esbuild）打包进各插件的 Psychoscript GUI 产物（`dist/gui/`）。
+本仓库是 pnpm monorepo，每个 `packages/*` 独立发布到 npm（`@saltfishpr/*`）。`shared/gui` 是不发布的内部共享模块，由统一构建脚本 `scripts/build-gui.mjs`（esbuild）打包进各插件 `gui/` 目录下的 `init.js`。
 
 前置条件：
 

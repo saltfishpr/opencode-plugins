@@ -4,8 +4,8 @@
 
 ## 特性
 
-- **原生 Timeline 驱动**：直接基于 OpenCode Desktop v2.6.0 `Timeline` 服务读取对话轮次、追踪当前阅读锚点并滚动到目标消息，零权限只读。
-- **极简刻度**：无边框无背景的悬浮刻度轨，屏幕内可见轮次加强显示；悬停时按距离向左展开波形并高亮当前刻度。
+- **完整历史驱动**：打开会话时通过 server 消息分页读取完整对话轮次，并用已加载窗口的 `Timeline.Turns` 叠加最新回复；跳转和阅读锚点继续使用 OpenCode Desktop 的 `Timeline` 服务，零权限只读。
+- **极简刻度**：无边框无背景的悬浮刻度轨，结合顶部锚点与可见 assistant footer 近似高亮屏幕内提问轮次；悬停时按距离向左展开波形并高亮当前刻度。
 - **悬浮预览**：悬停刻度显示提问摘要及最新助手回复摘要。
 - **空白透传**：通过 `window.overlay` 停靠在会话右侧，自动避开右侧 Review / Files / Browser 侧面板，空白区域完全透传点击，并在窄屏、无活跃会话或模态弹窗打开时自动隐藏。
 
@@ -39,7 +39,7 @@ opencode plugin add @saltfishpr/opencode-navigation-rail@latest
 
 ## 宿主边界说明（Desktop v2.6.0）
 
-- **已加载消息窗口**：原生 `Timeline.Turns` 覆盖当前已加载到时间线的消息窗口；长会话向上加载更早历史后，导航轨轮次列表会随之更新。
+- **完整历史与可见范围**：完整轮次列表来自 server 分页接口，因此打开会话即可显示全部轮次；屏幕内可见轮次由顶部锚点和虚拟列表渲染到的 assistant footer 近似得出，滚动时可能偶尔多高亮紧邻屏幕下方的一条。点击极早历史仍受宿主 `Timeline.ScrollToMessage` 自动翻页上限约束。
 - **右侧面板定位**：使用 `Layout.RegionOpen()` 与 `Layout.SideWidth()` 让悬浮轨停在右侧面板左边。
 - **权限与契约**：纯只读界面插件，`plugin.toml` 不声明任何 `capabilities`（`contract = "1.15"`）。
 

@@ -1,4 +1,63 @@
-import type { TaskStatus, TaskSummary, UsageSummary } from "../types";
+import type { TaskStatus, TaskSummary, UsageSummary } from "../../rpc";
+import type { AcpState, SessionTarget } from "../store/acp-state";
+
+const ui = require("@opencode/ui");
+
+export interface TimelineRenderServices {
+  readonly I18n: I18nService;
+  readonly Images: ImagesService;
+  readonly Links: LinksService;
+  readonly isCopied: (key: string) => boolean;
+  readonly copyText: (seq: number, key: string, text: string) => void;
+}
+
+export interface TimelineRenderContext extends TimelineRenderServices {
+  readonly view: View;
+  readonly state: AcpState;
+  readonly target: SessionTarget;
+}
+
+export const META_TEXT = Object.freeze({ size: 11, color: "text-muted" as const, truncate: true });
+export const META_MONO = Object.freeze({ size: 11, mono: true, color: "text-muted" as const, truncate: true });
+export const ERROR_CARD_STYLE = Object.freeze({
+  w: "full" as const,
+  pad: 10,
+  radius: 8,
+  gap: 4,
+  fill: "status-danger-bg" as const,
+  border: "status-danger" as const,
+  borderWidth: 1,
+});
+
+const BADGE_STYLE = Object.freeze({
+  px: 6,
+  py: 2,
+  radius: 4,
+  align: "center" as const,
+  shrink: false,
+});
+
+function statusColors(status: TaskStatus): { text: Color; bg: Color } {
+  switch (status) {
+    case "running":
+      return { text: "accent", bg: "accent-subtle" };
+    case "waiting_permission":
+      return { text: "status-warning", bg: "status-warning-bg" };
+    case "completed":
+      return { text: "status-success", bg: "status-success-bg" };
+    case "failed":
+      return { text: "status-danger", bg: "status-danger-bg" };
+    case "cancelled":
+      return { text: "text-muted", bg: "surface-2" };
+  }
+}
+
+export function renderStatusBadge(status: TaskStatus, I18n: I18nService, key?: string): UiNode {
+  const colors = statusColors(status);
+  return ui.row(BADGE_STYLE, { key, fill: colors.bg }, [
+    ui.text(formatTaskStatus(status, I18n), { size: 11, weight: "medium", color: colors.text, noWrap: true }),
+  ]);
+}
 
 export function formatTaskTitle(task: Pick<TaskSummary, "title">, I18n: I18nService): string {
   const trimmed = task.title.trim();
@@ -16,8 +75,7 @@ export function formatRelativeTime(timestamp: number, now: number, I18n: I18nSer
   if (minutes < 60) return I18n.RelativeTime(-minutes, "minute");
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return I18n.RelativeTime(-hours, "hour");
-  const days = Math.floor(hours / 24);
-  return I18n.RelativeTime(-days, "day");
+  return I18n.RelativeTime(-Math.floor(hours / 24), "day");
 }
 
 function compactNumber(value: number): string {

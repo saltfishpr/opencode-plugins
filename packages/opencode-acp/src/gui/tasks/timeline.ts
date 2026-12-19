@@ -1,13 +1,16 @@
-import { makeAudioBlockKey } from "../resources/audio";
-import { makeImageBlockKey } from "../resources/image";
-import { isTaskActive, type AcpState } from "../store/acp-state";
-import { makeCompactionExpandKey, makeThoughtExpandKey } from "../store/scope-keys";
-import type { TimelineItemDto } from "../types";
-import { formatTaskTitle, formatTaskUsage, formatUsageTooltip } from "./format";
-import { renderStatusBadge } from "./status-badge";
-import type { TimelineRenderContext } from "./timeline-context";
+import type { TimelineItemDto } from "../../rpc";
+import { isTaskActive } from "../store/acp-state";
 import {
-  messageBlockPrefix,
+  ERROR_CARD_STYLE,
+  formatTaskTitle,
+  formatTaskUsage,
+  formatUsageTooltip,
+  META_MONO,
+  META_TEXT,
+  renderStatusBadge,
+  type TimelineRenderContext,
+} from "./format";
+import {
   renderAgentMessage,
   renderAgentThought,
   renderCompaction,
@@ -15,9 +18,7 @@ import {
   renderSessionMessage,
   renderUserMessage,
 } from "./timeline-items";
-import { ERROR_CARD_STYLE, META_MONO, META_TEXT } from "./timeline-styles";
-import { renderToolCall, toolCallBlockKeyPrefix } from "./tool-call";
-import { toolCallExpandVersion } from "./tool-call-model";
+import { renderToolCall } from "./tool-call";
 
 const ui = require("@opencode/ui");
 
@@ -27,67 +28,6 @@ const HEADER_TITLE = Object.freeze({
   color: "text-strong" as const,
   truncate: true,
 });
-
-const itemObjectVersions = new WeakMap<TimelineItemDto, number>();
-let nextItemObjectVersion = 1;
-
-function getItemObjectVersion(item: TimelineItemDto): number {
-  let ver = itemObjectVersions.get(item);
-  if (ver === undefined) {
-    ver = nextItemObjectVersion++;
-    itemObjectVersions.set(item, ver);
-  }
-  return ver;
-}
-
-function timelineItemBlockKeyPrefix(item: TimelineItemDto): string | null {
-  switch (item.type) {
-    case "tool_call":
-      return toolCallBlockKeyPrefix(item.seq);
-    case "plan":
-      return null;
-    default:
-      return messageBlockPrefix(item);
-  }
-}
-
-function timelineItemExpandVersion(state: AcpState, taskScope: string, item: TimelineItemDto): string {
-  switch (item.type) {
-    case "agent_thought":
-      return state.isExpanded(makeThoughtExpandKey(taskScope, item.seq), false) ? "1" : "0";
-    case "compaction":
-      return state.isExpanded(makeCompactionExpandKey(taskScope, item.seq), false) ? "1" : "0";
-    case "tool_call":
-      return toolCallExpandVersion(state, taskScope, item);
-    default:
-      return "";
-  }
-}
-
-function timelineItemMemoVersion(
-  ctx: TimelineRenderContext,
-  agentId: string | undefined,
-  appearanceVersion: string,
-  playingAudio: string | null,
-  item: TimelineItemDto,
-  isLastAndActive: boolean,
-): string {
-  const { state, taskScope, target } = ctx;
-  const objVer = getItemObjectVersion(item);
-  const stream = item.type === "agent_message" && isLastAndActive ? 1 : 0;
-  const expandVer = timelineItemExpandVersion(state, taskScope, item);
-  const diffVer = item.type === "tool_call" ? state.diffs.diffVersionsForItem(taskScope, item.seq) : "";
-  const rawBlockPrefix = timelineItemBlockKeyPrefix(item);
-  const imageVer =
-    rawBlockPrefix !== null && item.type !== "user_message"
-      ? state.images.imageVersionsForPrefix(taskScope, makeImageBlockKey(taskScope, rawBlockPrefix))
-      : "";
-  const audioPrefix = rawBlockPrefix !== null ? makeAudioBlockKey(taskScope, rawBlockPrefix) : null;
-  const audioVer =
-    audioPrefix !== null && playingAudio !== null && playingAudio.startsWith(audioPrefix) ? playingAudio : "";
-  const toolCtx = item.type === "tool_call" ? `${agentId ?? ""}|${target.directory}` : "";
-  return `${objVer}|${appearanceVersion}|${stream}|${expandVer}|${diffVer}|${imageVer}|${audioVer}|${toolCtx}`;
-}
 
 function renderTimelineItem(
   ctx: TimelineRenderContext,
@@ -114,17 +54,16 @@ function renderTimelineItem(
 }
 
 export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, appearanceVersion: string): UiNode {
-  const { I18n, view, state, target, taskScope } = ctx;
+  const { I18n, view, state, target } = ctx;
 
-  const record = state.getTimeline(target, taskId);
-  const task = state.getTask(target.key, taskId) ?? record.fetchedTask;
+  const tl = state.getTimeline(target, taskId);
+  const task = state.getTask(target.key, taskId) ?? tl.fetchedTask;
   const active = task !== undefined && isTaskActive(task.status);
   const stopping = state.isStopping(target.key, taskId);
   const srvStatus = state.serverStatus(target.serverId);
 
   const titleText = task !== undefined ? formatTaskTitle(task, I18n) : I18n.T("tasks.untitled");
 
-  // Header row
   const headerChildren: UiNode[] = [
     ui.iconButton({
       key: "acp-detail-back",
@@ -159,7 +98,6 @@ export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, a
     );
   }
 
-  // Meta row
   const metaParts: UiNode[] = [];
   if (task !== undefined) {
     metaParts.push(ui.text(task.agentName, META_TEXT, { dir: "auto" }));
@@ -200,10 +138,9 @@ export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, a
         ])
       : null;
 
-  // Timeline body items
   const bodyChildren: UiNode[] = [];
 
-  if (record.historyState === "loading") {
+  if (tl.status === "loading") {
     bodyChildren.push(
       ui.row(
         {
@@ -221,15 +158,15 @@ export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, a
     );
   }
 
-  if (record.historyState === "error") {
+  if (tl.status === "error") {
     const errMsg = !srvStatus.compatible
       ? I18n.T("incompatible")
       : !srvStatus.connected
         ? I18n.T("tasks.offline")
-        : record.notFound
+        : tl.notFound
           ? I18n.T("timeline.notFound")
-          : record.historyError || I18n.T("timeline.historyError");
-    const canRetry = srvStatus.connected && srvStatus.compatible && !record.notFound;
+          : tl.error || I18n.T("timeline.historyError");
+    const canRetry = srvStatus.connected && srvStatus.compatible && !tl.notFound;
 
     bodyChildren.push(
       ui.frame(
@@ -265,20 +202,20 @@ export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, a
     );
   }
 
-  const playingAudio = state.audio.playingAudioKey();
-  const { epoch, items } = record.state;
+  const items = tl.state?.items ?? [];
+  const epoch = tl.state?.epoch ?? "";
   const streamingIndex = active ? items.length - 1 : -1;
   bodyChildren.push(
     ...ui.each(
       items as TimelineItemDto[],
-      (item) => `acp-tl-item-${taskScope}-${epoch}-${item.seq}`,
+      (item) => `acp-tl-item-${target.key}-${taskId}-${epoch}-${item.seq}`,
       (item, index) =>
-        timelineItemMemoVersion(ctx, task?.agentId, appearanceVersion, playingAudio, item, index === streamingIndex),
+        `${tl.itemVersion(item.seq)}|${appearanceVersion}|${index === streamingIndex ? 1 : 0}|${state.resources.imageStateForSeq(item.seq)}|${state.resources.diffVersionForSeq(item.seq)}`,
       (item, index) => renderTimelineItem(ctx, task?.agentId, item, index === streamingIndex),
     ),
   );
 
-  if (items.length === 0 && record.historyState === "ready") {
+  if (items.length === 0 && tl.status === "ready") {
     bodyChildren.push(
       ui.row({ key: "acp-tl-empty", w: "full", py: 28, gap: 8, align: "center", justify: "center" }, [
         active ? ui.loader({ size: 14 }) : null,

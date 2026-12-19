@@ -76,9 +76,7 @@ export class AcpServer {
     return agents.find((agent) => agent.id === id);
   }
 
-  async settings(ctx: Plugin.Context): Promise<SettingsView> {
-    const config = this.config ?? (await this.enqueue(() => this.load(ctx)));
-
+  private toView(config: Config): SettingsView {
     return {
       revision: config.revision,
       agents: config.agents.map((agent) => ({
@@ -93,6 +91,11 @@ export class AcpServer {
     };
   }
 
+  async settings(ctx: Plugin.Context): Promise<SettingsView> {
+    const config = this.config ?? (await this.enqueue(() => this.load(ctx)));
+    return this.toView(config);
+  }
+
   private mutate(
     ctx: Plugin.Context,
     revision: number,
@@ -101,7 +104,7 @@ export class AcpServer {
     return this.enqueue(async () => {
       try {
         const current = await this.load(ctx);
-        if (revision !== current.revision) return { status: "conflict" };
+        if (revision !== current.revision) return { status: "conflict", settings: this.toView(current) };
         const draft = await update(current);
         if ("status" in draft) return draft;
         if (draft !== current) {
@@ -111,7 +114,7 @@ export class AcpServer {
           setLogLevel(next.logLevel);
           this.notifyConfigChanged(next);
         }
-        return { status: "ok" };
+        return { status: "ok", settings: this.toView(this.config ?? current) };
       } catch {
         logError("acp", "Could not update ACP settings.");
         return { status: "saveFailed" };

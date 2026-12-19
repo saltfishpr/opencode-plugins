@@ -1,4 +1,4 @@
-import type { AgentInfoSummary, AgentView, ProbedModelSummary } from "../types";
+import type { AgentInfoSummary, AgentView, ProbedModelSummary } from "../../rpc";
 import type { AgentProbeUiState } from "./agent-probe";
 
 const ui = require("@opencode/ui");
@@ -11,9 +11,10 @@ function selectTooltipModels(
 ): { visible: readonly ProbedModelSummary[]; remaining: number } {
   if (models.length <= MAX_TOOLTIP_MODELS) return { visible: models, remaining: 0 };
   const defaultIdx = defaultModel ? models.findIndex((model) => model.id === defaultModel) : -1;
+  const defaultEntry = defaultIdx >= MAX_TOOLTIP_MODELS ? models[defaultIdx] : undefined;
   const visible =
-    defaultIdx >= MAX_TOOLTIP_MODELS
-      ? [models[defaultIdx]!, ...models.slice(0, MAX_TOOLTIP_MODELS - 1)]
+    defaultEntry !== undefined
+      ? [defaultEntry, ...models.slice(0, MAX_TOOLTIP_MODELS - 1)]
       : models.slice(0, MAX_TOOLTIP_MODELS);
   return { visible, remaining: models.length - visible.length };
 }
@@ -35,7 +36,12 @@ const AGENT_NAME = Object.freeze({
 });
 const AGENT_CMD = Object.freeze({ size: 12, mono: true, color: "text-muted" as const, truncate: true });
 const STATUS_TEXT = Object.freeze({ size: 12, color: "text-muted" as const, noWrap: true });
-const PROBE_ERR_TEXT = Object.freeze({ size: 12, color: "status-danger" as const, truncate: true });
+const PROBE_ERR_TEXT = Object.freeze({
+  size: 12,
+  color: "status-danger" as const,
+  truncate: true,
+  role: "alert" as const,
+});
 const TOOLTIP_HEADER = Object.freeze({ size: 12, weight: "medium" as const, color: "text-chrome" as const });
 const TOOLTIP_ITEM = Object.freeze({ size: 12, color: "text-base" as const });
 const TOOLTIP_MUTED = Object.freeze({ size: 11, color: "text-faint" as const });
@@ -65,16 +71,15 @@ interface AgentRowProps {
   readonly serverKey: string;
   readonly agent: AgentView;
   readonly pending: boolean;
-  readonly probeSupported: boolean;
   readonly probe: AgentProbeUiState | undefined;
   onRecheck(): void;
   onMenu(anchor: string): Promise<void>;
 }
 
 export function renderAgentRow(view: View, I18n: I18nService, props: AgentRowProps): UiNode {
-  const { agent, serverKey, pending, probeSupported, probe } = props;
+  const { agent, serverKey, pending, probe } = props;
   const command = [agent.command, ...agent.args].join(" ");
-  const probeError = agent.enabled && probeSupported && probe?.status === "error" ? probe.error : undefined;
+  const probeError = agent.enabled && probe?.status === "error" ? probe.error : undefined;
 
   const leftChildren: UiNode[] = [
     ui.text(agent.name, AGENT_NAME, { dir: "auto", help: agent.name, helpSide: "bottom" }),
@@ -89,50 +94,48 @@ export function renderAgentRow(view: View, I18n: I18nService, props: AgentRowPro
 
   if (!agent.enabled) {
     actionChildren.push(ui.badge({ text: I18n.T("probe.disabled") }));
-  } else if (probeSupported) {
-    if (probe?.status === "probing") {
-      actionChildren.push(
-        ui.row({ gap: 6, align: "center" }, [ui.loader({ size: 12 }), ui.text(I18n.T("probe.checking"), STATUS_TEXT)]),
-      );
-    } else if (probe?.status === "ok") {
-      actionChildren.push(
-        ui.row({ gap: 5, align: "center" }, [
-          ui.box({ w: 6, h: 6, radius: 3, fill: "status-success" }),
-          ui.text(I18n.T("probe.ready"), STATUS_TEXT, { color: "status-success" }),
-        ]),
-      );
-      actionChildren.push(
-        ui.tooltip({ key: `acp-models-tooltip-${serverKey}:${agent.id}`, side: "bottom" }, [
-          ui.button({
-            key: `acp-models-${agent.id}`,
-            text: I18n.T("probe.modelCount", { count: probe.models.length }),
-            icon: "models",
-            variant: "ghost-muted",
-            size: "small",
-          }),
-          renderProbeTooltipContent(I18n, probe),
-        ]),
-      );
-    } else if (probe?.status === "error") {
-      actionChildren.push(
-        ui.row({ gap: 5, align: "center" }, [
-          ui.box({ w: 6, h: 6, radius: 3, fill: "status-danger" }),
-          ui.text(I18n.T("probe.failed"), STATUS_TEXT, { color: "status-danger" }),
-        ]),
-      );
-      actionChildren.push(
-        ui.iconButton({
-          key: `acp-recheck-${agent.id}`,
-          icon: "refresh",
+  } else if (probe?.status === "probing") {
+    actionChildren.push(
+      ui.row({ gap: 6, align: "center" }, [ui.loader({ size: 12 }), ui.text(I18n.T("probe.checking"), STATUS_TEXT)]),
+    );
+  } else if (probe?.status === "ok") {
+    actionChildren.push(
+      ui.row({ gap: 5, align: "center" }, [
+        ui.box({ w: 6, h: 6, radius: 3, fill: "status-success" }),
+        ui.text(I18n.T("probe.ready"), STATUS_TEXT, { color: "status-success" }),
+      ]),
+    );
+    actionChildren.push(
+      ui.tooltip({ key: `acp-models-tooltip-${serverKey}:${agent.id}`, side: "bottom" }, [
+        ui.button({
+          key: `acp-models-${agent.id}`,
+          text: I18n.T("probe.modelCount", { count: probe.models.length }),
+          icon: "models",
           variant: "ghost-muted",
           size: "small",
-          label: I18n.T("probe.recheck"),
-          help: I18n.T("probe.recheck"),
-          disabled: pending,
-          onPress: view.Handler(props.onRecheck),
         }),
-      );
-    }
+        renderProbeTooltipContent(I18n, probe),
+      ]),
+    );
+  } else if (probe?.status === "error") {
+    actionChildren.push(
+      ui.row({ gap: 5, align: "center" }, [
+        ui.box({ w: 6, h: 6, radius: 3, fill: "status-danger" }),
+        ui.text(I18n.T("probe.failed"), STATUS_TEXT, { color: "status-danger" }),
+      ]),
+    );
+    actionChildren.push(
+      ui.iconButton({
+        key: `acp-recheck-${agent.id}`,
+        icon: "refresh",
+        variant: "ghost-muted",
+        size: "small",
+        label: I18n.T("probe.recheck"),
+        help: I18n.T("probe.recheck"),
+        disabled: pending,
+        onPress: view.Handler(props.onRecheck),
+      }),
+    );
   }
 
   const menuAnchor = `acp-agent-menu-${agent.id}`;

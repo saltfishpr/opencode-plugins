@@ -397,17 +397,12 @@ export const TimelinePatchEventSchema = z
     opencodeSessionId: z.string(),
     taskId: z.string(),
     epoch: z.string(),
+    baseRevision: RevisionSchema.optional(),
     revision: RevisionSchema,
     ops: z.array(TimelinePatchOpSchema).readonly(),
   })
   .readonly();
 export type TimelinePatchEvent = z.infer<typeof TimelinePatchEventSchema>;
-
-const MutationResultSchema = z.strictObject({
-  status: z.string(),
-  field: z.string().optional(),
-});
-export type MutationResult = z.infer<typeof MutationResultSchema>;
 
 const GetSettingsInputSchema = z.strictObject({});
 const AgentFields = {
@@ -436,6 +431,13 @@ const SettingsViewSchema = z.strictObject({
   logLevel: z.enum(LOG_LEVELS),
 });
 export type SettingsView = z.infer<typeof SettingsViewSchema>;
+
+const MutationResultSchema = z.strictObject({
+  status: z.string(),
+  field: z.string().optional(),
+  settings: SettingsViewSchema.optional(),
+});
+export type MutationResult = z.infer<typeof MutationResultSchema>;
 
 const TaskUpdatedEventSchema = z.strictObject({
   opencodeSessionId: z.string(),

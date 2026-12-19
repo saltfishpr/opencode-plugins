@@ -1,7 +1,5 @@
-import { makeAudioBlockKey } from "../resources/audio";
-import { makeImageBlockKey } from "../resources/image";
-import type { ContentBlockDto } from "../types";
-import type { TimelineRenderContext } from "./timeline-context";
+import type { ContentBlockDto } from "../../rpc";
+import type { TimelineRenderContext } from "./format";
 
 const ui = require("@opencode/ui");
 
@@ -23,17 +21,13 @@ const CODE_MAX_LINES = 13;
 
 function fileBasename(value: string | undefined): string {
   if (value === undefined) return "";
-  const stripped = value.split(/[?#]/, 1)[0] ?? "";
-  let path = stripped;
+  let path = value.split(/[?#]/, 1)[0] ?? "";
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(path);
   if (schemeMatch !== null) {
     const scheme = schemeMatch[1]!.toLowerCase();
     // Preserve Windows drive letters (e.g. C:\foo.ts) and file:// URIs; ignore non-file URI schemes.
-    if (scheme === "file") {
-      path = path.slice(schemeMatch[0].length);
-    } else if (scheme.length > 1) {
-      return "";
-    }
+    if (scheme === "file") path = path.slice(schemeMatch[0].length);
+    else if (scheme.length > 1) return "";
   }
   const normalized = path.replace(/\\/g, "/");
   if (normalized.endsWith("/")) return "";
@@ -64,11 +58,12 @@ function computeImageHeight(imgState: ImageState): number {
 
 export function renderContentBlock(
   ctx: TimelineRenderContext,
+  seq: number,
   blockKey: string,
   block: ContentBlockDto,
   rich: boolean,
 ): UiNode {
-  const { I18n, Images, Links, view, state, taskScope, target } = ctx;
+  const { I18n, Images, Links, view, state, target } = ctx;
 
   switch (block.type) {
     case "text":
@@ -86,35 +81,31 @@ export function renderContentBlock(
         ui.text(I18n.T("timeline.attachment.image"), { size: 12, color: "text-base" }),
         ui.text(block.mimeType, { size: 11, color: "text-muted", truncate: true }),
       ]);
-      if (rich && block.data.length > 0) {
-        const imageId = state.images.getOrLoadImage(taskScope, makeImageBlockKey(taskScope, blockKey), block);
-        if (imageId === null) return chip;
-        const imgState = Images.State(imageId);
-        const h = computeImageHeight(imgState);
-        return ui.col({ key: `${blockKey}-img-wrap`, w: "full", gap: 4 }, [
-          ui.image(
-            {
-              key: `${blockKey}-img`,
-              image: imageId,
-              w: "full",
-              h,
-              maxH: IMAGE_MAX_HEIGHT,
-              fit: "contain",
-              radius: 6,
-              placeholder: "surface-2",
-              preview: true,
-              label: I18n.T("timeline.attachment.image"),
-            },
-            chip,
-          ),
-        ]);
-      }
-      return chip;
+      if (!rich || block.data.length === 0) return chip;
+
+      const imageId = state.resources.getOrLoadImage(seq, blockKey, block);
+      if (imageId === null) return chip;
+      return ui.col({ key: `${blockKey}-img-wrap`, w: "full", gap: 4 }, [
+        ui.image(
+          {
+            key: `${blockKey}-img`,
+            image: imageId,
+            w: "full",
+            h: computeImageHeight(Images.State(imageId)),
+            maxH: IMAGE_MAX_HEIGHT,
+            fit: "contain",
+            radius: 6,
+            placeholder: "surface-2",
+            preview: true,
+            label: I18n.T("timeline.attachment.image"),
+          },
+          chip,
+        ),
+      ]);
     }
 
     case "audio": {
-      const audioKey = makeAudioBlockKey(taskScope, blockKey);
-      const isPlaying = state.audio.playingAudioKey() === audioKey;
+      const isPlaying = state.resources.isAudioPlaying(blockKey);
       return ui.row(CONTENT_CHIP_STYLE, { key: `${blockKey}-audio`, justify: "between" }, [
         ui.row({ gap: 6, align: "center", minW: 0, shrink: true }, [
           ui.icon("outline-audio", { size: 13, color: "icon-weak" }),
@@ -128,7 +119,7 @@ export function renderContentBlock(
               variant: isPlaying ? "danger" : "neutral",
               size: "small",
               onPress: view.Handler(() => {
-                state.audio.toggleAudio(taskScope, audioKey, block.data, block.mimeType);
+                state.resources.toggleAudio(seq, blockKey, block.data, block.mimeType);
               }),
             })
           : null,

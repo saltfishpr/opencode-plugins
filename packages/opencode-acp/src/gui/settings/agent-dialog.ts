@@ -1,30 +1,15 @@
-import type { AgentInput, AgentView, MutationResult } from "../types";
-import { AGENT_ID } from "./presets";
+import type { AgentInput, AgentView, MutationResult } from "../../rpc";
 
 const ui = require("@opencode/ui");
 
-export const AGENT_DIALOG_ID = "acp-agent-form";
+const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
+const AGENT_DIALOG_ID = "acp-agent-form";
 
 interface DialogTarget {
   readonly serverKey: string;
   readonly revision: number;
   readonly mode: "custom" | "preset" | "edit";
   readonly originalName: string;
-}
-
-interface AgentDraft {
-  readonly target: DialogTarget;
-  readonly name: string;
-  readonly id: string;
-  readonly command: string;
-  readonly args: string[];
-  readonly env: { key: string; savedKey: string | null; value: string | null }[];
-}
-
-export interface AgentDialogController {
-  open(serverKey: string, revision: number, initial?: AgentInput | AgentView): void;
-  saveHotState(): AgentDraft | null;
-  loadHotState(raw: unknown): void;
 }
 
 interface ArgRow {
@@ -40,7 +25,6 @@ interface EnvRow {
   readonly valueEditor: Editor;
   readonly onKeyChange: Connection;
   readonly onValueChange: Connection;
-  valueEdited: boolean;
 }
 
 const LABEL_STYLE = Object.freeze({ size: 12, weight: "medium" as const, color: "text-base" as const });
@@ -49,47 +33,17 @@ const ERROR_STYLE = Object.freeze({ size: 11, color: "status-danger" as const, w
 const FIELD_GROUP_STYLE = Object.freeze({ w: "full" as const, gap: 4 });
 const ROW_STYLE = Object.freeze({ w: "full" as const, gap: 8, align: "center" as const });
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isAgentDraft(raw: unknown): raw is AgentDraft {
-  if (!isRecord(raw) || !isRecord(raw.target)) return false;
-  const target = raw.target;
-  return (
-    typeof target.serverKey === "string" &&
-    target.serverKey !== "" &&
-    typeof target.revision === "number" &&
-    Number.isSafeInteger(target.revision) &&
-    target.revision >= 0 &&
-    (target.mode === "custom" || target.mode === "preset" || target.mode === "edit") &&
-    typeof target.originalName === "string" &&
-    typeof raw.name === "string" &&
-    typeof raw.id === "string" &&
-    typeof raw.command === "string" &&
-    Array.isArray(raw.args) &&
-    raw.args.every((arg) => typeof arg === "string") &&
-    Array.isArray(raw.env) &&
-    raw.env.every(
-      (row: unknown) =>
-        isRecord(row) &&
-        typeof row.key === "string" &&
-        (row.savedKey === null || typeof row.savedKey === "string") &&
-        (row.value === null || typeof row.value === "string"),
-    )
-  );
-}
-
 export function registerAgentDialog(
   ctx: WindowContext,
   save: (target: DialogTarget, input: AgentInput) => Promise<MutationResult>,
-): AgentDialogController {
+) {
   const I18n = ctx.GetService("I18n");
   const Dialog = ctx.GetService("Dialog");
   const Theme = ctx.GetService("Theme");
 
   const changed = ctx.CreateSignal<[]>();
 
+  // Keep fixed Editor creation order stable across reloads.
   const nameEditor = ctx.CreateEditor("");
   const idEditor = ctx.CreateEditor("");
   const commandEditor = ctx.CreateEditor("");
@@ -131,6 +85,21 @@ export function registerAgentDialog(
     editorPool.push(editor);
   }
 
+  function bindErrorClear(editor: Editor, field: string): Connection {
+    return editor.Changed.Connect(() => {
+      if (error?.field === field) {
+        error = undefined;
+        notify();
+      }
+    });
+  }
+
+  const staticConns: readonly Connection[] = [
+    bindErrorClear(nameEditor, "name"),
+    bindErrorClear(idEditor, "id"),
+    bindErrorClear(commandEditor, "command"),
+  ];
+
   function releaseArgRow(row: ArgRow): void {
     row.onChange.Disconnect();
     releaseEditor(row.editor);
@@ -144,13 +113,9 @@ export function registerAgentDialog(
   }
 
   function clearDynamicRows(): void {
-    for (const row of argRows) {
-      releaseArgRow(row);
-    }
+    for (const row of argRows) releaseArgRow(row);
     argRows = [];
-    for (const row of envRows) {
-      releaseEnvRow(row);
-    }
+    for (const row of envRows) releaseEnvRow(row);
     envRows = [];
   }
 
@@ -166,72 +131,66 @@ export function registerAgentDialog(
 
   function makeArgRow(initial: string): ArgRow {
     const editor = acquireEditor(initial);
-    const onChange = editor.Changed.Connect(() => {
-      if (error?.field === "args") {
-        error = undefined;
-        notify();
-      }
-    });
-    return { rowId: nextRowId++, editor, onChange };
+    return { rowId: nextRowId++, editor, onChange: bindErrorClear(editor, "args") };
   }
 
-  function makeEnvRow(key: string, savedKey: string | null = null, value: string | null = null): EnvRow {
+  function makeEnvRow(key: string, savedKey: string | null = null): EnvRow {
     const keyEditor = acquireEditor(key);
-    const valueEditor = acquireEditor(value ?? "");
-    const onKeyChange = keyEditor.Changed.Connect(() => {
-      if (error?.field === "env") {
-        error = undefined;
-        notify();
-      }
-    });
-    const onValueChange = valueEditor.Changed.Connect(() => {
-      let stateChanged = false;
-      if (!row.valueEdited && valueEditor.Text() !== "") {
-        row.valueEdited = true;
-        stateChanged = true;
-      }
-      if (error?.field === "env") {
-        error = undefined;
-        stateChanged = true;
-      }
-      if (stateChanged) {
-        notify();
-      }
-    });
-    const row: EnvRow = {
+    const valueEditor = acquireEditor("");
+    let matchesSaved = savedKey !== null && key.trim() === savedKey;
+    const onKeyChange =
+      savedKey === null
+        ? bindErrorClear(keyEditor, "env")
+        : keyEditor.Changed.Connect(() => {
+            const nowMatches = keyEditor.Text().trim() === savedKey;
+            let dirty = nowMatches !== matchesSaved;
+            matchesSaved = nowMatches;
+            if (error?.field === "env") {
+              error = undefined;
+              dirty = true;
+            }
+            if (dirty) notify();
+          });
+    return {
       rowId: nextRowId++,
       savedKey,
       keyEditor,
       valueEditor,
       onKeyChange,
-      onValueChange,
-      valueEdited: value !== null,
+      onValueChange: bindErrorClear(valueEditor, "env"),
     };
-    return row;
   }
-
-  nameEditor.Changed.Connect(() => {
-    if (error?.field === "name") {
-      error = undefined;
-      notify();
-    }
-  });
-  idEditor.Changed.Connect(() => {
-    if (error?.field === "id") {
-      error = undefined;
-      notify();
-    }
-  });
-  commandEditor.Changed.Connect(() => {
-    if (error?.field === "command") {
-      error = undefined;
-      notify();
-    }
-  });
 
   function errorFor(field: string): string | undefined {
     if (error?.field !== field) return undefined;
     return error.status === "duplicate" ? I18n.T("error.duplicate") : I18n.T(`field.${field}`);
+  }
+
+  function renderTextField(opts: {
+    readonly field: "name" | "id" | "command";
+    readonly editor: Editor;
+    readonly label: string;
+    readonly mono?: boolean;
+    readonly disabled?: boolean;
+    readonly hint?: string;
+    readonly onSubmit: UiHandler;
+  }): UiNode {
+    const err = errorFor(opts.field);
+    return ui.col(FIELD_GROUP_STYLE, { key: `acp-field-${opts.field}` }, [
+      ui.text(opts.label, LABEL_STYLE),
+      ui.field({
+        key: `acp-input-${opts.field}`,
+        editor: opts.editor,
+        label: opts.label,
+        size: "large",
+        mono: opts.mono,
+        invalid: err !== undefined,
+        disabled: opts.disabled,
+        w: "full",
+        onSubmit: opts.onSubmit,
+      }),
+      err !== undefined ? ui.text(err, ERROR_STYLE) : opts.hint !== undefined ? ui.text(opts.hint, HINT_STYLE) : null,
+    ]);
   }
 
   async function submit(): Promise<void> {
@@ -247,8 +206,9 @@ export function registerAgentDialog(
 
     const envEntries: Array<readonly [string, string | null]> = envRows.map((row) => {
       const key = row.keyEditor.Text().trim();
-      const value = !row.valueEdited && key === row.savedKey ? null : row.valueEditor.Text();
-      return [key, value] as const;
+      const value = row.valueEditor.Text();
+      const kept = row.savedKey !== null && key === row.savedKey && value === "";
+      return [key, kept ? null : value] as const;
     });
 
     const invalidField = !name
@@ -296,33 +256,28 @@ export function registerAgentDialog(
     }
   }
 
-  function applyDraft(draft: AgentDraft): void {
-    dialogGen += 1;
-    clearDynamicRows();
-    currentTarget = draft.target;
-    saving = false;
-    error = undefined;
-
-    nameEditor.SetText(draft.name);
-    idEditor.SetText(draft.id);
-    commandEditor.SetText(draft.command);
-    argRows = draft.args.map(makeArgRow);
-    envRows = draft.env.map((row) => makeEnvRow(row.key, row.savedKey, row.value));
-
-    notify();
-  }
-
   function open(serverKey: string, revision: number, initial?: AgentInput | AgentView): void {
     const editing = initial !== undefined && "envKeys" in initial;
     const name = initial?.name ?? "";
-    applyDraft({
-      target: { serverKey, revision, mode: editing ? "edit" : initial ? "preset" : "custom", originalName: name },
-      name,
-      id: initial?.id ?? "",
-      command: initial?.command ?? "",
-      args: initial?.args ?? [],
-      env: editing ? initial.envKeys.map((key) => ({ key, savedKey: key, value: null })) : [],
-    });
+
+    dialogGen += 1;
+    clearDynamicRows();
+    currentTarget = {
+      serverKey,
+      revision,
+      mode: editing ? "edit" : initial !== undefined ? "preset" : "custom",
+      originalName: name,
+    };
+    saving = false;
+    error = undefined;
+
+    nameEditor.SetText(name);
+    idEditor.SetText(initial?.id ?? "");
+    commandEditor.SetText(initial?.command ?? "");
+    argRows = (initial?.args ?? []).map(makeArgRow);
+    envRows = editing ? initial.envKeys.map((key) => makeEnvRow(key, key)) : [];
+
+    notify();
     const gen = dialogGen;
     Dialog.Open(AGENT_DIALOG_ID);
     focusAfterRender(nameEditor, () => dialogGen === gen);
@@ -341,7 +296,7 @@ export function registerAgentDialog(
       render: (view) => {
         const target = currentTarget;
         if (target === null) {
-          // The host keeps an open dialog across reload even when there is no restorable draft.
+          // The host keeps an open dialog across reload; close it since form drafts are not preserved.
           task.defer(() => {
             if (!task.signal.aborted && currentTarget === null && Dialog.IsOpen(AGENT_DIALOG_ID)) Dialog.Close();
           });
@@ -353,9 +308,7 @@ export function registerAgentDialog(
           idEditor.Version(),
           commandEditor.Version(),
           ...argRows.map((r) => `${r.rowId}:${r.editor.Version()}`),
-          ...envRows.map(
-            (r) => `${r.rowId}:${r.keyEditor.Version()}:${r.valueEditor.Version()}:${r.valueEdited ? 1 : 0}`,
-          ),
+          ...envRows.map((r) => `${r.rowId}:${r.keyEditor.Version()}:${r.valueEditor.Version()}`),
         ].join(",");
         const memoKey = `${changed.Version()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}|${saving ? 1 : 0}|${editorVersions}`;
 
@@ -369,70 +322,41 @@ export function registerAgentDialog(
               ? I18n.T("addCustom")
               : I18n.T(target.mode === "edit" ? "editAgent" : "addPreset", { name: target.originalName });
 
-          const bodyChildren: UiNode[] = [];
+          const bodyChildren: UiNode[] = [
+            renderTextField({
+              field: "name",
+              editor: nameEditor,
+              label: I18n.T("name"),
+              disabled: saving,
+              onSubmit,
+            }),
+          ];
 
-          // Name field
-          const nameErr = errorFor("name");
-          bodyChildren.push(
-            ui.col(FIELD_GROUP_STYLE, { key: "acp-field-name" }, [
-              ui.text(I18n.T("name"), LABEL_STYLE),
-              ui.field({
-                key: "acp-input-name",
-                editor: nameEditor,
-                label: I18n.T("name"),
-                size: "large",
-                invalid: nameErr !== undefined,
-                disabled: saving,
-                w: "full",
+          if (target.mode !== "preset") {
+            bodyChildren.push(
+              renderTextField({
+                field: "id",
+                editor: idEditor,
+                label: I18n.T("id"),
+                mono: true,
+                disabled: target.mode === "edit" || saving,
+                hint: I18n.T("idHint"),
                 onSubmit,
               }),
-              nameErr !== undefined ? ui.text(nameErr, ERROR_STYLE) : null,
-            ]),
-          );
-
-          // Provider ID field (hidden when adding from preset, disabled when editing)
-          if (target.mode !== "preset") {
-            const idErr = errorFor("id");
-            bodyChildren.push(
-              ui.col(FIELD_GROUP_STYLE, { key: "acp-field-id" }, [
-                ui.text(I18n.T("id"), LABEL_STYLE),
-                ui.field({
-                  key: "acp-input-id",
-                  editor: idEditor,
-                  label: I18n.T("id"),
-                  size: "large",
-                  mono: true,
-                  invalid: idErr !== undefined,
-                  disabled: target.mode === "edit" || saving,
-                  w: "full",
-                  onSubmit,
-                }),
-                idErr !== undefined ? ui.text(idErr, ERROR_STYLE) : ui.text(I18n.T("idHint"), HINT_STYLE),
-              ]),
             );
           }
 
-          // Command field
-          const cmdErr = errorFor("command");
           bodyChildren.push(
-            ui.col(FIELD_GROUP_STYLE, { key: "acp-field-command" }, [
-              ui.text(I18n.T("command"), LABEL_STYLE),
-              ui.field({
-                key: "acp-input-command",
-                editor: commandEditor,
-                label: I18n.T("command"),
-                size: "large",
-                mono: true,
-                invalid: cmdErr !== undefined,
-                disabled: saving,
-                w: "full",
-                onSubmit,
-              }),
-              cmdErr !== undefined ? ui.text(cmdErr, ERROR_STYLE) : null,
-            ]),
+            renderTextField({
+              field: "command",
+              editor: commandEditor,
+              label: I18n.T("command"),
+              mono: true,
+              disabled: saving,
+              onSubmit,
+            }),
           );
 
-          // Arguments list
           const argsErr = errorFor("args");
           const argNodes: UiNode[] = argRows.map((row, index) =>
             ui.row(ROW_STYLE, { key: `acp-arg-row-${row.rowId}` }, [
@@ -488,11 +412,10 @@ export function registerAgentDialog(
             ]),
           );
 
-          // Environment variables list
           const envErr = errorFor("env");
           const envNodes: UiNode[] = envRows.map((row, index) => {
             const isSavedUnchanged =
-              !row.valueEdited && row.savedKey !== null && row.keyEditor.Text().trim() === row.savedKey;
+              row.savedKey !== null && row.keyEditor.Text().trim() === row.savedKey && row.valueEditor.Text() === "";
             return ui.row(ROW_STYLE, { key: `acp-env-row-${row.rowId}` }, [
               ui.field({
                 key: `acp-env-key-${row.rowId}`,
@@ -558,7 +481,6 @@ export function registerAgentDialog(
             ]),
           );
 
-          // General non-field error
           if (error !== undefined && error.field === undefined) {
             bodyChildren.push(ui.text(I18n.T(`error.${error.status}`), ERROR_STYLE, { key: "acp-form-error" }));
           }
@@ -627,39 +549,11 @@ export function registerAgentDialog(
     registerDialog();
   });
 
-  ctx.Disposing.Connect((reason) => {
+  ctx.Disposing.Connect(() => {
     dialogGen += 1;
-    if (reason === "reload" && currentTarget !== null && !saving && Dialog.IsOpen(AGENT_DIALOG_ID)) {
-      // Editor slots belong to the window. The old VM must not erase the new VM's restored draft.
-      for (const row of argRows) row.onChange.Disconnect();
-      for (const row of envRows) {
-        row.onKeyChange.Disconnect();
-        row.onValueChange.Disconnect();
-      }
-    } else {
-      resetDialogState();
-    }
+    for (const conn of staticConns) conn.Disconnect();
+    resetDialogState();
   });
 
-  return {
-    open,
-    saveHotState() {
-      if (currentTarget === null || saving || !Dialog.IsOpen(AGENT_DIALOG_ID)) return null;
-      return {
-        target: currentTarget,
-        name: nameEditor.Text(),
-        id: idEditor.Text(),
-        command: commandEditor.Text(),
-        args: argRows.map((row) => row.editor.Text()),
-        env: envRows.map((row) => ({
-          key: row.keyEditor.Text(),
-          savedKey: row.savedKey,
-          value: row.valueEdited ? row.valueEditor.Text() : null,
-        })),
-      };
-    },
-    loadHotState(raw) {
-      if (!task.signal.aborted && Dialog.IsOpen(AGENT_DIALOG_ID) && isAgentDraft(raw)) applyDraft(raw);
-    },
-  };
+  return { open };
 }

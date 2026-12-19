@@ -1,5 +1,5 @@
-import { rpcProbeAgent } from "../rpc/client";
-import type { AgentView, ProbeAgentResult, SettingsView } from "../types";
+import type { AgentView, ProbeAgentResult, SettingsView } from "../../rpc";
+import { callAcpRpc } from "../rpc-client";
 
 const MAX_CONCURRENT_PROBES = 3;
 
@@ -8,44 +8,22 @@ export type AgentProbeUiState =
   | Extract<ProbeAgentResult, { status: "ok" }>
   | { readonly status: "error"; readonly error: string };
 
-function probeKey(serverKey: string, agentId: string): string {
-  return `${serverKey}:${agentId}`;
+interface ProbeEntry {
+  readonly state: AgentProbeUiState;
+  readonly fingerprint: string;
+  readonly seq: number;
 }
 
-function createProbeLimiter(limit: number) {
-  let running = 0;
-  const queue: Array<{ grant: () => void; reject: () => void; isCancelled: () => boolean }> = [];
+interface ProbeJob {
+  readonly serverKey: string;
+  readonly agent: AgentView;
+  readonly refresh: boolean;
+  readonly fingerprint: string;
+  readonly seq: number;
+}
 
-  const release = () => {
-    running = Math.max(0, running - 1);
-    while (running < limit && queue.length > 0) {
-      const next = queue.shift();
-      if (next === undefined) break;
-      if (next.isCancelled()) {
-        next.reject();
-        continue;
-      }
-      running += 1;
-      next.grant();
-    }
-  };
-
-  const acquire = (isCancelled: () => boolean): Promise<() => void> => {
-    if (isCancelled()) return Promise.reject(new Error("Cancelled"));
-    if (running < limit) {
-      running += 1;
-      return Promise.resolve(release);
-    }
-    return new Promise<() => void>((resolve, reject) => {
-      queue.push({
-        grant: () => resolve(release),
-        reject: () => reject(new Error("Cancelled")),
-        isCancelled,
-      });
-    });
-  };
-
-  return { acquire };
+function configFingerprint(agent: AgentView): string {
+  return JSON.stringify([agent.command, agent.args, agent.envKeys]);
 }
 
 export function createAgentProbes(
@@ -54,135 +32,111 @@ export function createAgentProbes(
   isCurrentReadyServer: (serverKey: string) => boolean,
   notify: () => void,
 ) {
-  let probeSupported = true;
-  const probes = new Map<string, AgentProbeUiState>();
-  const activeProbeSeq = new Map<string, number>();
-  const lastProbedConfig = new Map<string, string>();
-  let probeLimiter = createProbeLimiter(MAX_CONCURRENT_PROBES);
-  let probeSeq = 0;
-  let lastProbedRevision: number | undefined;
+  const entries = new Map<string, ProbeEntry>();
+  const queue: ProbeJob[] = [];
+  let activeWorkers = 0;
+  let runEpoch = 0;
+  let seqGen = 0;
 
-  function cancelAll(): void {
-    probeSeq += 1;
-    activeProbeSeq.clear();
+  function isJobCancelled(job: ProbeJob): boolean {
+    const current = entries.get(job.agent.id);
+    return current === undefined || current.seq !== job.seq || !isCurrentReadyServer(job.serverKey);
   }
 
-  function reset(supported = true): void {
-    probeSupported = supported;
-    cancelAll();
-    probeLimiter = createProbeLimiter(MAX_CONCURRENT_PROBES);
-    probes.clear();
-    lastProbedConfig.clear();
-    lastProbedRevision = undefined;
-  }
-
-  function invalidate(serverKey: string, agentId: string): void {
-    const key = probeKey(serverKey, agentId);
-    activeProbeSeq.delete(key);
-    lastProbedConfig.delete(key);
-    probes.delete(key);
-    lastProbedRevision = undefined;
-  }
-
-  async function probeOne(
-    serverKey: string,
-    { id, command, args, envKeys }: AgentView,
-    refresh: boolean,
-  ): Promise<void> {
-    if (!probeSupported || !isCurrentReadyServer(serverKey)) return;
-
-    const key = probeKey(serverKey, id);
-    const configKey = JSON.stringify([command, args, envKeys]);
-    const previous = probes.get(key);
-    const mySeq = ++probeSeq;
-    activeProbeSeq.set(key, mySeq);
-
-    if (refresh || previous === undefined || previous.status === "error" || lastProbedConfig.get(key) !== configKey) {
-      probes.set(key, { status: "probing" });
-      notify();
-    }
-
-    const isCancelled = () => activeProbeSeq.get(key) !== mySeq || !isCurrentReadyServer(serverKey) || !probeSupported;
-
-    let release: (() => void) | undefined;
+  async function runWorker(workerEpoch: number): Promise<void> {
     try {
-      release = await probeLimiter.acquire(isCancelled);
-      if (isCancelled()) return;
+      while (workerEpoch === runEpoch && queue.length > 0) {
+        const job = queue.shift();
+        if (job === undefined || isJobCancelled(job)) continue;
 
-      const result = await rpcProbeAgent(Server, { id, refresh }, { server: serverKey, isCancelled });
-      if (isCancelled()) return;
+        const isCancelled = () => workerEpoch !== runEpoch || isJobCancelled(job);
+        const result = await callAcpRpc(
+          Server,
+          "probeAgent",
+          { id: job.agent.id, refresh: job.refresh },
+          { server: job.serverKey, isCancelled },
+        );
+        if (isCancelled()) continue;
 
-      if (!result.ok) {
-        if (result.type === "rpc.method_not_found" || result.status === 404) {
-          reset(false);
-          notify();
-          return;
+        if (!result.ok) {
+          const isTimeout = result.status === 408 || result.status === 504 || /timed?\s*out/i.test(result.message);
+          entries.set(job.agent.id, {
+            state: { status: "error", error: I18n.T(isTimeout ? "probe.timeout" : "probe.rpcFailed") },
+            fingerprint: job.fingerprint,
+            seq: job.seq,
+          });
+        } else if (result.output.status === "ok" || result.output.status === "error") {
+          entries.set(job.agent.id, { state: result.output, fingerprint: job.fingerprint, seq: job.seq });
+        } else {
+          entries.delete(job.agent.id);
         }
-        const isTimeout = result.status === 408 || result.status === 504 || /timed?\s*out/i.test(result.message);
-        probes.set(key, {
-          status: "error",
-          error: I18n.T(isTimeout ? "probe.timeout" : "probe.rpcFailed"),
-        });
         notify();
-        return;
       }
-
-      lastProbedConfig.set(key, configKey);
-      const outcome = result.output;
-      switch (outcome.status) {
-        case "ok":
-        case "error":
-          probes.set(key, outcome);
-          break;
-        case "disabled":
-        case "notFound":
-          probes.delete(key);
-          lastProbedConfig.delete(key);
-          break;
-      }
-      notify();
-    } catch {
-      // Cancelled while awaiting concurrency slot.
     } finally {
-      release?.();
-      if (activeProbeSeq.get(key) === mySeq) {
-        activeProbeSeq.delete(key);
+      if (workerEpoch === runEpoch) {
+        activeWorkers -= 1;
+        drain();
       }
     }
   }
 
-  function needsProbe(revision: number): boolean {
-    return probeSupported && lastProbedRevision !== revision;
+  function drain(): void {
+    const epoch = runEpoch;
+    while (activeWorkers < MAX_CONCURRENT_PROBES && queue.length > 0) {
+      activeWorkers += 1;
+      void runWorker(epoch);
+    }
+  }
+
+  function startProbes(serverKey: string, agents: readonly AgentView[], refresh: boolean): boolean {
+    if (!isCurrentReadyServer(serverKey)) return false;
+    let queued = false;
+    for (const agent of agents) {
+      if (!agent.enabled) continue;
+      const fingerprint = configFingerprint(agent);
+      if (!refresh && entries.get(agent.id)?.fingerprint === fingerprint) continue;
+      const seq = ++seqGen;
+      entries.set(agent.id, { state: { status: "probing" }, fingerprint, seq });
+      queue.push({ serverKey, agent, refresh, fingerprint, seq });
+      queued = true;
+    }
+    if (!queued) return false;
+    notify();
+    drain();
+    return true;
   }
 
   function sync(serverKey: string, current: SettingsView): void {
-    if (!needsProbe(current.revision)) return;
-    lastProbedRevision = current.revision;
-
-    const enabledAgents = new Map<string, AgentView>();
-    for (const agent of current.agents) {
-      if (agent.enabled) enabledAgents.set(probeKey(serverKey, agent.id), agent);
-    }
-
-    for (const key of probes.keys()) {
-      if (!enabledAgents.has(key)) {
-        activeProbeSeq.delete(key);
-        lastProbedConfig.delete(key);
-        probes.delete(key);
+    if (!isCurrentReadyServer(serverKey)) return;
+    const enabledIds = new Set(current.agents.filter((agent) => agent.enabled).map((agent) => agent.id));
+    let removed = false;
+    for (const agentId of entries.keys()) {
+      if (!enabledIds.has(agentId)) {
+        entries.delete(agentId);
+        removed = true;
       }
     }
-
-    for (const agent of enabledAgents.values()) void probeOne(serverKey, agent, false);
+    if (!startProbes(serverKey, current.agents, false) && removed) notify();
   }
 
   return {
-    isSupported: () => probeSupported,
-    get: (serverKey: string, agentId: string) => probes.get(probeKey(serverKey, agentId)),
-    needsProbe,
+    get: (agentId: string) => entries.get(agentId)?.state,
     sync,
-    probeOne,
-    invalidate,
-    reset,
-    cancelAll,
+    probeOne: (serverKey: string, agent: AgentView, refresh: boolean) => {
+      startProbes(serverKey, [agent], refresh);
+    },
+    probeAll: (serverKey: string, agents: readonly AgentView[]) => {
+      startProbes(serverKey, agents, true);
+    },
+    invalidate: (agentId: string) => {
+      entries.delete(agentId);
+    },
+    reset: () => {
+      runEpoch += 1;
+      activeWorkers = 0;
+      seqGen += 1;
+      queue.length = 0;
+      entries.clear();
+    },
   };
 }

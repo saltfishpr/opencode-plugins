@@ -1,10 +1,14 @@
-import { ACP_PANEL_ID, isTaskActive, type AcpState } from "../store/acp-state";
-import { makeTaskKey } from "../store/scope-keys";
-import type { SessionTarget, TaskSummary } from "../types";
-import { formatRelativeTime, formatTaskTitle } from "./format";
-import { renderStatusBadge } from "./status-badge";
+import type { TaskSummary } from "../../rpc";
+import { ACP_PANEL_ID, isTaskActive, type AcpState, type SessionTarget } from "../store/acp-state";
+import {
+  formatRelativeTime,
+  formatTaskTitle,
+  META_MONO,
+  META_TEXT,
+  renderStatusBadge,
+  type TimelineRenderServices,
+} from "./format";
 import { renderTaskTimeline } from "./timeline";
-import type { TimelineRenderServices } from "./timeline-context";
 
 const ui = require("@opencode/ui");
 
@@ -29,8 +33,6 @@ const ROW_TITLE = Object.freeze({
   color: "text-strong" as const,
   truncate: true,
 });
-const ROW_META = Object.freeze({ size: 11, color: "text-muted" as const, truncate: true });
-const ROW_MONO = Object.freeze({ size: 11, mono: true, color: "text-muted" as const, truncate: true });
 const ROW_ERR = Object.freeze({ size: 11, color: "status-danger" as const, truncate: true, role: "alert" as const });
 
 function renderTaskList(I18n: I18nService, view: View, target: SessionTarget, state: AcpState): UiNode {
@@ -131,13 +133,13 @@ function renderTaskList(I18n: I18nService, view: View, target: SessionTarget, st
       const stopping = state.isStopping(target.key, taskItem.id);
       const title = formatTaskTitle(taskItem, I18n);
 
-      const metaItems: UiNode[] = [ui.text(taskItem.agentName, ROW_META, { dir: "auto" })];
+      const metaItems: UiNode[] = [ui.text(taskItem.agentName, META_TEXT, { dir: "auto" })];
       if (taskItem.model) {
-        metaItems.push(ui.text("·", ROW_META));
-        metaItems.push(ui.text(taskItem.model, ROW_MONO, { dir: "auto" }));
+        metaItems.push(ui.text("·", META_TEXT));
+        metaItems.push(ui.text(taskItem.model, META_MONO, { dir: "auto" }));
       }
-      metaItems.push(ui.text("·", ROW_META));
-      metaItems.push(ui.text(formatRelativeTime(taskItem.updatedAt, now, I18n), ROW_META, { noWrap: true }));
+      metaItems.push(ui.text("·", META_TEXT));
+      metaItems.push(ui.text(formatRelativeTime(taskItem.updatedAt, now, I18n), META_TEXT, { noWrap: true }));
 
       const mainColChildren: UiNode[] = [
         ui.row({ w: "full", align: "center", justify: "between", gap: 8 }, [
@@ -205,11 +207,41 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
   const I18n = ctx.GetService("I18n");
   const Layout = ctx.GetService("Layout");
   const Sessions = ctx.GetService("Sessions");
+  const System = ctx.GetService("System");
   const Theme = ctx.GetService("Theme");
+  let copiedKey: string | null = null;
+  let copiedSeq: number | null = null;
+  let copyTimer: TaskHandle | undefined;
+
+  function clearCopyState(): void {
+    copyTimer?.cancel();
+    copyTimer = undefined;
+    copiedKey = null;
+    copiedSeq = null;
+  }
+
   const timelineServices: TimelineRenderServices = {
     I18n,
     Images: ctx.GetService("Images"),
     Links: ctx.GetService("Links"),
+    isCopied: (key) => copiedKey === key,
+    copyText: (seq, key, text) => {
+      if (task.signal.aborted) return;
+      System.CopyText(text);
+      const prevSeq = copiedSeq;
+      copyTimer?.cancel();
+      copiedKey = key;
+      copiedSeq = seq;
+      if (prevSeq !== null && prevSeq !== seq) state.bumpItem(prevSeq);
+      state.bumpItem(seq);
+      copyTimer = task.delay(2, () => {
+        copyTimer = undefined;
+        if (task.signal.aborted || copiedKey !== key) return;
+        copiedKey = null;
+        copiedSeq = null;
+        state.bumpItem(seq);
+      });
+    },
   };
   const listClock = ctx.CreateSignal<[]>();
   let refreshTimer: TaskHandle | undefined;
@@ -241,9 +273,7 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
       },
       run: (sid) => {
         const targetId = sid && sid !== "" ? sid : Sessions.Routed()?.id;
-        if (targetId) {
-          state.openTaskList(targetId);
-        }
+        if (targetId) state.openTaskList(targetId);
       },
     });
 
@@ -269,7 +299,7 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
         return selected !== undefined ? formatTaskTitle(selected, I18n) : I18n.T("panel.newTabEntry");
       },
       label: (view, props) => {
-        const memoKey = `${state.version()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}|${props.sessionId}`;
+        const memoKey = `${state.tasksVersion()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}|${props.sessionId}`;
         return view.Memo(`acp-tab-label-${props.sessionId}`, memoKey, () => {
           const target = state.resolveSession(props.sessionId);
           const selectedId = target !== null ? state.selectedTaskId(target.key) : null;
@@ -282,11 +312,13 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
               : running.some((item) => item.status === "waiting_permission");
 
           const title = selected !== undefined ? formatTaskTitle(selected, I18n) : I18n.T("panel.newTabEntry");
+          const tabIcon = isWaiting
+            ? ui.icon("circle-exclamation", { size: 14, color: "status-warning" })
+            : isRunning
+              ? ui.loader({ size: 13 })
+              : ui.icon("task", { size: 14, color: "icon-base" });
           return ui.row({ key: "acp-tab-label-row", gap: 6, align: "center", minW: 0, maxW: 180 }, [
-            ui.icon(isRunning ? "acp-running" : "task", {
-              size: 14,
-              color: isWaiting ? "status-warning" : "icon-base",
-            }),
+            tabIcon,
             ui.text(title, { size: 12, color: "text-base", truncate: true, shrink: true, dir: "auto" }),
           ]);
         });
@@ -310,18 +342,11 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
 
         const selectedTaskId = state.selectedTaskId(target.key);
         const appearanceVersion = `${I18n.Locale().id}|${Theme.Current().id}|${view.dark}`;
-        const version = `${state.version()}|${appearanceVersion}|${target.key}|${target.directory}`;
+        const listVersion = `${state.tasksVersion()}|${appearanceVersion}|${target.key}|${target.directory}`;
         if (selectedTaskId !== null) {
-          const taskScope = makeTaskKey(target.key, selectedTaskId);
-          const diffVer = state.diffs.diffVersionsForScope(taskScope);
-          const imageVer = state.images.imageVersionsForScope(taskScope);
-          const memoKey = `detail|${version}|${selectedTaskId}|${diffVer}|${imageVer}`;
+          const memoKey = `detail|${listVersion}|${state.timelineVersion()}|${selectedTaskId}|${state.resources.allImageState()}|${state.resources.diffVersions()}`;
           return view.Memo(`acp-panel-${props.sessionId}`, memoKey, () =>
-            renderTaskTimeline(
-              { ...timelineServices, view, state, target, taskScope },
-              selectedTaskId,
-              appearanceVersion,
-            ),
+            renderTaskTimeline({ ...timelineServices, view, state, target }, selectedTaskId, appearanceVersion),
           );
         }
 
@@ -331,15 +356,14 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
             if (!task.signal.aborted) listClock.Fire();
           });
         }
-        const memoKey = `list|${version}|${listClock.Version()}`;
+        const memoKey = `list|${listVersion}|${listClock.Version()}`;
         return view.Memo(`acp-panel-${props.sessionId}`, memoKey, () => renderTaskList(I18n, view, target, state));
       },
       onClose: (props) => {
+        clearCopyState();
         const target = state.resolveSession(props.sessionId, props.directory);
-        if (target !== null) {
-          state.clearSelectedTask(target.key);
-        }
-        state.audio.stopAudio();
+        if (target !== null) state.clearSelectedTask(target.key);
+        else state.teardownTimeline();
       },
     });
   }
@@ -347,9 +371,11 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
   registerContributions();
 
   I18n.Changed.Connect(() => {
-    if (task.signal.aborted) return;
-    registerContributions();
+    if (!task.signal.aborted) registerContributions();
   });
 
-  ctx.Disposing.Connect(() => refreshTimer?.cancel());
+  ctx.Disposing.Connect(() => {
+    refreshTimer?.cancel();
+    copyTimer?.cancel();
+  });
 }

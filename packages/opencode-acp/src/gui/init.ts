@@ -7,21 +7,32 @@ import { registerTasksPanel } from "./tasks/panel";
 
 const plugin = require("@opencode/plugin");
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export default plugin.defineWindow((ctx) => {
   const servers = createServerSelection(ctx);
   const state = createAcpState(ctx);
-  const agentDialog = registerSettingsPage(ctx, servers);
+  registerSettingsPage(ctx, servers);
 
   ctx.BindHotState(
     () => ({
-      ...state.saveHotState(),
+      version: 1,
       serverKey: servers.selectedKey() ?? null,
-      agentDraft: agentDialog.saveHotState(),
+      ...state.saveHotState(),
     }),
     (raw: unknown) => {
-      if (!state.loadHotState(raw)) return;
-      if (typeof raw.serverKey === "string" && raw.serverKey !== servers.selectedKey()) servers.select(raw.serverKey);
-      agentDialog.loadHotState(raw.agentDraft);
+      if (task.signal.aborted || !isRecord(raw) || raw.version !== 1) return;
+      if (
+        typeof raw.serverKey === "string" &&
+        raw.serverKey.length > 0 &&
+        raw.serverKey.length <= 512 &&
+        raw.serverKey !== servers.selectedKey()
+      ) {
+        servers.select(raw.serverKey);
+      }
+      state.loadHotState(raw);
     },
   );
 

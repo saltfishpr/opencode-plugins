@@ -1,4 +1,3 @@
-import { makeCompactionExpandKey, makeThoughtExpandKey } from "../store/scope-keys";
 import type {
   ContentBlockDto,
   PlanEntryDto,
@@ -8,10 +7,9 @@ import type {
   TimelinePlanItemDto,
   TimelineSessionMessageItemDto,
   TimelineUserMessageItemDto,
-} from "../types";
+} from "../../rpc";
 import { renderContentBlock } from "./content-block";
-import type { TimelineRenderContext } from "./timeline-context";
-import { ERROR_CARD_STYLE, META_MONO, META_TEXT } from "./timeline-styles";
+import { ERROR_CARD_STYLE, META_MONO, META_TEXT, type TimelineRenderContext } from "./format";
 
 const ui = require("@opencode/ui");
 
@@ -22,14 +20,6 @@ type ContentSegment =
 type RichMessage =
   TimelineAgentMessageItemDto | TimelineAgentThoughtItemDto | TimelineCompactionItemDto | TimelineSessionMessageItemDto;
 
-const MESSAGE_PREFIX = {
-  user_message: "acp-user",
-  agent_message: "acp-agent",
-  agent_thought: "acp-thought",
-  compaction: "acp-comp",
-  session_message: "acp-smsg",
-} as const;
-
 const CARD_STYLE = Object.freeze({
   w: "full" as const,
   pad: 10,
@@ -39,6 +29,79 @@ const CARD_STYLE = Object.freeze({
   border: "border-weak" as const,
   borderWidth: 1,
 });
+const USER_BUBBLE_STYLE = Object.freeze({
+  w: "full" as const,
+  px: 12,
+  py: 8,
+  radius: 8,
+  fill: "surface-2" as const,
+  border: "border-weak" as const,
+  borderWidth: 1,
+});
+const USER_TEXT_STYLE = Object.freeze({
+  w: "full" as const,
+  size: 13,
+  lineHeight: 20,
+  color: "text-strong" as const,
+  wrap: true,
+  selectable: true,
+  dir: "auto" as const,
+});
+const COPY_FOOTER_STYLE = Object.freeze({
+  w: "full" as const,
+  h: 24,
+  align: "center" as const,
+});
+const COPY_BTN_STYLE = Object.freeze({
+  role: "button" as const,
+  helpSide: "top" as const,
+  w: 24,
+  h: 24,
+  center: true,
+  radius: 6,
+  hover: "surface-hover" as const,
+  press: "surface-press" as const,
+  hoverTransition: "instant" as const,
+  cursor: "pointer" as const,
+});
+const COPY_ICON_STYLE = Object.freeze({ size: 14, color: "icon-weak" as const });
+
+function renderCopyRow(
+  ctx: TimelineRenderContext,
+  kind: "user" | "agent",
+  seq: number,
+  text: string,
+  alignEnd: boolean,
+): UiNode {
+  const taskId = ctx.state.selectedTaskId(ctx.target.key) ?? "";
+  const copyKey = `${ctx.target.key}\n${taskId}\n${kind}\n${seq}`;
+  const copied = ctx.isCopied(copyKey);
+  const label = ctx.I18n.T(copied ? "timeline.copied" : "timeline.copy");
+  return ui.row(
+    COPY_FOOTER_STYLE,
+    {
+      key: `acp-${kind}-copy-row-${seq}`,
+      justify: alignEnd ? "end" : "start",
+      revealOnHover: !copied,
+    },
+    [
+      ui.row(
+        COPY_BTN_STYLE,
+        {
+          key: `acp-${kind}-copy-btn-${seq}`,
+          ml: alignEnd ? undefined : -2,
+          label,
+          help: label,
+          helpOpen: copied,
+          onPress: ctx.view.Handler(() => {
+            ctx.copyText(seq, copyKey, text);
+          }),
+        },
+        [ui.icon(copied ? "check" : "outline-copy", COPY_ICON_STYLE)],
+      ),
+    ],
+  );
+}
 
 function groupContentBlocks(blocks: readonly ContentBlockDto[], fallbackText: string): ContentSegment[] {
   if (blocks.length === 0) {
@@ -68,12 +131,7 @@ function groupContentBlocks(blocks: readonly ContentBlockDto[], fallbackText: st
 
 function summarizeInlineText(text: string, maxLen = 84): string {
   const line = text.replace(/\s+/g, " ").trim();
-  if (line.length <= maxLen) return line;
-  return `${line.slice(0, maxLen - 1)}…`;
-}
-
-export function messageBlockPrefix(item: RichMessage | TimelineUserMessageItemDto): string {
-  return `${MESSAGE_PREFIX[item.type]}-${item.seq}-`;
+  return line.length <= maxLen ? line : `${line.slice(0, maxLen - 1)}…`;
 }
 
 function renderMessageContent(ctx: TimelineRenderContext, item: RichMessage, streaming = false): UiNode[] {
@@ -82,10 +140,9 @@ function renderMessageContent(ctx: TimelineRenderContext, item: RichMessage, str
       ? groupContentBlocks(item.summary ?? [], item.summaryText)
       : groupContentBlocks(item.content, item.text);
   const compact = item.type === "agent_thought" || item.type === "compaction";
-  const prefix = messageBlockPrefix(item);
   return segments.map((segment, index) => {
-    const key = `${prefix}seg-${index}`;
-    if (segment.kind === "block") return renderContentBlock(ctx, key, segment.block, true);
+    const key = `acp-${item.type}-${item.seq}-seg-${index}`;
+    if (segment.kind === "block") return renderContentBlock(ctx, item.seq, key, segment.block, true);
     return ui.markdown({
       key,
       source: segment.text,
@@ -105,44 +162,27 @@ export function renderUserMessage(ctx: TimelineRenderContext, item: TimelineUser
   const children: UiNode[] = [];
 
   if (nonTextBlocks.length > 0) {
-    const prefix = messageBlockPrefix(item);
     children.push(
       ui.row(
         { key: `acp-user-att-${item.seq}`, w: "full", gap: 6, wrap: true },
-        nonTextBlocks.map((block, idx) => renderContentBlock(ctx, `${prefix}att-${idx}`, block, false)),
+        nonTextBlocks.map((block, idx) =>
+          renderContentBlock(ctx, item.seq, `acp-user-${item.seq}-att-${idx}`, block, false),
+        ),
       ),
     );
   }
 
-  if (item.text.length > 0) {
+  const canCopy = item.text.length > 0;
+  if (canCopy) {
     children.push(
-      ui.frame(
-        {
-          key: `acp-user-bubble-${item.seq}`,
-          w: "full",
-          px: 12,
-          py: 8,
-          radius: 8,
-          fill: "surface-2",
-          border: "border-weak",
-          borderWidth: 1,
-          opacity: item.optimistic ? 0.72 : 1,
-        },
-        [
-          ui.text(item.text, {
-            size: 13,
-            lineHeight: 20,
-            color: "text-strong",
-            wrap: true,
-            selectable: true,
-            dir: "auto",
-          }),
-        ],
-      ),
+      ui.col(USER_BUBBLE_STYLE, { key: `acp-user-bubble-${item.seq}`, opacity: item.optimistic ? 0.72 : 1 }, [
+        ui.text(item.text, USER_TEXT_STYLE, { key: `acp-user-text-${item.seq}` }),
+      ]),
     );
+    children.push(renderCopyRow(ctx, "user", item.seq, item.text, true));
   }
 
-  return ui.col({ key: `acp-tl-user-${item.seq}`, w: "full", gap: 6 }, children);
+  return ui.col({ key: `acp-tl-user-${item.seq}`, w: "full", gap: 4, hoverGroup: canCopy }, children);
 }
 
 export function renderAgentMessage(
@@ -150,15 +190,19 @@ export function renderAgentMessage(
   item: TimelineAgentMessageItemDto,
   streaming: boolean,
 ): UiNode {
-  return ui.col({ key: `acp-tl-agent-${item.seq}`, w: "full", gap: 8 }, renderMessageContent(ctx, item, streaming));
+  const children = renderMessageContent(ctx, item, streaming);
+  const canCopy = !streaming && item.text.length > 0;
+  if (canCopy) {
+    children.push(renderCopyRow(ctx, "agent", item.seq, item.text, false));
+  }
+  return ui.col({ key: `acp-tl-agent-${item.seq}`, w: "full", gap: 6, hoverGroup: canCopy }, children);
 }
 
 export function renderAgentThought(ctx: TimelineRenderContext, item: TimelineAgentThoughtItemDto): UiNode {
-  const { I18n, view, state, taskScope } = ctx;
-  const expandKey = makeThoughtExpandKey(taskScope, item.seq);
+  const { I18n, view, state } = ctx;
+  const expandKey = `thought:${item.seq}`;
   const expanded = state.isExpanded(expandKey, false);
   const preview = summarizeInlineText(item.text, 84);
-
   const thoughtLabel = preview.length > 0 ? `${I18n.T("timeline.thought")}: ${preview}` : I18n.T("timeline.thought");
 
   const children: UiNode[] = [
@@ -176,7 +220,7 @@ export function renderAgentThought(ctx: TimelineRenderContext, item: TimelineAge
         hover: "surface-hover",
         cursor: "pointer",
         onPress: view.Handler(() => {
-          state.toggleExpanded(expandKey, false);
+          state.toggleExpanded(item.seq, expandKey, false);
         }),
       },
       [
@@ -226,9 +270,8 @@ function renderPlanEntry(entry: PlanEntryDto, key: string): UiNode {
 export function renderPlan(I18n: I18nService, item: TimelinePlanItemDto): UiNode {
   let metaText: string | undefined;
   if (item.plan.type === "items") {
-    const total = item.plan.entries.length;
     const done = item.plan.entries.filter((e) => e.status === "completed").length;
-    metaText = I18n.T("timeline.plan.progress", { done, total });
+    metaText = I18n.T("timeline.plan.progress", { done, total: item.plan.entries.length });
   } else if (item.plan.path) {
     metaText = item.plan.path;
   }
@@ -259,7 +302,7 @@ export function renderPlan(I18n: I18nService, item: TimelinePlanItemDto): UiNode
 }
 
 export function renderCompaction(ctx: TimelineRenderContext, item: TimelineCompactionItemDto): UiNode {
-  const { I18n, view, state, taskScope } = ctx;
+  const { I18n, view, state } = ctx;
   const label =
     item.status === "in_progress"
       ? I18n.T("timeline.compaction.inProgress")
@@ -267,7 +310,7 @@ export function renderCompaction(ctx: TimelineRenderContext, item: TimelineCompa
         ? I18n.T("timeline.compaction.failed")
         : I18n.T("timeline.compaction.title");
   const hasSummary = item.summaryText.trim().length > 0 || item.summary?.some((block) => block.type !== "text");
-  const expandKey = makeCompactionExpandKey(taskScope, item.seq);
+  const expandKey = `compaction:${item.seq}`;
   const expanded = hasSummary && state.isExpanded(expandKey, false);
 
   const children: UiNode[] = [
@@ -283,7 +326,7 @@ export function renderCompaction(ctx: TimelineRenderContext, item: TimelineCompa
         cursor: hasSummary ? "pointer" : "default",
         onPress: hasSummary
           ? view.Handler(() => {
-              state.toggleExpanded(expandKey, false);
+              state.toggleExpanded(item.seq, expandKey, false);
             })
           : undefined,
       },

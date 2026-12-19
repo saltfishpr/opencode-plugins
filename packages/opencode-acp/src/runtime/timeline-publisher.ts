@@ -28,11 +28,13 @@ export class TimelinePublisher {
   private readonly unsubscribe: () => void;
   private bufferedDeltas: BufferedTextDelta[] = [];
   private bufferedRevision = 0;
+  private lastEmittedRevision: number;
   private flushTimer?: ReturnType<typeof setTimeout>;
   private emitChain: Promise<void> = Promise.resolve();
   private disposed = false;
 
   constructor(private readonly options: TimelinePublisherOptions) {
+    this.lastEmittedRevision = options.session.getTimeline().revision;
     this.unsubscribe = options.session.subscribe((event) => {
       this.handleEvent(event);
     });
@@ -148,6 +150,11 @@ export class TimelinePublisher {
         ]);
         return;
 
+      case "timeline-replayed":
+        this.flush();
+        this.lastEmittedRevision = event.timeline.revision;
+        return;
+
       case "prompt-end":
         this.flush();
         return;
@@ -167,10 +174,14 @@ export class TimelinePublisher {
   }
 
   private enqueueEmit(revision: number, ops: TimelinePatchOp[]): void {
+    const baseRevision = this.lastEmittedRevision;
+    this.lastEmittedRevision = revision;
+
     const patch: TimelinePatchEvent = {
       opencodeSessionId: this.options.opencodeSessionId,
       taskId: this.options.taskId,
       epoch: this.options.epoch,
+      baseRevision,
       revision,
       ops,
     };

@@ -41,7 +41,7 @@ export function registerComposerPill(ctx: WindowContext, state: AcpState): void 
 
       const hasWaiting = running.some((task) => task.status === "waiting_permission");
       return {
-        icon: "acp-running",
+        icon: "brain",
         tone: hasWaiting ? "warning" : undefined,
         label: I18n.T("pill.runningCount", { count: running.length }),
         title: I18n.T("pill.title"),
@@ -58,7 +58,7 @@ export function registerComposerPill(ctx: WindowContext, state: AcpState): void 
           if (!task.signal.aborted) clock.Fire();
         });
       }
-      const memoKey = `${state.version()}|${clock.Version()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}|${target.key}|${target.directory}`;
+      const memoKey = `${state.tasksVersion()}|${clock.Version()}|${I18n.Locale().id}|${Theme.Current().id}|${view.dark}|${target.key}|${target.directory}`;
       return view.Memo(`acp-pill-menu-${props.sessionId}`, memoKey, () => {
         const running = state.runningTasks(target.key);
         const now = Date.now();

@@ -1,197 +1,299 @@
-import { makeDiffCacheKey } from "../resources/diff";
-import { makeDiffExpandKey, makeToolExpandKey } from "../store/scope-keys";
-import type { TimelineToolCallItemDto } from "../types";
+import type { ContentBlockDto, TimelineToolCallItemDto } from "../../rpc";
 import { CONTENT_CHIP_STYLE, fileIcon, renderContentBlock } from "./content-block";
-import type { TimelineRenderContext } from "./timeline-context";
-import { buildToolCallView, inferDiffStatus, type Target, type ToolKind } from "./tool-call-model";
-
-export {
-  buildToolCallView,
-  toolCallExpandVersion,
-  type Target,
-  type ToolCallBlock,
-  type ToolCallView,
-  type ToolKind,
-} from "./tool-call-model";
+import { ERROR_CARD_STYLE, type TimelineRenderContext } from "./format";
 
 const ui = require("@opencode/ui");
 
-const TOOL_KIND_ICONS: Record<ToolKind, IconName> = {
-  read: "file-document",
-  edit: "code-lines",
-  delete: "trash",
-  move: "arrow-right",
-  search: "magnifying-glass-menu",
-  execute: "terminal",
-  think: "outline-brain",
-  fetch: "select-element",
-  switch_mode: "selector",
-  other: "code",
+type ToolKind =
+  "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "switch_mode" | "other";
+
+interface Target {
+  readonly path: string;
+  readonly display: string;
+  readonly directory: string;
+  readonly name: string;
+  readonly lines: readonly number[];
+}
+
+type ToolCallBlock =
+  | { readonly type: "error"; readonly message: string }
+  | {
+      readonly type: "diff";
+      readonly source: object;
+      readonly target: Target;
+      readonly oldText: string;
+      readonly newText: string;
+    }
+  | { readonly type: "content"; readonly block: ContentBlockDto }
+  | { readonly type: "terminal"; readonly terminalId: string }
+  | { readonly type: "session"; readonly sessionId: string }
+  | { readonly type: "files"; readonly targets: readonly Target[] };
+
+const TOOL_META: Record<ToolKind, { readonly icon: IconName; readonly labelKey: string }> = {
+  read: { icon: "file-document", labelKey: "timeline.tool.kind.read" },
+  edit: { icon: "code-lines", labelKey: "timeline.tool.kind.edit" },
+  delete: { icon: "trash", labelKey: "timeline.tool.kind.delete" },
+  move: { icon: "arrow-right", labelKey: "timeline.tool.kind.move" },
+  search: { icon: "magnifying-glass-menu", labelKey: "timeline.tool.kind.search" },
+  execute: { icon: "terminal", labelKey: "timeline.tool.kind.execute" },
+  think: { icon: "outline-brain", labelKey: "timeline.tool.kind.think" },
+  fetch: { icon: "select-element", labelKey: "timeline.tool.kind.fetch" },
+  switch_mode: { icon: "selector", labelKey: "timeline.tool.kind.switchMode" },
+  other: { icon: "code", labelKey: "timeline.tool.default" },
 };
 
 const TITLE_TEXT = Object.freeze({ size: 12, weight: "medium" as const, color: "text-base" as const, truncate: true });
 const SUBTITLE_TEXT = Object.freeze({ size: 12, color: "text-muted" as const, truncate: true });
 const ARGS_TEXT = Object.freeze({ size: 11, mono: true, color: "text-muted" as const, noWrap: true });
-const ERROR_CARD_STYLE = Object.freeze({
+const DIR_TEXT = Object.freeze({
+  size: 12,
+  color: "text-muted" as const,
+  truncate: true,
+  shrink: true,
+  dir: "ltr" as const,
+});
+const FILE_ROW_STYLE = Object.freeze({
   w: "full" as const,
-  pad: 10,
-  radius: 6,
-  gap: 4,
-  fill: "status-danger-bg" as const,
-  border: "status-danger" as const,
+  gap: 6,
+  align: "center" as const,
+  px: 8,
+  py: 5,
+  radius: 5,
+  fill: "surface-1" as const,
+  border: "border-weak" as const,
   borderWidth: 1,
+  hover: "surface-hover" as const,
+  cursor: "pointer" as const,
 });
 
-function kindLabel(I18n: I18nService, kind: ToolKind): string {
-  switch (kind) {
-    case "read":
-      return I18n.T("timeline.tool.kind.read");
-    case "edit":
-      return I18n.T("timeline.tool.kind.edit");
-    case "delete":
-      return I18n.T("timeline.tool.kind.delete");
-    case "move":
-      return I18n.T("timeline.tool.kind.move");
-    case "search":
-      return I18n.T("timeline.tool.kind.search");
-    case "execute":
-      return I18n.T("timeline.tool.kind.execute");
-    case "think":
-      return I18n.T("timeline.tool.kind.think");
-    case "fetch":
-      return I18n.T("timeline.tool.kind.fetch");
-    case "switch_mode":
-      return I18n.T("timeline.tool.kind.switchMode");
-    case "other":
-      return I18n.T("timeline.tool.default");
+function normalizeKind(value: string | null): ToolKind {
+  return value !== null && Object.prototype.hasOwnProperty.call(TOOL_META, value) ? (value as ToolKind) : "other";
+}
+
+function pathKey(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function displayPath(path: string, root: string): string {
+  const normalizedPath = path.replace(/\\/g, "/");
+  const normalizedRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (normalizedRoot.length === 0) return normalizedPath;
+  if (normalizedPath === normalizedRoot) return "/";
+  if (normalizedPath.startsWith(`${normalizedRoot}/`)) return normalizedPath.slice(normalizedRoot.length + 1);
+  return normalizedPath;
+}
+
+function extractErrorMessage(item: TimelineToolCallItemDto): string | undefined {
+  if (item.status !== "failed") return undefined;
+  const trim = (value: string) => value.replace(/^Error:\s*/, "").trim();
+  if (typeof item.rawOutput === "string") {
+    const message = trim(item.rawOutput);
+    if (message.length > 0) return message;
   }
+  if (typeof item.rawOutput !== "object" || item.rawOutput === null || Array.isArray(item.rawOutput)) {
+    return undefined;
+  }
+  const record = item.rawOutput as Record<string, unknown>;
+  for (const key of ["error", "message", "stderr"]) {
+    const value = record[key];
+    if (typeof value === "string") {
+      const message = trim(value);
+      if (message.length > 0) return message;
+    }
+  }
+  return undefined;
 }
 
-function agyLocationSummary(I18n: I18nService, targets: readonly Target[]): string | undefined {
-  if (targets.length === 0) return undefined;
-  if (targets.length > 1) return I18n.T("timeline.tool.fileCount", { count: targets.length });
+function collectTargets(
+  item: TimelineToolCallItemDto,
+  root: string,
+): { targets: Target[]; byKey: Map<string, Target> } {
+  const order: Array<{ key: string; path: string; lines: number[] }> = [];
+  const rawByKey = new Map<string, { key: string; path: string; lines: number[] }>();
 
-  const target = targets[0];
-  if (target === undefined) return undefined;
-  return target.display || target.name || undefined;
+  const ensure = (path: string) => {
+    const key = pathKey(path);
+    let existing = rawByKey.get(key);
+    if (existing === undefined) {
+      existing = { key, path, lines: [] };
+      rawByKey.set(key, existing);
+      order.push(existing);
+    }
+    return existing;
+  };
+
+  for (const entry of item.content) {
+    if (entry.type === "diff" && entry.path.length > 0) ensure(entry.path);
+  }
+  for (const loc of item.locations) {
+    if (loc.path.length === 0) continue;
+    const target = ensure(loc.path);
+    if (loc.line != null && !target.lines.includes(loc.line)) target.lines.push(loc.line);
+  }
+
+  const byKey = new Map<string, Target>();
+  const targets = order.map((entry) => {
+    const display = displayPath(entry.path, root);
+    const slash = display.lastIndexOf("/");
+    entry.lines.sort((a, b) => a - b);
+    const target: Target = {
+      path: entry.path,
+      display,
+      directory: slash < 0 ? "" : display.slice(0, slash + 1),
+      name: slash < 0 ? display : display.slice(slash + 1),
+      lines: entry.lines,
+    };
+    byKey.set(entry.key, target);
+    return target;
+  });
+  return { targets, byKey };
 }
 
-export function toolCallBlockKeyPrefix(seq: number): string {
-  return `acp-tool-${seq}-`;
+function collectBlocks(
+  item: TimelineToolCallItemDto,
+  targets: readonly Target[],
+  byKey: Map<string, Target>,
+): ToolCallBlock[] {
+  const blocks: ToolCallBlock[] = [];
+  const terminals = new Set<string>();
+  const sessions = new Set<string>();
+
+  for (const entry of item.content) {
+    switch (entry.type) {
+      case "diff": {
+        const oldText = (entry.oldText ?? "").replace(/\r\n?/g, "\n");
+        const newText = entry.newText.replace(/\r\n?/g, "\n");
+        if (oldText === newText) continue;
+        const target = byKey.get(pathKey(entry.path));
+        if (target !== undefined) blocks.push({ type: "diff", source: entry, target, oldText, newText });
+        break;
+      }
+      case "content":
+        if (entry.content.type === "text" && entry.content.text.trim().length === 0) continue;
+        blocks.push({ type: "content", block: entry.content });
+        break;
+      case "terminal":
+        if (!terminals.has(entry.terminalId)) {
+          terminals.add(entry.terminalId);
+          blocks.push({ type: "terminal", terminalId: entry.terminalId });
+        }
+        break;
+      case "session":
+        if (!sessions.has(entry.sessionId)) {
+          sessions.add(entry.sessionId);
+          blocks.push({ type: "session", sessionId: entry.sessionId });
+        }
+        break;
+    }
+  }
+
+  if (blocks.length === 0 && targets.length > 1) blocks.push({ type: "files", targets });
+  const message = extractErrorMessage(item);
+  if (message !== undefined) blocks.unshift({ type: "error", message });
+  return blocks;
 }
 
-function toolCallBlockKey(seq: number, index: number): string {
-  return `${toolCallBlockKeyPrefix(seq)}blk-${index}`;
+function formatLines(lines: readonly number[], max: number): string {
+  const head = lines
+    .slice(0, max)
+    .map((line) => `:${line}`)
+    .join(" ");
+  return lines.length > max ? `${head} +${lines.length - max}` : head;
 }
 
-function targetSummary(I18n: I18nService, targets: readonly Target[], title: string): string | undefined {
+function targetSummary(
+  I18n: I18nService,
+  targets: readonly Target[],
+  title: string,
+  isAgyRead: boolean,
+): string | undefined {
   if (targets.length === 0) return undefined;
   if (targets.length > 1) {
     const label = I18n.T("timeline.tool.fileCount", { count: targets.length });
-    return title.includes(label) ? undefined : label;
+    return !isAgyRead && title.includes(label) ? undefined : label;
   }
-
   const target = targets[0];
   if (target === undefined) return undefined;
+  if (isAgyRead) return target.display || target.name || undefined;
   if (title.includes(target.path) || (target.name.length > 0 && title.includes(target.name))) {
     return target.directory.length > 0 ? target.directory : undefined;
   }
   return target.name.length > 0 ? target.name : target.display || undefined;
 }
 
-function targetArgs(targets: readonly Target[]): string | undefined {
-  if (targets.length !== 1) return undefined;
-  const target = targets[0];
-  if (target === undefined || target.lines.length === 0) return undefined;
-
-  const head = target.lines
-    .slice(0, 2)
-    .map((line) => `:${line}`)
-    .join(" ");
-  return target.lines.length > 2 ? `${head} +${target.lines.length - 2}` : head;
-}
-
-function linesLabel(lines: readonly number[]): string {
-  const head = lines
-    .slice(0, 3)
-    .map((line) => `:${line}`)
-    .join(" ");
-  return lines.length > 3 ? `${head} +${lines.length - 3}` : head;
-}
-
-function targetIcon(kind: ToolKind, target: Target): IconName {
-  return kind === "search" || kind === "execute" ? "folder" : fileIcon(target.name);
-}
-
 function openTarget(Links: LinksService, sessionId: string, target: Target | undefined): void {
   if (target === undefined) return;
   const line = target.lines[0];
-  Links.Open({
-    href: line === undefined ? target.path : `${target.path}:${line}`,
-    sessionId,
-    exact: true,
-  });
+  Links.Open({ href: line === undefined ? target.path : `${target.path}:${line}`, sessionId, exact: true });
+}
+
+function renderFilePath(fileTarget: Target, growName: boolean): (UiNode | null)[] {
+  return [
+    fileTarget.directory ? ui.text(fileTarget.directory, DIR_TEXT) : null,
+    ui.text(fileTarget.name, {
+      size: 12,
+      weight: "medium",
+      color: "text-base",
+      truncate: true,
+      grow: growName ? 1 : undefined,
+    }),
+  ];
+}
+
+function renderChip(key: string, icon: IconName, label: string, value: string): UiNode {
+  return ui.row(CONTENT_CHIP_STYLE, { key, help: value }, [
+    ui.icon(icon, { size: 13, color: "icon-weak" }),
+    ui.text(label, { size: 12, color: "text-base" }),
+    ui.text(value, { size: 11, mono: true, color: "text-muted", truncate: true }),
+  ]);
 }
 
 export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCallItemDto, agentId?: string): UiNode {
-  const { I18n, Links, view, target, state, taskScope } = ctx;
-  const toolView = buildToolCallView(item, target.directory);
+  const { I18n, Links, view, target, state } = ctx;
+  const kind = normalizeKind(item.kind);
+  const { targets, byKey } = collectTargets(item, target.directory);
+  const blocks = collectBlocks(item, targets, byKey);
 
   const rawTitle = item.title?.trim();
-  const fallbackTitle = rawTitle !== undefined && rawTitle.length > 0 ? rawTitle : kindLabel(I18n, toolView.kind);
+  const kindTitle = I18n.T(TOOL_META[kind].labelKey);
   // Built-in presentation override for the `agy` ACP agent's read calls.
-  const isAgyRead = agentId === "agy" && toolView.kind === "read";
-  const title = isAgyRead ? kindLabel(I18n, toolView.kind) : fallbackTitle;
-  const subtitle = isAgyRead
-    ? agyLocationSummary(I18n, toolView.targets)
-    : targetSummary(I18n, toolView.targets, title);
-  const args = targetArgs(toolView.targets);
+  const isAgyRead = agentId === "agy" && kind === "read";
+  const title = isAgyRead ? kindTitle : rawTitle && rawTitle.length > 0 ? rawTitle : kindTitle;
+  const subtitle = targetSummary(I18n, targets, title, isAgyRead);
+  const primaryTarget = targets[0];
+  const args =
+    targets.length === 1 && primaryTarget && primaryTarget.lines.length > 0
+      ? formatLines(primaryTarget.lines, 2)
+      : undefined;
 
-  const status = item.status;
-  const failed = status === "failed";
-  const active = status === "pending" || status === "in_progress";
-  const canExpand = toolView.blocks.length > 0;
-
-  const expandKey = makeToolExpandKey(taskScope, item.seq);
+  const failed = item.status === "failed";
+  const active = item.status === "pending" || item.status === "in_progress";
+  const canExpand = blocks.length > 0;
+  const expandKey = `tool:${item.seq}`;
   const expanded = canExpand && state.isExpanded(expandKey, failed);
 
-  const headerIcon =
-    toolView.kind === "read" && toolView.targets.length === 1
-      ? fileIcon(toolView.targets[0]?.name)
-      : TOOL_KIND_ICONS[toolView.kind];
-
+  const headerIcon = kind === "read" && targets.length === 1 ? fileIcon(primaryTarget?.name) : TOOL_META[kind].icon;
   const triggerChildren: UiNode[] = [
-    active
-      ? ui.loader({ size: 13 })
-      : ui.icon(headerIcon, {
-          size: 13,
-          color: failed ? "status-danger" : "icon-weak",
-        }),
+    active ? ui.loader({ size: 13 }) : ui.icon(headerIcon, { size: 13, color: failed ? "status-danger" : "icon-weak" }),
     ui.text(title, TITLE_TEXT, { dir: "auto", help: title }),
   ];
-
-  if (subtitle !== undefined) {
+  if (subtitle !== undefined)
     triggerChildren.push(ui.text(subtitle, SUBTITLE_TEXT, { dir: "auto", help: subtitle, shrink: true }));
-  }
-  if (args !== undefined) {
-    triggerChildren.push(ui.text(args, ARGS_TEXT));
-  }
+  if (args !== undefined) triggerChildren.push(ui.text(args, ARGS_TEXT));
   if (failed) {
     triggerChildren.push(
       ui.text(I18n.T("timeline.tool.failed"), { size: 11, weight: "medium", color: "status-danger", noWrap: true }),
     );
   }
-  if (canExpand) {
+  if (canExpand)
     triggerChildren.push(ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }));
-  }
 
-  const triggerLabel = subtitle !== undefined ? `${title} ${subtitle}` : title;
   const headerRowChildren: UiNode[] = [
     ui.row(
       {
         key: `acp-tool-trigger-${item.seq}`,
         role: canExpand ? "button" : undefined,
-        label: canExpand ? triggerLabel : undefined,
+        label: canExpand ? (subtitle !== undefined ? `${title} ${subtitle}` : title) : undefined,
         grow: 1,
         shrink: true,
         minW: 0,
@@ -204,7 +306,8 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
         cursor: canExpand ? "pointer" : "default",
         onPress: canExpand
           ? view.Handler(() => {
-              state.toggleExpanded(expandKey, failed);
+              if (expanded) state.resources.releaseDiffsForSeq(item.seq);
+              state.toggleExpanded(item.seq, expandKey, failed);
             })
           : undefined,
       },
@@ -212,8 +315,7 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
     ),
   ];
 
-  if (toolView.targets.length > 0) {
-    const primaryTarget = toolView.targets[0];
+  if (primaryTarget !== undefined) {
     headerRowChildren.push(
       ui.iconButton({
         key: `acp-tool-open-${item.seq}`,
@@ -222,9 +324,7 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
         variant: "ghost-muted",
         label: I18n.T("timeline.tool.openFile"),
         help: I18n.T("timeline.tool.openFile"),
-        onPress: view.Handler(() => {
-          openTarget(Links, target.sessionId, primaryTarget);
-        }),
+        onPress: view.Handler(() => openTarget(Links, target.sessionId, primaryTarget)),
       }),
     );
   }
@@ -234,11 +334,11 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
   ];
 
   if (expanded) {
-    const bodyBlocks: UiNode[] = toolView.blocks.map((block, index) => {
-      const bKey = toolCallBlockKey(item.seq, index);
+    const bodyBlocks: UiNode[] = blocks.map((block, index) => {
+      const bKey = `acp-tool-${item.seq}-blk-${index}`;
       switch (block.type) {
         case "error":
-          return ui.frame(ERROR_CARD_STYLE, { key: bKey, role: "alert" }, [
+          return ui.frame(ERROR_CARD_STYLE, { key: bKey, radius: 6, role: "alert" }, [
             ui.text(I18n.T("timeline.tool.error"), { size: 12, weight: "semibold", color: "status-danger" }),
             ui.text(block.message, {
               size: 12,
@@ -251,126 +351,102 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
           ]);
 
         case "diff": {
-          const diffExpandKey = makeDiffExpandKey(taskScope, item.seq, index);
+          const diffExpandKey = `diff:${item.seq}:${index}`;
           const diffExpanded = state.isExpanded(diffExpandKey, false);
-          const diffCacheKey = makeDiffCacheKey(taskScope, item.seq, index, block.target.path);
-          const { doc, totals } = state.diffs.getDiff(
-            taskScope,
-            diffCacheKey,
-            item,
-            {
-              path: block.target.display,
-              before: block.oldText,
-              after: block.newText,
-              status: inferDiffStatus(block.oldText, block.newText),
-            },
+          const diffKey = `diff:${item.seq}:${index}:${block.target.path}`;
+          const status: CustomDiffFileStatus =
+            block.oldText.length === 0 ? "added" : block.newText.length === 0 ? "deleted" : "modified";
+          const { doc, totals } = state.resources.getDiff(
+            item.seq,
+            diffKey,
+            block.source,
+            { path: block.target.display, before: block.oldText, after: block.newText, status },
             diffExpanded,
           );
           const added = totals?.added ?? 0;
           const removed = totals?.removed ?? 0;
 
-          const fileRowChildren: UiNode[] = [
-            ui.row(
-              {
-                key: `${bKey}-toggle`,
-                role: "button",
-                label: block.target.display || block.target.name || block.target.path,
-                grow: 1,
-                shrink: true,
-                minW: 0,
-                gap: 6,
-                align: "center",
-                px: 8,
-                py: 6,
-                radius: 5,
-                hover: "surface-hover",
-                cursor: "pointer",
-                help: block.target.path,
-                onPress: view.Handler(() => {
-                  if (diffExpanded) {
-                    state.diffs.releaseDiff(diffCacheKey);
-                  }
-                  state.toggleExpanded(diffExpandKey, false);
-                }),
-              },
-              [
-                ui.icon(fileIcon(block.target.name), { size: 13, color: "icon-weak" }),
-                block.target.directory
-                  ? ui.text(block.target.directory, {
-                      size: 12,
-                      color: "text-muted",
-                      truncate: true,
-                      shrink: true,
-                      dir: "ltr",
-                    })
-                  : null,
-                ui.text(block.target.name, { size: 12, weight: "medium", color: "text-base", truncate: true }),
-                block.target.lines.length > 0 ? ui.text(linesLabel(block.target.lines), ARGS_TEXT) : null,
-                added > 0
-                  ? ui.text(`+${added}`, { size: 11, mono: true, color: "status-success", noWrap: true })
-                  : null,
-                removed > 0
-                  ? ui.text(`-${removed}`, { size: 11, mono: true, color: "status-danger", noWrap: true })
-                  : null,
-                ui.icon(diffExpanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
-              ],
-            ),
-            ui.iconButton({
-              key: `${bKey}-open`,
-              icon: "arrow-up-right",
-              size: "small",
-              variant: "ghost-muted",
-              label: I18n.T("timeline.tool.openFile"),
-              help: I18n.T("timeline.tool.openFile"),
-              onPress: view.Handler(() => {
-                openTarget(Links, target.sessionId, block.target);
-              }),
-            }),
-          ];
-
           const diffCardChildren: UiNode[] = [
-            ui.row({ key: `${bKey}-head`, w: "full", align: "center", gap: 4 }, fileRowChildren),
+            ui.row({ key: `${bKey}-head`, w: "full", align: "center", gap: 4 }, [
+              ui.row(
+                {
+                  key: `${bKey}-toggle`,
+                  role: "button",
+                  label: block.target.display || block.target.name || block.target.path,
+                  grow: 1,
+                  shrink: true,
+                  minW: 0,
+                  gap: 6,
+                  align: "center",
+                  px: 8,
+                  py: 6,
+                  radius: 5,
+                  hover: "surface-hover",
+                  cursor: "pointer",
+                  help: block.target.path,
+                  onPress: view.Handler(() => {
+                    if (diffExpanded) state.resources.releaseDiff(diffKey);
+                    state.toggleExpanded(item.seq, diffExpandKey, false);
+                  }),
+                },
+                [
+                  ui.icon(fileIcon(block.target.name), { size: 13, color: "icon-weak" }),
+                  ...renderFilePath(block.target, false),
+                  block.target.lines.length > 0 ? ui.text(formatLines(block.target.lines, 3), ARGS_TEXT) : null,
+                  added > 0
+                    ? ui.text(`+${added}`, { size: 11, mono: true, color: "status-success", noWrap: true })
+                    : null,
+                  removed > 0
+                    ? ui.text(`-${removed}`, { size: 11, mono: true, color: "status-danger", noWrap: true })
+                    : null,
+                  ui.icon(diffExpanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
+                ],
+              ),
+              ui.iconButton({
+                key: `${bKey}-open`,
+                icon: "arrow-up-right",
+                size: "small",
+                variant: "ghost-muted",
+                label: I18n.T("timeline.tool.openFile"),
+                help: I18n.T("timeline.tool.openFile"),
+                onPress: view.Handler(() => openTarget(Links, target.sessionId, block.target)),
+              }),
+            ]),
           ];
 
           if (diffExpanded) {
             diffCardChildren.push(ui.divider());
-            if (doc !== null) {
-              diffCardChildren.push(
-                ui.diffView({
-                  key: `${bKey}-diffview`,
-                  diff: doc,
-                  mode: "unified",
-                  file: block.target.display,
-                  w: "full",
-                  h: Math.min(360, (added + removed + 6) * 20 + 44),
-                }),
-              );
-            } else {
-              diffCardChildren.push(
-                ui.row(
-                  { key: `${bKey}-diff-fallback`, w: "full", align: "center", justify: "between", gap: 8, pad: 10 },
-                  [
-                    ui.text(I18n.T("timeline.tool.diffUnavailable"), {
-                      size: 12,
-                      color: "text-muted",
-                      wrap: true,
-                      grow: 1,
-                      minW: 0,
-                    }),
-                    ui.button({
-                      key: `${bKey}-diff-fallback-open`,
-                      text: I18n.T("timeline.tool.openFile"),
-                      icon: "arrow-up-right",
-                      size: "small",
-                      variant: "neutral",
-                      onPress: view.Handler(() => {
-                        openTarget(Links, target.sessionId, block.target);
+            diffCardChildren.push(
+              doc !== null
+                ? ui.diffView({
+                    key: `${bKey}-diffview`,
+                    diff: doc,
+                    mode: "unified",
+                    file: block.target.display,
+                    w: "full",
+                    h: Math.min(360, (added + removed + 6) * 20 + 44),
+                  })
+                : ui.row(
+                    { key: `${bKey}-diff-fallback`, w: "full", align: "center", justify: "between", gap: 8, pad: 10 },
+                    [
+                      ui.text(I18n.T("timeline.tool.diffUnavailable"), {
+                        size: 12,
+                        color: "text-muted",
+                        wrap: true,
+                        grow: 1,
+                        minW: 0,
                       }),
-                    }),
-                  ],
-                ),
-              );
-            }
+                      ui.button({
+                        key: `${bKey}-diff-fallback-open`,
+                        text: I18n.T("timeline.tool.openFile"),
+                        icon: "arrow-up-right",
+                        size: "small",
+                        variant: "neutral",
+                        onPress: view.Handler(() => openTarget(Links, target.sessionId, block.target)),
+                      }),
+                    ],
+                  ),
+            );
           }
 
           return ui.frame(
@@ -388,64 +464,39 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
         }
 
         case "content":
-          return renderContentBlock(ctx, bKey, block.block, true);
+          return renderContentBlock(ctx, item.seq, bKey, block.block, true);
 
         case "terminal":
-          return ui.row(CONTENT_CHIP_STYLE, { key: bKey, help: block.terminalId }, [
-            ui.icon("terminal", { size: 13, color: "icon-weak" }),
-            ui.text(I18n.T("timeline.tool.terminal"), { size: 12, color: "text-base" }),
-            ui.text(block.terminalId, { size: 11, mono: true, color: "text-muted", truncate: true }),
-          ]);
+          return renderChip(bKey, "terminal", I18n.T("timeline.tool.terminal"), block.terminalId);
 
         case "session":
-          return ui.row(CONTENT_CHIP_STYLE, { key: bKey, help: block.sessionId }, [
-            ui.icon("sessions-stack", { size: 13, color: "icon-weak" }),
-            ui.text(I18n.T("timeline.tool.session"), { size: 12, color: "text-base" }),
-            ui.text(block.sessionId, { size: 11, mono: true, color: "text-muted", truncate: true }),
-          ]);
+          return renderChip(bKey, "sessions-stack", I18n.T("timeline.tool.session"), block.sessionId);
 
         case "files":
-          return ui.col({ key: bKey, w: "full", gap: 4 }, [
-            ...block.targets.map((fileTarget, fIdx) =>
+          return ui.col(
+            { key: bKey, w: "full", gap: 4 },
+            block.targets.map((fileTarget, fIdx) =>
               ui.row(
+                FILE_ROW_STYLE,
                 {
                   key: `${bKey}-file-${fIdx}`,
                   role: "button",
                   label: fileTarget.display || fileTarget.name || fileTarget.path,
-                  w: "full",
-                  gap: 6,
-                  align: "center",
-                  px: 8,
-                  py: 5,
-                  radius: 5,
-                  fill: "surface-1",
-                  border: "border-weak",
-                  borderWidth: 1,
-                  hover: "surface-hover",
-                  cursor: "pointer",
                   help: fileTarget.path,
-                  onPress: view.Handler(() => {
-                    openTarget(Links, target.sessionId, fileTarget);
-                  }),
+                  onPress: view.Handler(() => openTarget(Links, target.sessionId, fileTarget)),
                 },
                 [
-                  ui.icon(targetIcon(toolView.kind, fileTarget), { size: 13, color: "icon-weak" }),
-                  fileTarget.directory
-                    ? ui.text(fileTarget.directory, {
-                        size: 12,
-                        color: "text-muted",
-                        truncate: true,
-                        shrink: true,
-                        dir: "ltr",
-                      })
-                    : null,
-                  ui.text(fileTarget.name, { size: 12, weight: "medium", color: "text-base", truncate: true, grow: 1 }),
-                  fileTarget.lines.length > 0 ? ui.text(linesLabel(fileTarget.lines), ARGS_TEXT) : null,
+                  ui.icon(kind === "search" || kind === "execute" ? "folder" : fileIcon(fileTarget.name), {
+                    size: 13,
+                    color: "icon-weak",
+                  }),
+                  ...renderFilePath(fileTarget, true),
+                  fileTarget.lines.length > 0 ? ui.text(formatLines(fileTarget.lines, 3), ARGS_TEXT) : null,
                   ui.icon("arrow-up-right", { size: 12, color: "icon-weak" }),
                 ],
               ),
             ),
-          ]);
+          );
       }
     });
 
@@ -456,7 +507,8 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
       ]),
     );
   } else {
-    state.diffs.releaseForItem(taskScope, item.seq);
+    // Idempotent cleanup when a failed tool transitions to completed and auto-collapses.
+    state.resources.releaseDiffsForSeq(item.seq);
   }
 
   return ui.col({ key: `acp-tl-tool-${item.seq}`, w: "full" }, children);

@@ -12,6 +12,7 @@ const RAIL_TICK_WIDTH = 40;
 const RAIL_WIDTH = RAIL_TICK_WIDTH + RAIL_PADDING_X * 2;
 const TICK_BAR_HEIGHT = 2;
 const TICK_BAR_MIN_WIDTH = 12;
+const TICK_ACTIVE_WIDTH = 24;
 const TICK_WAVE_STEP = 8;
 const TICK_WAVE_MAX_DISTANCE = 4;
 const TICK_OPACITY_EMPHASIZED = 0.9;
@@ -67,8 +68,6 @@ export interface RailRenderOptions {
   readonly turnsVersion: number;
   readonly themeId: string;
   readonly activeIndex: number;
-  readonly visibleFrom: number;
-  readonly visibleTo: number;
   readonly hoveredIndex: number;
   readonly pointerInRail: boolean;
   readonly pinRight: number;
@@ -103,25 +102,27 @@ interface TickState {
   readonly version: number;
 }
 
-function tickState(index: number, visibleFrom: number, visibleTo: number, hoveredIndex: number): TickState {
-  const isVisible = visibleFrom >= 0 && index >= visibleFrom && index <= visibleTo;
+function tickState(index: number, activeIndex: number, hoveredIndex: number): TickState {
+  const isActive = index === activeIndex;
   const hasHover = hoveredIndex >= 0;
   const distance = hasHover ? Math.min(TICK_WAVE_MAX_DISTANCE, Math.abs(index - hoveredIndex)) : TICK_WAVE_MAX_DISTANCE;
   const width = hasHover
     ? Math.max(TICK_BAR_MIN_WIDTH, RAIL_TICK_WIDTH - distance * TICK_WAVE_STEP)
-    : TICK_BAR_MIN_WIDTH;
-  const emphasized = hasHover ? distance === 0 : isVisible;
+    : isActive
+      ? TICK_ACTIVE_WIDTH
+      : TICK_BAR_MIN_WIDTH;
+  const emphasized = hasHover ? distance === 0 : isActive;
   return {
     width,
     opacity: emphasized ? TICK_OPACITY_EMPHASIZED : TICK_OPACITY_DIM,
-    version: distance * 4 + (isVisible ? 2 : 0) + (hasHover ? 1 : 0),
+    version: distance * 4 + (isActive ? 2 : 0) + (hasHover ? 1 : 0),
   };
 }
 
-function buildRowVersions(count: number, visibleFrom: number, visibleTo: number, hoveredIndex: number): number[] {
+function buildRowVersions(count: number, activeIndex: number, hoveredIndex: number): number[] {
   const versions = new Array<number>(count);
   for (let i = 0; i < count; i++) {
-    versions[i] = tickState(i, visibleFrom, visibleTo, hoveredIndex).version;
+    versions[i] = tickState(i, activeIndex, hoveredIndex).version;
   }
   return versions;
 }
@@ -133,7 +134,7 @@ function renderTurnItem(
   previewBaseVersion: string,
   options: RailRenderOptions,
 ): UiNode {
-  const { visibleFrom, visibleTo, hoveredIndex, onHoverChange, onJump } = options;
+  const { activeIndex, hoveredIndex, onHoverChange, onJump } = options;
   const onHover = view.Handler((ev) => {
     if (ev.entered === true) onHoverChange(index);
   });
@@ -142,7 +143,7 @@ function renderTurnItem(
     onJump(turn);
   });
 
-  const tick = tickState(index, visibleFrom, visibleTo, hoveredIndex);
+  const tick = tickState(index, activeIndex, hoveredIndex);
   const trigger = ui.row(
     TICK_ROW_BASE,
     {
@@ -152,7 +153,7 @@ function renderTurnItem(
       onPress,
     },
     [
-      // Leading spacer keeps the tick right-anchored so the hover wave grows leftward.
+      // Leading spacer keeps the tick right-anchored so the active tick and hover wave grow leftward.
       tick.width < RAIL_TICK_WIDTH ? ui.box({ w: RAIL_TICK_WIDTH - tick.width, h: TICK_BAR_HEIGHT }) : null,
       ui.box({
         w: tick.width,
@@ -164,7 +165,7 @@ function renderTurnItem(
     ],
   );
 
-  // Memoize preview content independently of `hoveredIndex` so hover wave updates never re-format tooltip cards.
+  // Memoize preview content independently of `activeIndex` and `hoveredIndex` so highlight updates never re-format tooltip cards.
   const previewVersion = `${previewBaseVersion}|${turn.prompt.length}:${turn.prompt}|${turn.reply ?? ""}`;
   const preview = view.Memo(`turn-preview-${turn.id}`, previewVersion, () => renderPreviewContent(turn));
 
@@ -192,8 +193,6 @@ export function renderNavigationRail(view: View, options: RailRenderOptions): Ui
     turnsVersion,
     themeId,
     activeIndex,
-    visibleFrom,
-    visibleTo,
     hoveredIndex,
     pointerInRail,
     pinRight,
@@ -205,7 +204,7 @@ export function renderNavigationRail(view: View, options: RailRenderOptions): Ui
 
   const previewBaseVersion = `${themeId}|${view.dark ? 1 : 0}`;
   const listBaseVersion = `${sessionId}|${turnsVersion}|${i18n.Locale().id}|${previewBaseVersion}`;
-  const turnsListVersion = `${listBaseVersion}|${activeIndex}|${visibleFrom}:${visibleTo}|${hoveredIndex}|${pointerInRail ? 1 : 0}`;
+  const turnsListVersion = `${listBaseVersion}|${activeIndex}|${hoveredIndex}|${pointerInRail ? 1 : 0}`;
   const contentHeight = turns.length > 0 ? turns.length * TICK_ROW_HEIGHT + (turns.length - 1) * TICK_ROW_GAP : 0;
   const listHeight = Math.min(contentHeight, RAIL_MAX_LIST_HEIGHT);
   const scrollToIndex = !pointerInRail && activeIndex >= 0 ? activeIndex : undefined;
@@ -224,7 +223,7 @@ export function renderNavigationRail(view: View, options: RailRenderOptions): Ui
         estimatedRowHeight: TICK_ROW_HEIGHT,
         gap: TICK_ROW_GAP,
         version: listBaseVersion,
-        rowVersions: buildRowVersions(turns.length, visibleFrom, visibleTo, hoveredIndex),
+        rowVersions: buildRowVersions(turns.length, activeIndex, hoveredIndex),
         rowKey: (index) => turns[index]?.id ?? String(index),
         renderRow: (index) => {
           const turn = turns[index];

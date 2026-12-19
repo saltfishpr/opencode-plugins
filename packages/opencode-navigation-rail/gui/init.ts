@@ -158,39 +158,6 @@ export default plugin.defineWindow((ctx) => {
   let pointerInRail = false;
   let lastSessionId: string | undefined;
 
-  // Approximate viewport tracking: footer slots report assistant tails that enter the
-  // virtualized window. The highest visible footer bounds the last visible user prompt,
-  // while the top anchor bounds the first. Rescan when the session or top anchor changes.
-  let footerSessionId: string | undefined;
-  let visibleFooters = new Set<string>();
-  let footerNotify: TaskHandle | undefined;
-  let footerRescanTask: TaskHandle | undefined;
-  let footerRescanPending = false;
-
-  function scheduleFooterNotify(): void {
-    if (footerNotify !== undefined) return;
-    footerNotify = task.defer(() => {
-      footerNotify = undefined;
-      if (!task.signal.aborted) changed.Fire();
-    });
-  }
-
-  function requestFooterRescan(): void {
-    visibleFooters.clear();
-    if (footerRescanPending) return;
-    footerRescanPending = true;
-    footerRescanTask = task.defer(() => {
-      footerRescanTask = undefined;
-      footerRescanPending = false;
-      if (!task.signal.aborted) changed.Fire();
-    });
-  }
-
-  const activeMessageConn = Timeline.ActiveMessageChanged.Connect(() => {
-    if (lastSessionId === undefined) return;
-    requestFooterRescan();
-  });
-
   function resetTransientState(): void {
     hoveredIndex = -1;
     pointerInRail = false;
@@ -229,26 +196,6 @@ export default plugin.defineWindow((ctx) => {
   }
 
   ctx.AddSlot({
-    id: "navigation-rail-footer",
-    at: "session.message.footer",
-    render(_view, props) {
-      const sessionId = props.sessionId;
-      const messageId = props.messageId;
-      if (sessionId == null || sessionId === "" || messageId == null || messageId === "") return null;
-      if (lastSessionId !== undefined && sessionId !== lastSessionId) return null;
-      if (footerSessionId !== sessionId) {
-        footerSessionId = sessionId;
-        visibleFooters.clear();
-      }
-      if (!visibleFooters.has(messageId)) {
-        visibleFooters.add(messageId);
-        scheduleFooterNotify();
-      }
-      return null;
-    },
-  });
-
-  ctx.AddSlot({
     id: "navigation-rail",
     at: "window.overlay",
     order: 50,
@@ -263,9 +210,6 @@ export default plugin.defineWindow((ctx) => {
       if (sessionId !== lastSessionId) {
         resetTransientState();
         lastSessionId = sessionId;
-        footerSessionId = sessionId;
-        visibleFooters.clear();
-        requestFooterRescan();
       }
 
       const locale = I18n.Locale().id;
@@ -283,32 +227,6 @@ export default plugin.defineWindow((ctx) => {
 
       const activeMessage = Timeline.ActiveMessage();
       const activeIndex = activeMessage ? (indexByMessage.get(activeMessage) ?? -1) : -1;
-      const activeTurn = activeIndex >= 0 ? turns[activeIndex] : undefined;
-
-      let maxFooterIndex = -1;
-      let activeReplyVisible = false;
-      for (const footerMessageId of visibleFooters) {
-        const footerIndex = indexByMessage.get(footerMessageId);
-        if (footerIndex === undefined) continue;
-        if (footerIndex > maxFooterIndex) maxFooterIndex = footerIndex;
-        if (footerIndex === activeIndex) activeReplyVisible = true;
-      }
-
-      let visibleFrom = -1;
-      let visibleTo = -1;
-      if (activeIndex >= 0) {
-        if (activeTurn?.messageId === activeMessage) {
-          visibleFrom = activeIndex;
-        } else if (activeReplyVisible) {
-          visibleFrom = activeIndex + 1;
-        }
-      }
-      if (visibleFrom >= 0 && visibleFrom < turns.length) {
-        visibleTo = Math.min(turns.length - 1, Math.max(visibleFrom, maxFooterIndex + 1));
-      } else {
-        visibleFrom = -1;
-        visibleTo = -1;
-      }
 
       if (hoveredIndex >= turns.length) {
         hoveredIndex = -1;
@@ -324,8 +242,6 @@ export default plugin.defineWindow((ctx) => {
         sessionId,
         turnsVersion,
         activeIndex,
-        visibleFrom,
-        visibleTo,
         hoveredIndex,
         pointerInRail ? 1 : 0,
         pinRight,
@@ -341,8 +257,6 @@ export default plugin.defineWindow((ctx) => {
           turnsVersion,
           themeId,
           activeIndex,
-          visibleFrom,
-          visibleTo,
           hoveredIndex,
           pointerInRail,
           pinRight,
@@ -363,9 +277,6 @@ export default plugin.defineWindow((ctx) => {
   ctx.Disposing.Connect(() => {
     timelineConn.Disconnect();
     routedConn.Disconnect();
-    activeMessageConn.Disconnect();
     historyTask?.cancel();
-    footerNotify?.cancel();
-    footerRescanTask?.cancel();
   });
 });

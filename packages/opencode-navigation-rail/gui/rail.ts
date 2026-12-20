@@ -34,6 +34,7 @@ const TICK_ROW_BASE: UiBoxProps = Object.freeze({
   w: RAIL_TICK_WIDTH,
   h: TICK_ROW_HEIGHT,
   align: "center",
+  justify: "end",
   cursor: "pointer",
   role: "button",
 });
@@ -150,9 +151,10 @@ function renderTurnItem(
       onPress,
     },
     [
-      // Leading spacer keeps the tick right-anchored so the active tick and hover wave grow leftward.
-      tick.width < RAIL_TICK_WIDTH ? ui.box({ w: RAIL_TICK_WIDTH - tick.width, h: TICK_BAR_HEIGHT }) : null,
+      // Right-anchor the tick through the row's `justify` so the hover wave grows leftward
+      // without changing the row's child count across hover transitions.
       ui.box({
+        key: "tick",
         w: tick.width,
         h: TICK_BAR_HEIGHT,
         radius: 1,

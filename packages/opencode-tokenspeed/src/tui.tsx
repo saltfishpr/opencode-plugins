@@ -3,39 +3,42 @@ import { Plugin } from "@opencode/plugin/tui";
 import { Show } from "solid-js";
 import { createStore } from "solid-js/store";
 
-import { displayRate, SpeedTracker, type SpeedSnapshot } from "./speed";
+import { displayRate, SpeedMonitor, type SpeedSnapshot } from "./speed";
 
-// Feeds every server event through one tracker and publishes per-session
+// Feeds every server event through one monitor and publishes per-session
 // snapshots into a Solid store; slot renders read the store reactively.
 export default Plugin.define({
   id: "opencode-tokenspeed.tui",
   setup(context) {
-    const tracker = new SpeedTracker();
-    const [snapshots, setSnapshots] = createStore<Record<string, SpeedSnapshot>>({});
-    const record = (sessionID: string) => setSnapshots(sessionID, tracker.snapshot(sessionID));
+    const [snapshots, setSnapshots] = createStore<Record<string, SpeedSnapshot | undefined>>({});
+    const monitor = new SpeedMonitor({
+      schedule: (delayMs, run) => {
+        const timer = setTimeout(run, delayMs);
+        return () => clearTimeout(timer);
+      },
+      onChange: (_serverId, sessionID, snapshot) => {
+        setSnapshots(sessionID, snapshot.busy ? snapshot : undefined);
+      },
+    });
 
     const stop = context.data.listen(({ details }) => {
-      const sessionID = tracker.onEvent(details);
-      if (sessionID) record(sessionID);
+      monitor.ingest(details);
     });
-    const timer = setInterval(() => {
-      for (const sessionID of tracker.tick(Date.now())) record(sessionID);
-    }, 500);
-    // The footer shows the indicator for the whole turn, including steps that
-    // stream nothing yet, and hides it once the session goes idle.
-    const visible = (sessionID: string | undefined): SpeedSnapshot | undefined => {
-      const snap = sessionID ? snapshots[sessionID] : undefined;
-      return snap?.busy ? snap : undefined;
-    };
 
     const unregister = context.ui.slot({
       append: "prompt.footer.status",
-      render: (input) => <Show when={visible(input.sessionID)}>{(snap) => <text>{label(snap())}</text>}</Show>,
+      // The monitor publishes busy snapshots for the whole turn and clears them
+      // once the session goes idle, so the store only holds visible entries.
+      render: (input) => (
+        <Show when={input.sessionID ? snapshots[input.sessionID] : undefined}>
+          {(snap) => <text>{label(snap())}</text>}
+        </Show>
+      ),
     });
 
     return () => {
       stop();
-      clearInterval(timer);
+      monitor.dispose();
       unregister();
     };
   },

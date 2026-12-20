@@ -1,4 +1,4 @@
-import { displayRate, SpeedTracker, type SpeedSnapshot } from "../src/speed";
+import { displayRate, SpeedMonitor, type SpeedSnapshot } from "../src/speed";
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
@@ -13,9 +13,6 @@ const EVENT_PREFIXES = [
   "session.reasoning.delta",
   "session.tool.input.delta",
 ] as const;
-
-// `task.delay` expects seconds (0.5 s = 500 ms).
-const TICK_INTERVAL_SECONDS = 0.5;
 
 const INDICATOR_ROW_STYLE: UiBoxProps = Object.freeze({
   role: "status",
@@ -56,84 +53,45 @@ export default plugin.defineWindow((ctx) => {
   const Theme = ctx.GetService("Theme");
   const changed = ctx.CreateSignal();
 
-  const trackers = new Map<string, SpeedTracker>();
-  const snapshots = new Map<string, Map<string, SpeedSnapshot>>();
-  let routed = Sessions.Routed();
-  let tickHandle: TaskHandle | null = null;
+  let routed = Sessions.Routed() ?? null;
+  let lastRoutedKey: string | null = null;
+
+  const monitor = new SpeedMonitor({
+    schedule: (delayMs, run) => {
+      if (task.signal.aborted) return () => {};
+      let cancelled = false;
+      const handle = task.delay(delayMs / 1000, () => {
+        if (cancelled || task.signal.aborted) return;
+        cancelled = true;
+        run();
+      });
+      return () => {
+        if (cancelled) return;
+        cancelled = true;
+        handle.cancel();
+      };
+    },
+    onChange: (serverId, sessionId) => {
+      if (routed?.serverId === serverId && routed.id === sessionId) syncRouted();
+    },
+  });
 
   function routedSnapshot(): SpeedSnapshot | undefined {
-    return routed ? snapshots.get(routed.serverId)?.get(routed.id) : undefined;
+    return routed ? monitor.activeSnapshot(routed.id, routed.serverId) : undefined;
   }
 
-  function updateSnapshot(serverId: string, sessionId: string, next: SpeedSnapshot): void {
-    let sessions = snapshots.get(serverId);
-    const prev = sessions?.get(sessionId);
-    if (next.busy) {
-      if (!sessions) {
-        sessions = new Map();
-        snapshots.set(serverId, sessions);
-      }
-      sessions.set(sessionId, next);
-    } else {
-      sessions?.delete(sessionId);
-      if (sessions?.size === 0) snapshots.delete(serverId);
-    }
-    if (routed?.serverId !== serverId || routed.id !== sessionId) return;
-    const visibleChange = next.busy
-      ? !prev || Math.round(displayRate(prev)) !== Math.round(displayRate(next)) || prev.ttft !== next.ttft
-      : prev !== undefined;
-    if (visibleChange) changed.Fire();
-  }
-
-  function hasStreaming(): boolean {
-    for (const serverMap of snapshots.values()) {
-      for (const snap of serverMap.values()) {
-        if (snap.speed > 0) return true;
-      }
-    }
-    return false;
-  }
-
-  function scheduleTick(): void {
-    if (task.signal.aborted || tickHandle !== null) return;
-    tickHandle = task.delay(TICK_INTERVAL_SECONDS, () => {
-      tickHandle = null;
-      if (task.signal.aborted) return;
-      const now = Date.now();
-      for (const [serverId, tracker] of trackers) {
-        for (const sessionID of tracker.tick(now)) {
-          updateSnapshot(serverId, sessionID, tracker.snapshot(sessionID));
-        }
-      }
-      if (hasStreaming()) scheduleTick();
-    });
+  function syncRouted(): void {
+    const snap = routedSnapshot();
+    const key =
+      routed && snap ? JSON.stringify([routed.serverId, routed.id, Math.round(displayRate(snap)), snap.ttft]) : null;
+    if (key === lastRoutedKey) return;
+    lastRoutedKey = key;
+    changed.Fire();
   }
 
   function handleEvent(event: ServerEvent): void {
     if (task.signal.aborted) return;
-    const serverId = event.serverId || "local";
-    let tracker = trackers.get(serverId);
-    if (!tracker) {
-      tracker = new SpeedTracker();
-      trackers.set(serverId, tracker);
-    }
-    const sessionID = tracker.onEvent(event);
-    if (!sessionID) return;
-
-    const next = tracker.snapshot(sessionID);
-    if (next.speed > 0) scheduleTick();
-    updateSnapshot(serverId, sessionID, next);
-  }
-
-  function clearServerState(serverId: string): void {
-    const wasVisible = routed?.serverId === serverId && snapshots.get(serverId)?.has(routed.id);
-    trackers.delete(serverId);
-    snapshots.delete(serverId);
-    if (!hasStreaming() && tickHandle !== null) {
-      tickHandle.cancel();
-      tickHandle = null;
-    }
-    if (wasVisible) changed.Fire();
+    monitor.ingest(event, event.serverId || "local");
   }
 
   for (const prefix of EVENT_PREFIXES) {
@@ -141,9 +99,8 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function updateRoute(): void {
-    const previous = routedSnapshot();
     routed = Sessions.Routed() ?? null;
-    if (routedSnapshot() !== previous) changed.Fire();
+    syncRouted();
   }
 
   Sessions.RoutedChanged.Connect(() => updateRoute());
@@ -151,36 +108,30 @@ export default plugin.defineWindow((ctx) => {
   Server.Connected.Connect((connected) => {
     if (task.signal.aborted) return;
     updateRoute();
-    if (!connected) clearServerState(Servers.Current() ?? "local");
+    if (!connected) monitor.clearServer(Servers.Current() ?? "local");
   });
 
   Servers.Changed.Connect(() => {
     if (task.signal.aborted) return;
-    const listed = new Map<string, ServerInfo>();
+    const keep = new Set<string>();
     for (const server of Servers.List()) {
-      listed.set(server.key, server);
-    }
-    for (const serverId of trackers.keys()) {
-      const info = listed.get(serverId);
-      const health = Servers.Health(serverId);
+      const health = Servers.Health(server.key);
       if (
-        info === undefined ||
-        info.state === "stopped" ||
-        info.state === "failed" ||
-        info.state === "incompatible" ||
+        server.state === "stopped" ||
+        server.state === "failed" ||
+        server.state === "incompatible" ||
         health?.healthy === false ||
         health?.incompatible === true
       ) {
-        clearServerState(serverId);
+        continue;
       }
+      keep.add(server.key);
     }
+    monitor.pruneServers(keep);
   });
 
   ctx.Disposing.Connect(() => {
-    if (tickHandle !== null) {
-      tickHandle.cancel();
-      tickHandle = null;
-    }
+    monitor.dispose();
   });
 
   ctx.AddSlot({
@@ -197,7 +148,16 @@ export default plugin.defineWindow((ctx) => {
       const speedValue = rate > 0 ? String(rate) : "-";
       const ttftValue = snap.ttft != null && snap.ttft > 0 ? `${(snap.ttft / 1000).toFixed(1)}s` : "-";
       const localeId = I18n.Locale().id;
-      const version = `${routed.serverId}:${routed.id}:${speedValue}:${ttftValue}:${localeId}:${Theme.Current().id}:${view.dark}:${!!props.compact}`;
+      const version = JSON.stringify([
+        routed.serverId,
+        routed.id,
+        speedValue,
+        ttftValue,
+        localeId,
+        Theme.Current().id,
+        view.dark,
+        !!props.compact,
+      ]);
 
       return view.Memo("tokenspeed-indicator", version, () => {
         const title = I18n.T("title");

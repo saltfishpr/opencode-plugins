@@ -31,6 +31,7 @@ export default plugin.defineWindow((ctx) => {
   const Dialog = ctx.GetService("Dialog");
   const Sessions = ctx.GetService("Sessions");
   const Server = ctx.GetService("Server");
+  const Composer = ctx.GetService("Composer");
   const I18n = ctx.GetService("I18n");
   const Theme = ctx.GetService("Theme");
 
@@ -163,6 +164,13 @@ export default plugin.defineWindow((ctx) => {
     pointerInRail = false;
   }
 
+  // Desktop v2.6.0 exposes no settings-open query. On a root session the composer stays
+  // Active() while Delivery() turns null once Settings covers the timeline; both reads
+  // register the host dependency that changes with Settings, so the overlay re-renders.
+  function settingsOpen(): boolean {
+    return Composer.Active() && Composer.Delivery() == null;
+  }
+
   // Leaving a row keeps the last hovered index so the wave stays stable across row gaps;
   // leaving the whole rail clears it in handleRailHoverChange.
   function handleHoverChange(index: number): void {
@@ -201,7 +209,7 @@ export default plugin.defineWindow((ctx) => {
     order: 50,
     render(view, props) {
       const sessionId = props.sessionId;
-      if (sessionId == null || sessionId === "" || Layout.Narrow() || Dialog.AnyOpen()) {
+      if (sessionId == null || sessionId === "" || Layout.Narrow() || settingsOpen() || Dialog.AnyOpen()) {
         resetTransientState();
         lastSessionId = sessionId ?? undefined;
         return null;

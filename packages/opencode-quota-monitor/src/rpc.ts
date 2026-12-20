@@ -1,7 +1,11 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
 
-export const CACHE_TTL_MS = 60_000;
+export const FETCH_ERROR_REASONS = ["http", "timeout", "network"] as const;
+export type FetchErrorReason = (typeof FETCH_ERROR_REASONS)[number];
+export const UNAVAILABLE_REASONS = [...FETCH_ERROR_REASONS, "credential"] as const;
+export const QuotaUnavailableReasonSchema = z.enum(UNAVAILABLE_REASONS);
+export type QuotaUnavailableReason = z.infer<typeof QuotaUnavailableReasonSchema>;
 
 const QuotaWindowSchema = z.strictObject({
   label: z.string(),
@@ -20,7 +24,7 @@ const BalanceSchema = z.strictObject({
 
 const SubscriptionQuotaSchema = z.strictObject({
   mode: z.literal("subscription"),
-  windows: z.array(QuotaWindowSchema),
+  windows: z.array(QuotaWindowSchema).min(1),
 });
 
 const BalanceQuotaSchema = z.strictObject({
@@ -34,10 +38,18 @@ export const QuotaSnapshotSchema = z.discriminatedUnion("mode", [
   BalanceQuotaSchema.extend({ updatedAt: z.number() }),
 ]);
 
+export const QuotaReadOutputSchema = z.strictObject({
+  quota: QuotaSnapshotSchema.nullable(),
+  refreshAfterMs: z.number().int().min(1000).nullable(),
+});
+
 export type QuotaWindow = z.infer<typeof QuotaWindowSchema>;
 export type Balance = z.infer<typeof BalanceSchema>;
-export type QuotaData = z.infer<typeof SubscriptionQuotaSchema> | z.infer<typeof BalanceQuotaSchema>;
+export type SubscriptionQuota = z.infer<typeof SubscriptionQuotaSchema>;
+export type BalanceQuota = z.infer<typeof BalanceQuotaSchema>;
+export type QuotaData = SubscriptionQuota | BalanceQuota;
 export type QuotaSnapshot = z.infer<typeof QuotaSnapshotSchema>;
+export type QuotaReadOutput = z.infer<typeof QuotaReadOutputSchema>;
 
 export const Quota = Rpc.define({
   id: "opencode-quota-monitor",
@@ -47,10 +59,10 @@ export const Quota = Rpc.define({
       input: z.strictObject({
         providerID: z.string(),
       }),
-      output: QuotaSnapshotSchema.nullable(),
+      output: QuotaReadOutputSchema,
       errors: {
         unavailable: z.strictObject({
-          reason: z.string(),
+          reason: QuotaUnavailableReasonSchema,
         }),
       },
     },

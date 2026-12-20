@@ -1,30 +1,75 @@
 import type { Rpc } from "@opencode/plugin/rpc";
 
-import type { Quota } from "../src/rpc";
+import type { Quota, QuotaReadOutput } from "../src/rpc";
 
 const QUOTA_RPC_ID: (typeof Quota)["id"] = "opencode-quota-monitor";
 
 type QuotaRead = (typeof Quota)["methods"]["read"];
-type QuotaReadOutput = Rpc.Output<QuotaRead["output"]>;
 
 export type QuotaReadResult =
   | { readonly ok: true; readonly output: QuotaReadOutput }
-  | { readonly ok: false; readonly error: string; readonly type?: string };
+  | { readonly ok: false; readonly kind: "unsupported" }
+  | { readonly ok: false; readonly kind: "error"; readonly error: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isQuotaSnapshot(value: unknown): boolean {
+  if (value === null) return true;
+  if (!isRecord(value)) return false;
+  if (value.mode === "subscription") {
+    return Array.isArray(value.windows) && value.windows.length > 0;
+  }
+  if (value.mode === "balance") {
+    return Array.isArray(value.balances) && value.balances.length > 0;
+  }
+  return false;
+}
+
+function isQuotaReadOutput(value: unknown): value is QuotaReadOutput {
+  if (!isRecord(value)) return false;
+  const { quota, refreshAfterMs } = value;
+  const validRefresh =
+    refreshAfterMs === null ||
+    (typeof refreshAfterMs === "number" && Number.isInteger(refreshAfterMs) && refreshAfterMs >= 1000);
+  return isQuotaSnapshot(quota) && validRefresh;
+}
+
+function errorMessage(error: unknown): string {
+  if (isRecord(error) && typeof error.message === "string" && error.message !== "") {
+    return error.message;
+  }
+  return String(error);
+}
 
 export async function rpcReadQuota(
   Server: ServerService,
   input: Rpc.Input<QuotaRead["input"]>,
   options: ServerRequestOptions,
 ): Promise<QuotaReadResult> {
-  const res = await Server.RpcAsync(QUOTA_RPC_ID, "read", input, options);
+  let res: ServerResponse;
+  try {
+    res = await Server.RpcAsync(QUOTA_RPC_ID, "read", input, options);
+  } catch (error) {
+    return { ok: false, kind: "error", error: errorMessage(error) };
+  }
+
   if (!res.ok) {
-    const body = res.json as { message?: string; type?: string } | undefined;
+    const body = isRecord(res.json) ? res.json : undefined;
+    const type = typeof body?.type === "string" && body.type !== "" ? body.type : undefined;
+    if (type === "rpc.unavailable" || type === "rpc.method_not_found") {
+      return { ok: false, kind: "unsupported" };
+    }
     const error =
       res.error ||
       (typeof body?.message === "string" && body.message !== "" ? body.message : undefined) ||
       (res.status ? `HTTP ${res.status}` : "Request failed");
-    return { ok: false, error, type: body?.type };
+    return { ok: false, kind: "error", error };
   }
-  const body = res.json as { output?: QuotaReadOutput } | undefined;
-  return { ok: true, output: body?.output ?? null };
+
+  if (!isRecord(res.json) || !isQuotaReadOutput(res.json.output)) {
+    return { ok: false, kind: "error", error: "Invalid RPC response" };
+  }
+  return { ok: true, output: res.json.output };
 }

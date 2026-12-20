@@ -1,11 +1,10 @@
 import type { Balance, QuotaSnapshot, QuotaWindow } from "../src/rpc";
-import { rpcReadQuota, type QuotaReadResult } from "./rpc-client";
+import { rpcReadQuota } from "./rpc-client";
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
-const CACHE_TTL_MS = 60_000;
-const KNOWN_LABELS = new Set(["week", "month", "premium", "chat"]);
+const FAILURE_RETRY_DELAY_MS = 60_000;
 
 interface SelectionState {
   readonly window?: string;
@@ -48,13 +47,6 @@ const TOOLTIP_LINE_STYLES: Readonly<Record<TooltipLine["kind"], UiTextProps>> = 
   danger: Object.freeze({ ...TOOLTIP_TEXT_BASE, weight: "regular", color: "status-danger" }),
 });
 
-function failureMessage(error: unknown): string {
-  if (error !== null && typeof error === "object" && "message" in error && typeof error.message === "string") {
-    return error.message;
-  }
-  return String(error);
-}
-
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Servers = ctx.GetService("Servers");
@@ -96,34 +88,27 @@ export default plugin.defineWindow((ctx) => {
     if (task.signal.aborted || busy || seq !== requestSeq) return;
     timerHandle = null;
     busy = true;
-    let res: QuotaReadResult;
-    try {
-      const opts: ServerRequestOptions = { server: target.server };
-      if (target.directory) opts.directory = target.directory;
-      res = await rpcReadQuota(Server, { providerID: target.providerID }, opts);
-    } catch (error) {
-      res = { ok: false, error: failureMessage(error) };
-    }
+    const opts: ServerRequestOptions = { server: target.server };
+    if (target.directory) opts.directory = target.directory;
+    const res = await rpcReadQuota(Server, { providerID: target.providerID }, opts);
     if (task.signal.aborted || seq !== requestSeq) return;
     busy = false;
 
     const previousSnapshot = snapshot;
     const previousFailure = failed;
-    let delayMs: number | undefined = CACHE_TTL_MS;
+    let delayMs: number | undefined;
     if (res.ok) {
-      snapshot = res.output;
+      snapshot = res.output.quota;
       failed = undefined;
-      const age = snapshot ? Date.now() - snapshot.updatedAt : 0;
-      if (age >= 0 && age < CACHE_TTL_MS) {
-        delayMs = Math.max(1000, CACHE_TTL_MS - age);
-      }
-    } else if (res.type === "rpc.unavailable" || res.type === "rpc.method_not_found") {
+      delayMs = res.output.refreshAfterMs ?? undefined;
+    } else if (res.kind === "unsupported") {
       snapshot = null;
       failed = undefined;
       delayMs = undefined;
     } else {
       // Keep the last successful snapshot so a transient failure only marks the value as stale.
       failed = res.error;
+      delayMs = FAILURE_RETRY_DELAY_MS;
     }
     if (previousSnapshot !== snapshot || previousFailure !== failed) changed.Fire();
     if (delayMs !== undefined) timerHandle = task.delay(delayMs / 1000, fetchQuota, target, seq);
@@ -145,10 +130,6 @@ export default plugin.defineWindow((ctx) => {
   function pickBalance(quota: QuotaSnapshot | null, selection: SelectionState): Balance | undefined {
     if (quota?.mode !== "balance" || quota.balances.length === 0) return undefined;
     return quota.balances.find((item) => item.currency === selection.currency) ?? quota.balances[0];
-  }
-
-  function localizeWindowLabel(label: string): string {
-    return KNOWN_LABELS.has(label) ? I18n.T(label) : label;
   }
 
   function formatBalance(balance: Balance): string {
@@ -236,14 +217,14 @@ export default plugin.defineWindow((ctx) => {
       const visibleBalance = pickBalance(snapshot, selection);
 
       let displayText = "";
-      if (!snapshot) {
-        displayText = failed ? "!" : "";
-      } else if (snapshot.mode === "balance") {
-        displayText = visibleBalance ? formatBalance(visibleBalance) : "";
-      } else if (visibleWindow) {
+      if (snapshot?.mode === "balance" && visibleBalance) {
+        displayText = formatBalance(visibleBalance);
+      } else if (snapshot?.mode === "subscription" && visibleWindow) {
         // Floor before passing to `I18n.Number(..., { style: "percent" })` so 99.6% never rounds up to 100%.
         const percentText = I18n.Number(Math.floor(visibleWindow.remaining) / 100, { style: "percent" });
-        displayText = `${localizeWindowLabel(visibleWindow.label)} ${percentText}`;
+        displayText = `${I18n.T(visibleWindow.label)} ${percentText}`;
+      } else if (failed) {
+        displayText = "!";
       }
       if (!displayText) return null;
 
@@ -264,7 +245,7 @@ export default plugin.defineWindow((ctx) => {
 
       return view.Memo("quota-indicator", memoVersion, () => {
         const lines: TooltipLine[] = [];
-        if (snapshot) {
+        if (snapshot && (visibleWindow || visibleBalance)) {
           lines.push({ text: I18n.T(snapshot.mode === "balance" ? "balance" : "remaining"), kind: "title" });
           lines.push({ text: displayText, kind: "muted" });
           if (visibleWindow?.resetsAt !== undefined) {

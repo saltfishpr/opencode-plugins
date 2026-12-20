@@ -1,5 +1,7 @@
-import type { Balance, QuotaWindow } from "./rpc";
-import type { Provider } from "./types";
+import type { Credential } from "@opencode/plugin";
+
+import type { Balance, BalanceQuota, QuotaWindow, SubscriptionQuota } from "./rpc";
+import type { BalanceProvider, Provider, SubscriptionProvider, UsageRequest } from "./types";
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -17,8 +19,17 @@ function window(label: string, remaining: unknown, reset: unknown): QuotaWindow[
   ];
 }
 
-const openai: Provider = {
+function subscription(windows: QuotaWindow[]): SubscriptionQuota | undefined {
+  return windows.length > 0 ? { mode: "subscription", windows } : undefined;
+}
+
+function balance(balances: Balance[]): BalanceQuota | undefined {
+  return balances.length > 0 ? { mode: "balance", balances } : undefined;
+}
+
+const openai: SubscriptionProvider = {
   id: "openai",
+  mode: "subscription",
   request(credential) {
     // Token-sharing grants target api.openai.com and cannot read the Codex usage API.
     if (
@@ -49,14 +60,15 @@ const openai: Provider = {
             item.reset_at,
           );
         });
-        return { mode: "subscription", windows };
+        return subscription(windows);
       },
     };
   },
 };
 
-const anthropic: Provider = {
+const anthropic: SubscriptionProvider = {
   id: "anthropic",
+  mode: "subscription",
   request(credential) {
     if (credential.type !== "oauth" || !credential.access) return;
     return {
@@ -75,14 +87,15 @@ const anthropic: Provider = {
             item.resets_at,
           );
         });
-        return { mode: "subscription", windows };
+        return subscription(windows);
       },
     };
   },
 };
 
-const copilot: Provider = {
+const copilot: SubscriptionProvider = {
   id: "github-copilot",
+  mode: "subscription",
   request(credential) {
     // Enterprise hosts need their own API routing; never send those credentials to github.com.
     if (credential.metadata?.enterpriseUrl || credential.metadata?.enterpriseURL) return;
@@ -110,16 +123,17 @@ const copilot: Provider = {
           if (item.unlimited !== false || typeof item.entitlement !== "number" || item.entitlement <= 0) return [];
           return window(label, item.percent_remaining, usage.quota_reset_date);
         });
-        return { mode: "subscription", windows };
+        return subscription(windows);
       },
     };
   },
 };
 
-const deepseek: Provider = {
+const deepseek: BalanceProvider = {
   id: "deepseek",
+  mode: "balance",
   request(credential) {
-    if (credential.type !== "key" || !credential.key) return;
+    if (!credential.key) return;
     return {
       url: "https://api.deepseek.com/user/balance",
       headers: { Authorization: `Bearer ${credential.key}` },
@@ -136,15 +150,15 @@ const deepseek: Provider = {
           if (!Number.isFinite(remaining)) continue;
           balances.push({ remaining, currency });
         }
-        if (!balances.length) return;
-        return { mode: "balance", balances };
+        return balance(balances);
       },
     };
   },
 };
 
-const opencodeGo: Provider = {
+const opencodeGo: SubscriptionProvider = {
   id: "opencode-go",
+  mode: "subscription",
   // The Go plan is part of the OpenCode Console account, not a separate integration.
   integrationID: "opencode",
   request(credential) {
@@ -175,11 +189,21 @@ const opencodeGo: Provider = {
           if (!Number.isFinite(limit) || limit <= 0 || !Number.isFinite(used) || used < 0) return [];
           return window(label, (1 - used / limit) * 100, item.resetsAt);
         });
-        if (!windows.length) return;
-        return { mode: "subscription", windows };
+        return subscription(windows);
       },
     };
   },
 };
 
-export const providers: readonly Provider[] = [openai, anthropic, copilot, deepseek, opencodeGo];
+const providers: readonly Provider[] = [openai, anthropic, copilot, deepseek, opencodeGo];
+
+export function findProvider(providerID: string): Provider | undefined {
+  return providers.find((item) => item.id === providerID);
+}
+
+export function resolveUsageRequest(provider: Provider, credential: Credential.Value): UsageRequest | undefined {
+  if (provider.mode === "balance") {
+    return credential.type === "key" ? provider.request(credential) : undefined;
+  }
+  return provider.request(credential);
+}

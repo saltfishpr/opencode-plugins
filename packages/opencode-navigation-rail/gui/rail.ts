@@ -12,7 +12,6 @@ const RAIL_TICK_WIDTH = 40;
 const RAIL_WIDTH = RAIL_TICK_WIDTH + RAIL_PADDING_X * 2;
 const TICK_BAR_HEIGHT = 2;
 const TICK_BAR_MIN_WIDTH = 12;
-const TICK_ACTIVE_WIDTH = 24;
 const TICK_WAVE_STEP = 8;
 const TICK_WAVE_MAX_DISTANCE = 4;
 const TICK_OPACITY_EMPHASIZED = 0.9;
@@ -108,9 +107,7 @@ function tickState(index: number, activeIndex: number, hoveredIndex: number): Ti
   const distance = hasHover ? Math.min(TICK_WAVE_MAX_DISTANCE, Math.abs(index - hoveredIndex)) : TICK_WAVE_MAX_DISTANCE;
   const width = hasHover
     ? Math.max(TICK_BAR_MIN_WIDTH, RAIL_TICK_WIDTH - distance * TICK_WAVE_STEP)
-    : isActive
-      ? TICK_ACTIVE_WIDTH
-      : TICK_BAR_MIN_WIDTH;
+    : TICK_BAR_MIN_WIDTH;
   const emphasized = hasHover ? distance === 0 : isActive;
   return {
     width,

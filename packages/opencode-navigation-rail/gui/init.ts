@@ -1,5 +1,5 @@
-import { renderNavigationRail } from "./rail";
-import { buildRailTurns, createRailTurnMessagesBuilder, mergeRailTurns, type RailTurn, type RailTurns } from "./turns";
+import { renderNavigationRail, type RailLabels, type RailNavAction } from "./rail";
+import { createTurnStore } from "./turn-store";
 
 const plugin = require("@opencode/plugin");
 
@@ -9,155 +9,21 @@ const BASE_PANE_INSET_RIGHT = 8;
 const SIDE_PANEL_INSET_RIGHT = 16;
 const RAIL_OFFSET_X = 16;
 const MIN_TURNS = 7;
-const HISTORY_PAGE_LIMIT = 200;
-// Safety bound for unusually long sessions: 200 pages * 200 messages = 40,000 messages.
-const HISTORY_MAX_PAGES = 200;
-const HISTORY_TIMEOUT_SECONDS = 60;
-
-interface HistoryState {
-  readonly sessionId: string;
-  readonly locale: string;
-  readonly status: "loading" | "ready" | "error";
-  readonly turns?: RailTurns;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 export default plugin.defineWindow((ctx) => {
   const Timeline = ctx.GetService("Timeline");
   const Layout = ctx.GetService("Layout");
   const Dialog = ctx.GetService("Dialog");
-  const Sessions = ctx.GetService("Sessions");
-  const Server = ctx.GetService("Server");
   const Composer = ctx.GetService("Composer");
   const I18n = ctx.GetService("I18n");
   const Theme = ctx.GetService("Theme");
 
   const changed = ctx.CreateSignal<[]>();
-  let cachedTurns: (RailTurns & { sessionId: string; locale: string; historyKey: string }) | undefined;
-  let turnsVersion = 0;
-  let history: HistoryState | undefined;
-  let historySeq = 0;
-  let historyReadyVersion = 0;
-  let historyTask: TaskHandle | undefined;
-
-  function invalidateTurns(): void {
-    if (cachedTurns === undefined) return;
-    cachedTurns = undefined;
-    changed.Fire();
-  }
-
-  const timelineConn = Timeline.Changed.Connect(invalidateTurns);
-  const routedConn = Sessions.RoutedChanged.Connect(invalidateTurns);
-
-  function startHistoryLoad(sessionId: string, locale: string): void {
-    const seq = ++historySeq;
-    historyTask?.cancel();
-    history = { sessionId, locale, status: "loading" };
-    historyTask = task.defer(() => {
-      if (task.signal.aborted || seq !== historySeq) return;
-      historyTask = task.spawn(async () => {
-        await loadHistory(sessionId, locale, seq);
-      });
-    });
-  }
-
-  function finishHistoryError(sessionId: string, locale: string, seq: number): void {
-    if (task.signal.aborted || seq !== historySeq) return;
-    history = { sessionId, locale, status: "error" };
-    historyReadyVersion++;
-    cachedTurns = undefined;
-    changed.Fire();
-  }
-
-  async function loadHistory(sessionId: string, locale: string, seq: number): Promise<void> {
-    const builder = createRailTurnMessagesBuilder(I18n.T("turn.emptyPrompt"));
-    const encodedSession = Server.EncodeUri(sessionId);
-    let path = `/api/session/${encodedSession}/message?limit=${HISTORY_PAGE_LIMIT}&order=asc`;
-    let pagesLoaded = 0;
-
-    while (pagesLoaded < HISTORY_MAX_PAGES) {
-      const res = await Server.RequestAsync("GET", path, undefined, { timeout: HISTORY_TIMEOUT_SECONDS });
-      if (task.signal.aborted || seq !== historySeq) return;
-      if (!res.ok || !isRecord(res.json) || !Array.isArray(res.json.data)) {
-        finishHistoryError(sessionId, locale, seq);
-        return;
-      }
-
-      for (const item of res.json.data) builder.add(item);
-      pagesLoaded++;
-
-      const cursor = isRecord(res.json.cursor) ? res.json.cursor.next : undefined;
-      if (typeof cursor !== "string" || cursor === "") break;
-      path = `/api/session/${encodedSession}/message?limit=${HISTORY_PAGE_LIMIT}&cursor=${Server.EncodeUri(cursor)}`;
-    }
-
-    if (task.signal.aborted || seq !== historySeq) return;
-    history = { sessionId, locale, status: "ready", turns: builder.build() };
-    historyReadyVersion++;
-    cachedTurns = undefined;
-    changed.Fire();
-  }
-
-  function ensureHistory(sessionId: string, locale: string): HistoryState {
-    const current = history;
-    if (
-      current !== undefined &&
-      current.sessionId === sessionId &&
-      (current.status !== "ready" || current.locale === locale)
-    ) {
-      return current;
-    }
-    startHistoryLoad(sessionId, locale);
-    return history as HistoryState;
-  }
-
-  function readTurns(sessionId: string): RailTurns {
-    const locale = I18n.Locale().id;
-    const historyKey = history?.sessionId === sessionId ? `${history.status}:${historyReadyVersion}` : "";
-    if (
-      cachedTurns?.sessionId !== sessionId ||
-      cachedTurns.locale !== locale ||
-      cachedTurns.historyKey !== historyKey
-    ) {
-      const live = buildRailTurns(Timeline.Turns(sessionId), I18n.T("turn.emptyPrompt"));
-      const merged =
-        history?.sessionId === sessionId && history.status === "ready" && history.turns !== undefined
-          ? mergeRailTurns(history.turns, live)
-          : live;
-      cachedTurns = { sessionId, locale, historyKey, ...merged };
-      turnsVersion++;
-    }
-    return cachedTurns;
-  }
-
-  function jumpToTurn(sessionId: string, turn: RailTurn): void {
-    Timeline.ScrollToMessage(sessionId, turn.messageId);
-  }
-
-  function stepTurn(sessionId: string, direction: -1 | 1): void {
-    const { turns, indexByMessage } = readTurns(sessionId);
-    if (turns.length === 0) return;
-    const activeMessage = Timeline.ActiveMessage();
-    const currentIndex = activeMessage ? (indexByMessage.get(activeMessage) ?? -1) : -1;
-
-    const targetIndex =
-      currentIndex < 0
-        ? direction < 0
-          ? turns.length - 1
-          : 0
-        : Math.max(0, Math.min(turns.length - 1, currentIndex + direction));
-    const target = turns[targetIndex];
-    if (target !== undefined) {
-      jumpToTurn(sessionId, target);
-    }
-  }
+  const store = createTurnStore(ctx, () => changed.Fire());
 
   let hoveredIndex = -1;
   let pointerInRail = false;
-  let lastSessionId: string | undefined;
+  let lastSessionKey: string | undefined;
 
   function resetTransientState(): void {
     hoveredIndex = -1;
@@ -183,9 +49,7 @@ export default plugin.defineWindow((ctx) => {
       hoveredIndex = index;
       dirty = true;
     }
-    if (dirty) {
-      changed.Fire();
-    }
+    if (dirty) changed.Fire();
   }
 
   function handleRailHoverChange(entered: boolean): void {
@@ -198,8 +62,35 @@ export default plugin.defineWindow((ctx) => {
       hoveredIndex = -1;
       dirty = true;
     }
-    if (dirty) {
-      changed.Fire();
+    if (dirty) changed.Fire();
+  }
+
+  function handleNavigate(sessionId: string, action: RailNavAction): void {
+    if (action.kind === "jump") {
+      Timeline.ScrollToMessage(sessionId, action.turn.messageId);
+      return;
+    }
+    const data = store.current(sessionId);
+    if (data === undefined || data.turns.length === 0) return;
+
+    const { turns, indexByMessage } = data;
+    let targetIndex: number;
+    if (action.kind === "edge") {
+      targetIndex = action.to === "first" ? 0 : turns.length - 1;
+    } else {
+      const activeMessage = Timeline.ActiveMessage();
+      const currentIndex = activeMessage ? (indexByMessage.get(activeMessage) ?? -1) : -1;
+      targetIndex =
+        currentIndex < 0
+          ? action.direction < 0
+            ? turns.length - 1
+            : 0
+          : Math.max(0, Math.min(turns.length - 1, currentIndex + action.direction));
+    }
+
+    const target = turns[targetIndex];
+    if (target !== undefined) {
+      Timeline.ScrollToMessage(sessionId, target.messageId);
     }
   }
 
@@ -209,82 +100,81 @@ export default plugin.defineWindow((ctx) => {
     order: 50,
     render(view, props) {
       const sessionId = props.sessionId;
-      if (sessionId == null || sessionId === "" || Layout.Narrow() || settingsOpen() || Dialog.AnyOpen()) {
+      const server = props.server || undefined;
+      const sessionKey = `${server ?? ""}\0${sessionId ?? ""}`;
+
+      if (sessionId == null || sessionId === "") {
+        store.leave();
         resetTransientState();
-        lastSessionId = sessionId ?? undefined;
+        lastSessionKey = undefined;
         return null;
       }
 
-      if (sessionId !== lastSessionId) {
+      if (Layout.Narrow() || settingsOpen() || Dialog.AnyOpen()) {
         resetTransientState();
-        lastSessionId = sessionId;
+        lastSessionKey = sessionKey;
+        return null;
       }
 
-      const locale = I18n.Locale().id;
-      const currentHistory = ensureHistory(sessionId, locale);
-      if (currentHistory.status === "loading") {
+      if (sessionKey !== lastSessionKey) {
+        resetTransientState();
+        lastSessionKey = sessionKey;
+      }
+
+      const snapshot = store.sync(sessionId, server);
+      if (snapshot.status === "loading") {
         resetTransientState();
         return null;
       }
 
-      const { turns, indexByMessage } = readTurns(sessionId);
-      if (turns.length < MIN_TURNS) {
+      const { turns: railTurns, version } = snapshot;
+      if (railTurns.turns.length < MIN_TURNS) {
         resetTransientState();
         return null;
       }
 
       const activeMessage = Timeline.ActiveMessage();
-      const activeIndex = activeMessage ? (indexByMessage.get(activeMessage) ?? -1) : -1;
+      const activeIndex = activeMessage ? (railTurns.indexByMessage.get(activeMessage) ?? -1) : -1;
+      const effectiveHoveredIndex = pointerInRail && hoveredIndex < railTurns.turns.length ? hoveredIndex : -1;
 
-      if (hoveredIndex >= turns.length) {
-        hoveredIndex = -1;
-      }
-
+      const localeId = I18n.Locale().id;
+      const labels: RailLabels = {
+        rail: I18n.T("rail.label"),
+        emptyPrompt: I18n.T("turn.emptyPrompt"),
+      };
       const paneInsetRight = Layout.RegionOpen(sessionId)
         ? Layout.SideWidth() + SIDE_PANEL_INSET_RIGHT
         : BASE_PANE_INSET_RIGHT;
       const pinRight = paneInsetRight + RAIL_OFFSET_X;
       const themeId = Theme.Current().id;
+      const darkFlag = view.dark ? 1 : 0;
 
-      const memoVersion = [
-        sessionId,
-        turnsVersion,
-        activeIndex,
-        hoveredIndex,
-        pointerInRail ? 1 : 0,
-        pinRight,
-        I18n.Locale().id,
-        themeId,
-        view.dark ? 1 : 0,
-      ].join("|");
+      const previewBaseVersion = `${themeId}|${darkFlag}`;
+      const listBaseVersion = `${sessionKey}|${version}|${localeId}|${previewBaseVersion}`;
+      const listVersion = `${listBaseVersion}|${activeIndex}|${effectiveHoveredIndex}|${pointerInRail ? 1 : 0}`;
+      const memoVersion = `${listVersion}|${pinRight}`;
 
       return view.Memo("navigation-rail-overlay", memoVersion, () =>
         renderNavigationRail(view, {
-          sessionId,
-          turns,
-          turnsVersion,
-          themeId,
+          sessionKey,
+          turns: railTurns.turns,
+          listVersion,
+          listBaseVersion,
+          previewVersion: previewBaseVersion,
           activeIndex,
-          hoveredIndex,
+          hoveredIndex: effectiveHoveredIndex,
           pointerInRail,
           pinRight,
-          i18n: I18n,
+          labels,
           onHoverChange: handleHoverChange,
           onRailHoverChange: handleRailHoverChange,
-          onJump(turn) {
-            jumpToTurn(sessionId, turn);
-          },
-          onStepTurn(direction) {
-            stepTurn(sessionId, direction);
-          },
+          onNavigate: (action) => handleNavigate(sessionId, action),
         }),
       );
     },
   });
 
   ctx.Disposing.Connect(() => {
-    timelineConn.Disconnect();
-    routedConn.Disconnect();
-    historyTask?.cancel();
+    store.dispose();
   });
 });

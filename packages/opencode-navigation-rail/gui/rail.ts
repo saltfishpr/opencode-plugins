@@ -21,6 +21,7 @@ const TICK_ROW_GAP = 1;
 
 const RAIL_CONTAINER_BASE: UiFrameProps = Object.freeze({
   direction: "col",
+  w: RAIL_WIDTH,
   minH: 0,
   maxH: RAIL_MAX_HEIGHT,
   shrink: true,
@@ -62,20 +63,30 @@ const PREVIEW_REPLY_TEXT: UiTextProps = Object.freeze({
   maxLines: 3,
 });
 
+export type RailNavAction =
+  | { readonly kind: "jump"; readonly turn: RailTurn }
+  | { readonly kind: "step"; readonly direction: -1 | 1 }
+  | { readonly kind: "edge"; readonly to: "first" | "last" };
+
+export interface RailLabels {
+  readonly rail: string;
+  readonly emptyPrompt: string;
+}
+
 export interface RailRenderOptions {
-  readonly sessionId: string;
+  readonly sessionKey: string;
   readonly turns: readonly RailTurn[];
-  readonly turnsVersion: number;
-  readonly themeId: string;
+  readonly listVersion: string;
+  readonly listBaseVersion: string;
+  readonly previewVersion: string;
   readonly activeIndex: number;
   readonly hoveredIndex: number;
   readonly pointerInRail: boolean;
   readonly pinRight: number;
-  readonly i18n: I18nService;
+  readonly labels: RailLabels;
   readonly onHoverChange: (index: number) => void;
   readonly onRailHoverChange: (entered: boolean) => void;
-  readonly onJump: (turn: RailTurn) => void;
-  readonly onStepTurn: (direction: -1 | 1) => void;
+  readonly onNavigate: (action: RailNavAction) => void;
 }
 
 // The host wraps text at whitespace and CJK boundaries but lets long Latin tokens run past the
@@ -86,11 +97,11 @@ function addSoftBreaks(text: string): string {
   return text.replace(PREVIEW_BREAK_CHUNK, "$&\u200B");
 }
 
-function renderPreviewContent(turn: RailTurn): UiNode {
-  const children: UiNode[] = [ui.text(addSoftBreaks(turn.prompt), PREVIEW_PROMPT)];
+function renderPreviewContent(promptText: string, reply: string | undefined): UiNode {
+  const children: UiNode[] = [ui.text(addSoftBreaks(promptText), PREVIEW_PROMPT)];
 
-  if (turn.reply !== undefined && turn.reply !== "") {
-    children.push(ui.text(addSoftBreaks(turn.reply), PREVIEW_REPLY_TEXT));
+  if (reply !== undefined && reply !== "") {
+    children.push(ui.text(addSoftBreaks(reply), PREVIEW_REPLY_TEXT));
   }
 
   return ui.col(PREVIEW_BOX, children);
@@ -113,7 +124,7 @@ function tickState(index: number, activeIndex: number, hoveredIndex: number): Ti
   return {
     width,
     opacity: emphasized ? TICK_OPACITY_EMPHASIZED : TICK_OPACITY_DIM,
-    version: distance * 4 + (isActive ? 2 : 0) + (hasHover ? 1 : 0),
+    version: width * 2 + (emphasized ? 1 : 0),
   };
 }
 
@@ -125,20 +136,15 @@ function buildRowVersions(count: number, activeIndex: number, hoveredIndex: numb
   return versions;
 }
 
-function renderTurnItem(
-  view: View,
-  turn: RailTurn,
-  index: number,
-  previewBaseVersion: string,
-  options: RailRenderOptions,
-): UiNode {
-  const { activeIndex, hoveredIndex, onHoverChange, onJump } = options;
+function renderTurnItem(view: View, turn: RailTurn, index: number, options: RailRenderOptions): UiNode {
+  const { activeIndex, hoveredIndex, previewVersion, labels, onHoverChange, onNavigate } = options;
+  const promptText = turn.prompt || labels.emptyPrompt;
   const onHover = view.Handler((ev) => {
     if (ev.entered === true) onHoverChange(index);
   });
 
   const onPress = view.Handler(() => {
-    onJump(turn);
+    onNavigate({ kind: "jump", turn });
   });
 
   const tick = tickState(index, activeIndex, hoveredIndex);
@@ -146,7 +152,7 @@ function renderTurnItem(
     TICK_ROW_BASE,
     {
       key: `turn-${turn.id}`,
-      label: `#${turn.index} ${turn.prompt}`,
+      label: `#${turn.index} ${promptText}`,
       onHover,
       onPress,
     },
@@ -164,9 +170,12 @@ function renderTurnItem(
     ],
   );
 
-  // Memoize preview content independently of `activeIndex` and `hoveredIndex` so highlight updates never re-format tooltip cards.
-  const previewVersion = `${previewBaseVersion}|${turn.prompt.length}:${turn.prompt}|${turn.reply ?? ""}`;
-  const preview = view.Memo(`turn-preview-${turn.id}`, previewVersion, () => renderPreviewContent(turn));
+  // Memoize preview content independently of `activeIndex`, `hoveredIndex`, and global list version
+  // so streaming updates only rebuild changed turns and locale changes only rebuild empty prompts.
+  const itemPreviewVersion = `${previewVersion}|${promptText.length}:${promptText}|${turn.reply ?? ""}`;
+  const preview = view.Memo(`turn-preview-${turn.id}`, itemPreviewVersion, () =>
+    renderPreviewContent(promptText, turn.reply),
+  );
 
   return ui.tooltip(
     {
@@ -187,33 +196,29 @@ function renderTurnItem(
  */
 export function renderNavigationRail(view: View, options: RailRenderOptions): UiNode {
   const {
-    sessionId,
+    sessionKey,
     turns,
-    turnsVersion,
-    themeId,
+    listVersion,
+    listBaseVersion,
     activeIndex,
     hoveredIndex,
     pointerInRail,
     pinRight,
-    i18n,
+    labels,
     onRailHoverChange,
-    onJump,
-    onStepTurn,
+    onNavigate,
   } = options;
 
-  const previewBaseVersion = `${themeId}|${view.dark ? 1 : 0}`;
-  const listBaseVersion = `${sessionId}|${turnsVersion}|${i18n.Locale().id}|${previewBaseVersion}`;
-  const turnsListVersion = `${listBaseVersion}|${activeIndex}|${hoveredIndex}|${pointerInRail ? 1 : 0}`;
   const contentHeight = turns.length > 0 ? turns.length * TICK_ROW_HEIGHT + (turns.length - 1) * TICK_ROW_GAP : 0;
   const listHeight = Math.min(contentHeight, RAIL_MAX_LIST_HEIGHT);
   const scrollToIndex = !pointerInRail && activeIndex >= 0 ? activeIndex : undefined;
 
   // Wrap `ui.virtualList` in a container so `view.Memo` does not overwrite the list's key
   // (preserving per-session scrollToIndex tracking in the host).
-  const turnsList = view.Memo("rail-turns-scroll", turnsListVersion, () =>
+  const turnsList = view.Memo("rail-turns-scroll", listVersion, () =>
     ui.col({ w: "full", minH: 0, shrink: true }, [
       ui.virtualList({
-        key: `rail-turns-vlist-${sessionId}`,
+        key: `rail-turns-vlist-${sessionKey}`,
         w: "full",
         h: listHeight,
         minH: 0,
@@ -227,7 +232,7 @@ export function renderNavigationRail(view: View, options: RailRenderOptions): Ui
         renderRow: (index) => {
           const turn = turns[index];
           if (turn === undefined) return ui.box({ w: "full", h: TICK_ROW_HEIGHT });
-          return renderTurnItem(view, turn, index, previewBaseVersion, options);
+          return renderTurnItem(view, turn, index, options);
         },
         scrollToIndex,
       }),
@@ -239,20 +244,17 @@ export function renderNavigationRail(view: View, options: RailRenderOptions): Ui
     RAIL_CONTAINER_BASE,
     {
       key: "nav-rail-card",
-      w: RAIL_WIDTH,
-      label: i18n.T("rail.label"),
+      label: labels.rail,
       keys: ["ArrowUp", "ArrowDown", "Home", "End"],
       onKey: view.Handler((ev) => {
         if (ev.keyName === "ArrowUp") {
-          onStepTurn(-1);
+          onNavigate({ kind: "step", direction: -1 });
         } else if (ev.keyName === "ArrowDown") {
-          onStepTurn(1);
+          onNavigate({ kind: "step", direction: 1 });
         } else if (ev.keyName === "Home") {
-          const first = turns[0];
-          if (first !== undefined) onJump(first);
+          onNavigate({ kind: "edge", to: "first" });
         } else if (ev.keyName === "End") {
-          const last = turns[turns.length - 1];
-          if (last !== undefined) onJump(last);
+          onNavigate({ kind: "edge", to: "last" });
         }
       }),
       onHover: view.Handler((ev) => {

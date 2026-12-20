@@ -109,6 +109,8 @@ export function createPrefs(Store: StoreService): Prefs {
     onHiddenChanged: (cb) => hiddenStore.Changed.Connect(() => cb()),
     forgetProject(key) {
       setHidden(key, false);
+      const current = navigation();
+      if (!(key in current.expanded) && !(key in current.limits)) return;
       updateNavigation((draft) => {
         delete draft.expanded[key];
         delete draft.limits[key];

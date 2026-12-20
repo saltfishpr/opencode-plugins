@@ -1,35 +1,13 @@
-import type { Actions } from "./actions";
-import { pathKey, sessionActivityTime, type ProjectGroup } from "./model";
-import type { Navigator, Row, Scope } from "./navigator";
-import type { Prefs } from "./prefs";
-import type { SessionStatusReader } from "./session-status";
-import { isServerReady, resolveCurrentSession } from "./session-store";
-import type { BranchItem, BranchReader } from "./vcs-branch";
+import { ageBucket, pathKey, sessionActivityTime } from "./model";
+import type { NavigatorController, Row, Scope } from "./navigator";
 
 const ui = require("@opencode/ui");
-
-/** Per-window mutable view state kept outside `view.Memo` keys so scrolling never invalidates the memo. */
-export type NavigatorViewState = {
-  visibleRange?: { readonly first: number; readonly last: number };
-};
 
 export type NavigatorViewDeps = {
   /** The plugin's id; its own icons are named `<id>:<name>`. */
   readonly pluginId: string;
-  readonly nav: Navigator;
-  readonly prefs: Prefs;
-  readonly actions: Actions;
-  readonly status: SessionStatusReader;
-  readonly branches: BranchReader;
-  readonly viewState: NavigatorViewState;
-  readonly Sessions: SessionsService;
+  readonly controller: NavigatorController;
   readonly I18n: I18nService;
-  readonly Servers: ServersService;
-  readonly Theme: ThemeService;
-  /** Wall clock the relative times are measured against; it advances once a minute while open. */
-  readonly now: number;
-  /** Changes whenever the plugin's state does. */
-  readonly version: number;
 };
 
 type SessionRow = Extract<Row, { kind: "session" }>;
@@ -44,8 +22,6 @@ const HINTS = [
   { keys: ["Esc"], label: "closeHint" },
 ];
 const SKELETON = [0, 1, 2, 3];
-const INITIAL_PREFETCH_ROWS = 30;
-const PREFETCH_MARGIN = 5;
 
 const BODY = Object.freeze({ w: "full", grow: 1, shrink: true, minH: 0, px: 16, pb: 12, gap: 10 } as const);
 // `DialogSize::Tall` uses `Fit::Content` (`max_h` only, no fixed `h`); giving the root `Tall`'s 600pt cap
@@ -144,78 +120,30 @@ function actionButton(
   key: string,
   icon: string,
   label: string,
-  busy: boolean,
+  running: boolean,
   disabled: boolean,
   onPress: () => void,
 ): UiNode {
   // `ui.iconButton` has no busy state of its own.
-  if (busy) return ui.box(ACTION_SLOT, { key, role: "status", label }, [ui.loader({ size: 14 })]);
+  if (running) return ui.box(ACTION_SLOT, { key, role: "status", label }, [ui.loader({ size: 14 })]);
   return ui.iconButton({ key, icon, label, help: label, variant: "ghost-muted", disabled, onPress });
 }
 
 export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | null {
-  const { pluginId, nav, prefs, actions, status, branches, viewState, Sessions, I18n, Servers, Theme, now } = deps;
+  const { pluginId, controller, I18n } = deps;
+  const renderCtx = controller.prepareRender(view);
 
-  // Read only scroll-independent scalars outside `view.Memo` so every re-entry preserves host `half.reads`
-  // while keeping `view.Memo` at a 100% hit rate during scrolling.
-  const editorVersion = nav.editor.Version();
-  const prefsVersion = prefs.version();
-  const current = resolveCurrentSession(Sessions);
-  const currentKey = current
-    ? `${current.server}\0${current.id}\0${current.directory}\0${current.projectID ?? ""}`
-    : "";
-  const themeKey = `${Theme.Current().id}|${view.dark}|${view.reducedMotion ? 1 : 0}|${I18n.Locale().id}`;
-
-  const servers = Servers.List();
-  const locked = actions.locked();
-  const writable = new Map<string, boolean>();
-  const serverNames = new Map<string, string>();
-  let serversKey = "";
-  for (const server of servers) {
-    const canWrite = !locked && isServerReady(server, Servers.Health(server.key));
-    writable.set(server.key, canWrite);
-    serverNames.set(server.key, server.name);
-    serversKey += `${server.key}:${server.name}:${canWrite ? 1 : 0}|`;
-  }
-
-  const memoKey = [deps.version, editorVersion, prefsVersion, currentKey, serversKey, themeKey, now].join("|");
-
-  return view.Memo("ps-navigator", memoKey, () => {
+  return view.Memo("ps-navigator", renderCtx.memoKey, () => {
     const T = (key: string, args?: Record<string, unknown>) => I18n.T(key, args);
     // Rows of a virtual list build outside the plugin's render, where a bare name finds only the app's icons.
     const own = (icon: string) => `${pluginId}:${icon}`;
-    const vm = nav.project(current);
-    const { rows, activeIndex, scope, inlineError } = vm;
-    const busy = actions.busy();
+    const frame = controller.buildFrame(renderCtx);
+    const { rows, activeIndex, scope, inlineError, op, locked } = frame;
+    const { writable, now, themeKey, reducedMotion, queryText } = renderCtx;
 
-    const serverLabel = (group: ProjectGroup): string | undefined =>
-      servers.length > 1 || !serverNames.has(group.server)
-        ? (serverNames.get(group.server) ?? group.server)
-        : undefined;
-
-    function busyFor(key: string) {
-      return busy?.key === key ? busy.action : undefined;
-    }
-
-    function prefetchRange(first: number, last: number): void {
-      const start = Math.max(0, first);
-      const end = Math.min(rows.length - 1, last);
-      const items: BranchItem[] = [];
-      for (let i = start; i <= end; i++) {
-        const row = rows[i];
-        if (row?.kind === "session") {
-          items.push({ server: row.entry.server, directory: row.entry.session.directory });
-        }
-      }
-      if (items.length) branches.prefetch(items);
-    }
-
-    // Prime branches for the active viewport (or initial 30 rows) and around the focused row whenever rows change.
-    if (rows.length) {
-      const range = viewState.visibleRange;
-      if (range) prefetchRange(range.first - PREFETCH_MARGIN, range.last + PREFETCH_MARGIN);
-      else prefetchRange(0, INITIAL_PREFETCH_ROWS - 1);
-      prefetchRange(activeIndex - PREFETCH_MARGIN, activeIndex + PREFETCH_MARGIN);
+    function runningFor(kind: "session" | "project", key: string) {
+      if (op?.phase !== "running") return undefined;
+      return op.target.kind === kind && op.target.key === key ? op.kind : undefined;
     }
 
     function rowVersion(row: Row, index: number): string {
@@ -228,9 +156,9 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
             row.group.entries.length,
             row.group.name,
             row.group.directory,
-            serverLabel(row.group) ?? "",
+            frame.serverLabel(row.group) ?? "",
             scope === "hidden",
-            busyFor(row.group.key) ?? "",
+            runningFor("project", row.group.key) ?? "",
             locked,
             writable.get(row.group.server) ?? false,
           ].join("|");
@@ -245,11 +173,12 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
             session.title ?? "",
             session.directory,
             time,
-            busyFor(entry.key) ?? "",
+            runningFor("session", entry.key) ?? "",
+            locked,
             writable.get(entry.server) ?? false,
-            status.status(entry.server, session) ?? "",
-            branches.branch(entry.server, session.directory) ?? "",
-            formatAge(I18n, now, time),
+            frame.status(entry.server, session) ?? "",
+            frame.branch(entry.server, session.directory) ?? "",
+            ageBucket(now, time),
             errorMsg,
           ].join("|");
         }
@@ -262,31 +191,32 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
       const { group } = row;
       const active = index === activeIndex;
       const total = group.entries.length;
-      const label = serverLabel(group);
+      const label = frame.serverLabel(group);
       const canWrite = writable.get(group.server) ?? false;
-      const running = busyFor(group.key);
+      const running = runningFor("project", group.key);
       // The highlighted row and a running action keep their buttons on screen without the pointer.
       const pinned = active || running !== undefined;
       const buttons =
         scope === "hidden"
           ? [
-              actionButton("restore", own("undo-2"), T("restore"), false, locked, () => actions.restoreProject(group)),
-              actionButton(
-                "delete",
-                "outline-trash",
-                T("deleteProject"),
-                running === "deleteProject",
-                !canWrite,
-                () => void actions.deleteProject(group),
+              actionButton("restore", own("undo-2"), T("restore"), false, locked, () =>
+                controller.restoreProject(group),
+              ),
+              actionButton("delete", "outline-trash", T("deleteProject"), running === "deleteProject", !canWrite, () =>
+                controller.deleteProject(group),
               ),
             ]
           : [
-              actionButton("create", own("square-pen"), T("create"), false, !canWrite, () => actions.create(group)),
-              actionButton("hide", own("eye-off"), T("hideProject"), false, locked, () => actions.hideProject(group)),
+              actionButton("create", own("square-pen"), T("create"), false, !canWrite, () =>
+                controller.createSession(group),
+              ),
+              actionButton("hide", own("eye-off"), T("hideProject"), false, locked, () =>
+                controller.hideProject(group),
+              ),
             ];
       const node = ui.row(
         PROJECT_ROW,
-        { key: row.key, selected: active, role: "button", label: group.name, onPress: () => nav.press(index) },
+        { key: row.key, selected: active, role: "button", label: group.name, onPress: () => controller.press(index) },
         [
           ui.icon(row.expanded ? "chevron-down" : "chevron-right", ROW_ICON, { opacity: total ? 1 : 0 }),
           ui.icon("folder", ROW_ICON),
@@ -313,10 +243,10 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
       const { entry } = row;
       const { session } = entry;
       const active = index === activeIndex;
-      const running = busyFor(entry.key);
+      const running = runningFor("session", entry.key);
       const pinned = active || running !== undefined;
-      const itemStatus = status.status(entry.server, session);
-      const branch = branches.branch(entry.server, session.directory);
+      const itemStatus = frame.status(entry.server, session);
+      const branch = frame.branch(entry.server, session.directory);
       const age = formatAge(I18n, now, sessionActivityTime(session));
       const directory = session.directory;
       const description = branch
@@ -335,7 +265,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           fill: row.current && !active ? "surface-hover" : undefined,
           role: "button",
           label: title,
-          onPress: () => nav.press(index),
+          onPress: () => controller.press(index),
         },
         [
           row.current ? ui.box(CURRENT_BAR) : null,
@@ -357,12 +287,12 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
                     ui.text(age, META_TEXT, { textAlign: "end" }),
                   ]),
               ui.row(ACTIONS, { revealOnHover: !pinned }, [
-                actionButton("archive", own("archive"), T("archive"), running === "archive", !canWrite, () => {
-                  void actions.archive(entry);
-                }),
-                actionButton("delete", "outline-trash", T("delete"), running === "delete", !canWrite, () => {
-                  void actions.remove(entry);
-                }),
+                actionButton("archive", own("archive"), T("archive"), running === "archive", !canWrite, () =>
+                  controller.archiveSession(entry),
+                ),
+                actionButton("delete", "outline-trash", T("delete"), running === "delete", !canWrite, () =>
+                  controller.deleteSession(entry),
+                ),
               ]),
             ]),
           ]),
@@ -401,7 +331,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
               selected: index === activeIndex,
               role: "button",
               label: text,
-              onPress: () => nav.press(index),
+              onPress: () => controller.press(index),
             },
             [ui.text(text, DESCRIPTION)],
           );
@@ -423,7 +353,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           focusable: !disabled,
           disabled,
           opacity: disabled ? 0.5 : 1,
-          onPress: disabled ? undefined : () => nav.setScope(id),
+          onPress: disabled ? undefined : () => controller.setScope(id),
         },
         [
           ui.text(text, {
@@ -438,8 +368,8 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
     }
 
     function renderList(): UiNode {
-      if (vm.showSkeleton) {
-        const loop = view.reducedMotion ? undefined : "blink:1.6:0.4";
+      if (frame.showSkeleton) {
+        const loop = reducedMotion ? undefined : "blink:1.6:0.4";
         return ui.col(
           {
             w: "full",
@@ -460,15 +390,20 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           ),
         );
       }
-      if (vm.empty) {
+      if (frame.empty) {
         return ui.col({ w: "full", grow: 1, shrink: true, minH: 0, center: true, gap: 10, role: "status" }, [
-          ui.icon(vm.searching ? "magnifying-glass" : "folder", { size: 24, color: "icon-weak" }),
-          ui.text(T(vm.empty), { size: 13, color: "text-muted" }),
-          vm.empty === "empty"
+          ui.icon(frame.searching ? "magnifying-glass" : "folder", { size: 24, color: "icon-weak" }),
+          ui.text(T(frame.empty), { size: 13, color: "text-muted" }),
+          frame.empty === "empty"
             ? ui.text(T("emptyDescription"), { size: 12, color: "text-faint", textAlign: "center", wrap: true })
             : null,
-          vm.searching
-            ? ui.button({ text: T("clear"), variant: "ghost-muted", size: "small", onPress: () => nav.clearQuery() })
+          frame.searching
+            ? ui.button({
+                text: T("clear"),
+                variant: "ghost-muted",
+                size: "small",
+                onPress: () => controller.clearQuery(),
+              })
             : null,
         ]);
       }
@@ -483,7 +418,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           keys: LIST_KEYS,
           label: T("title"),
           onKey: (event) => {
-            if (event.keyName) nav.listKey(event.keyName);
+            if (event.keyName) controller.listKey(event.keyName);
           },
         },
         [
@@ -497,15 +432,14 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
             count: rows.length,
             estimatedRowHeight: 36,
             gap: 4,
-            version: `${vm.structureKey}|${themeKey}`,
+            version: `${frame.structureKey}|${themeKey}`,
             rowVersions: rows.map(rowVersion),
             rowKey: (index) => rows[index]?.key ?? String(index),
             renderRow,
             scrollToIndex: rows.length ? activeIndex : undefined,
             onVisibleRows: (event) => {
               if (event.first !== undefined && event.last !== undefined) {
-                viewState.visibleRange = { first: event.first, last: event.last };
-                prefetchRange(event.first - PREFETCH_MARGIN, event.last + PREFETCH_MARGIN);
+                controller.onVisibleRows(event.first, event.last);
               }
             },
           }),
@@ -520,14 +454,14 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           key: "ps-search",
           w: "full",
           shrink: false,
-          editor: nav.editor,
+          editor: controller.editor,
           placeholder: T("search"),
           label: T("search"),
           icon: "magnifying-glass",
-          clearable: nav.editor.Text() !== "",
+          clearable: queryText !== "",
           size: "large",
           keys: FIELD_KEYS,
-          onSubmit: () => nav.submit(),
+          onSubmit: () => controller.submit(),
         }),
         // `ui.button` draws no pressed state, so each scope is a selectable tab.
         ui.frame(
@@ -543,19 +477,24 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           },
           [
             scopeTab("all", T("all")),
-            scopeTab("current", T("currentProject"), !vm.hasCurrentProject),
-            vm.hiddenCount ? scopeTab("hidden", T("hidden")) : null,
+            scopeTab("current", T("currentProject"), !frame.hasCurrentProject),
+            frame.hiddenCount ? scopeTab("hidden", T("hidden")) : null,
           ],
         ),
-        vm.banner
+        frame.banner
           ? ui.row({ w: "full", shrink: false, gap: 8, align: "center", role: "status" }, [
               ui.icon("warning", { size: 16, color: "status-warning" }),
-              ui.text(T(vm.banner), { grow: 1, shrink: true, minW: 0, size: 13, color: "text-muted", wrap: true }),
-              ui.button({ text: T("retry"), variant: "ghost-muted", size: "small", onPress: () => nav.retry() }),
+              ui.text(T(frame.banner), { grow: 1, shrink: true, minW: 0, size: 13, color: "text-muted", wrap: true }),
+              ui.button({
+                text: T("retry"),
+                variant: "ghost-muted",
+                size: "small",
+                onPress: () => controller.retry(),
+              }),
             ])
           : null,
-        vm.topError
-          ? ui.text(vm.topError, {
+        frame.topError
+          ? ui.text(frame.topError, {
               w: "full",
               shrink: false,
               role: "alert",
@@ -565,10 +504,10 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
             })
           : null,
         renderList(),
-        vm.loading
+        frame.loading
           ? ui.row({ w: "full", shrink: false, gap: 8, center: true, py: 4, role: "status" }, [
               ui.loader({ size: 14 }),
-              ui.text(T(vm.loading), { size: 13, color: "text-muted" }),
+              ui.text(T(frame.loading), { size: 13, color: "text-muted" }),
             ])
           : null,
       ]),

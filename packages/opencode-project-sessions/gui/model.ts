@@ -39,7 +39,32 @@ export type ProjectGroup = {
   readonly entries: readonly Entry[];
 };
 
+export type ActionTarget =
+  { readonly kind: "session"; readonly key: string } | { readonly kind: "project"; readonly key: string };
+
+export type ActionKind = "archive" | "delete" | "deleteProject";
+
+/** The root session the window shows, resolved through subagent parents. */
+export type CurrentSession = {
+  readonly server: string;
+  readonly id: string;
+  readonly directory: string;
+  readonly projectID?: string;
+};
+
 export const GLOBAL_PROJECT = "global";
+const MAX_PARENT_DEPTH = 32;
+
+export function isServerReady(info: ServerInfo | undefined, health: ServerHealth | null | undefined): boolean {
+  return info?.state === "ready" && health?.healthy !== false && health?.incompatible !== true;
+}
+
+export function isServerAvailable(Servers: ServersService, key: string): boolean {
+  return isServerReady(
+    Servers.List().find((item) => item.key === key),
+    Servers.Health(key),
+  );
+}
 
 /** Server keys as `ServerInfo.key` names them; some event sources still call the app's own server `sidecar`. */
 export function normalizeServerKey(value: unknown): string | undefined {
@@ -121,6 +146,40 @@ export function splitGroupKey(key: string): { readonly server: string; readonly 
 
 export function entryKey(server: string, sessionID: string): string {
   return `${server}\0${sessionID}`;
+}
+
+export function resolveCurrentSession(Sessions: SessionsService): CurrentSession | undefined {
+  const routed = Sessions.Routed();
+  if (!routed) return undefined;
+  const server = normalizeServerKey(routed.serverId) ?? "local";
+  let id = routed.id;
+  let directory = routed.directory;
+  let projectID = routed.projectId;
+  let parent = routed.parentId;
+  for (let depth = 0; parent && depth < MAX_PARENT_DEPTH; depth++) {
+    id = parent;
+    const ancestor = Sessions.Get(parent, server);
+    if (!ancestor) break;
+    directory = ancestor.directory;
+    projectID = ancestor.projectId;
+    parent = ancestor.parentId;
+  }
+  return { server, id, directory, projectID };
+}
+
+/** Monotonic integer bucket matching the relative-time label boundaries (now / minutes / hours / days). */
+export function ageBucket(now: number, timestamp: number): number {
+  const minutes = Math.floor(Math.max(0, now - timestamp) / 60_000);
+  if (minutes === 0) return 0;
+  if (minutes < 60) return minutes;
+  if (minutes < 1440) return 60 + Math.floor(minutes / 60);
+  return 84 + Math.floor(minutes / 1440);
+}
+
+/** Finds the non-global project whose canonical root matches `directory`. */
+export function projectAtCanonical(directory: string, projects: readonly ProjectRecord[]): ProjectRecord | undefined {
+  const key = pathKey(directory);
+  return projects.find((project) => project.id !== GLOBAL_PROJECT && pathKey(project.canonical) === key);
 }
 
 function projectAtDirectory(project: ProjectRecord, directory: string): boolean {

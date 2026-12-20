@@ -1,6 +1,6 @@
 import type { ContentBlockDto, TimelineToolCallItemDto } from "../../src/rpc";
 import { CONTENT_CHIP_STYLE, fileIcon, renderContentBlock } from "./content-block";
-import { ERROR_CARD_STYLE, type TimelineRenderContext } from "./format";
+import type { TimelineRenderContext } from "./format";
 
 const ui = require("@opencode/ui");
 
@@ -16,7 +16,6 @@ interface Target {
 }
 
 type ToolCallBlock =
-  | { readonly type: "error"; readonly message: string }
   | {
       readonly type: "diff";
       readonly source: object;
@@ -25,9 +24,107 @@ type ToolCallBlock =
       readonly newText: string;
     }
   | { readonly type: "content"; readonly block: ContentBlockDto }
+  | { readonly type: "shell"; readonly command: string; readonly output: string }
   | { readonly type: "terminal"; readonly terminalId: string }
   | { readonly type: "session"; readonly sessionId: string }
   | { readonly type: "files"; readonly targets: readonly Target[] };
+
+type ShellCommandView = {
+  readonly command: string;
+  readonly output: string;
+  readonly summary: string | undefined;
+};
+
+const SHELL_TOOL_NAMES = new Set([
+  "run_command",
+  "run_shell_command",
+  "execute_command",
+  "execute_shell_command",
+  "shell",
+  "bash",
+  "sh",
+  "zsh",
+  "pwsh",
+  "powershell",
+  "terminal",
+]);
+
+const SHELL_COMMAND_KEYS = ["CommandLine", "commandLine", "command_line", "command", "cmd"] as const;
+const SHELL_SUMMARY_KEYS = ["toolSummary", "tool_summary", "summary", "description"] as const;
+
+function readRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function pickStringField(record: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim().length > 0) return value.trim();
+    if (Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string")) {
+      const joined = (value as readonly string[]).join(" ").trim();
+      if (joined.length > 0) return joined;
+    }
+  }
+  return undefined;
+}
+
+/** 统一换行并去掉首尾空行，但保留首行缩进，避免破坏类似 `sed` 输出的排版。 */
+function normalizeShellText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/^\n+/, "").replace(/\s+$/, "");
+}
+
+function isShellToolCall(item: TimelineToolCallItemDto): boolean {
+  if (item.kind?.trim().toLowerCase() === "execute") return true;
+  const name = item.name?.trim().toLowerCase();
+  return name !== undefined && SHELL_TOOL_NAMES.has(name);
+}
+
+function extractShellCommand(item: TimelineToolCallItemDto): string | undefined {
+  if (typeof item.rawInput === "string") {
+    const trimmed = item.rawInput.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  const record = readRecord(item.rawInput);
+  return record !== undefined ? pickStringField(record, SHELL_COMMAND_KEYS) : undefined;
+}
+
+function rawOutputText(value: unknown): string {
+  if (typeof value === "string") return value;
+  const record = readRecord(value);
+  if (record === undefined) return "";
+  const parts: string[] = [];
+  const output = record.output ?? record.stdout;
+  if (typeof output === "string" && output.length > 0) parts.push(output);
+  if (typeof record.stderr === "string" && record.stderr.length > 0) parts.push(record.stderr);
+  return parts.join("\n");
+}
+
+function extractShellContentText(item: TimelineToolCallItemDto): string {
+  return item.content
+    .flatMap((entry) => (entry.type === "content" && entry.content.type === "text" ? [entry.content.text] : []))
+    .join("\n");
+}
+
+function extractShellCommandView(item: TimelineToolCallItemDto): ShellCommandView | undefined {
+  if (!isShellToolCall(item)) return undefined;
+  const command = extractShellCommand(item);
+  if (command === undefined) return undefined;
+
+  const contentText = normalizeShellText(extractShellContentText(item));
+  const output = contentText.length > 0 ? contentText : normalizeShellText(rawOutputText(item.rawOutput));
+  const record = readRecord(item.rawInput);
+
+  return {
+    command,
+    output,
+    summary: record !== undefined ? pickStringField(record, SHELL_SUMMARY_KEYS) : undefined,
+  };
+}
+
+function collapseShellLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
 
 const TOOL_META: Record<ToolKind, { readonly icon: IconName; readonly labelKey: string }> = {
   read: { icon: "file-document", labelKey: "timeline.tool.kind.read" },
@@ -153,10 +250,12 @@ function collectBlocks(
   item: TimelineToolCallItemDto,
   targets: readonly Target[],
   byKey: Map<string, Target>,
+  shellView: ShellCommandView | undefined,
 ): ToolCallBlock[] {
   const blocks: ToolCallBlock[] = [];
   const terminals = new Set<string>();
   const sessions = new Set<string>();
+  if (shellView !== undefined) blocks.push({ type: "shell", command: shellView.command, output: shellView.output });
 
   for (const entry of item.content) {
     switch (entry.type) {
@@ -169,6 +268,8 @@ function collectBlocks(
         break;
       }
       case "content":
+        // 命令执行类工具的文本输出已合并进 shell 卡片，跳过原始文本块。
+        if (shellView !== undefined && entry.content.type === "text") continue;
         if (entry.content.type === "text" && entry.content.text.trim().length === 0) continue;
         blocks.push({ type: "content", block: entry.content });
         break;
@@ -189,7 +290,13 @@ function collectBlocks(
 
   if (blocks.length === 0 && targets.length > 1) blocks.push({ type: "files", targets });
   const message = extractErrorMessage(item);
-  if (message !== undefined) blocks.unshift({ type: "error", message });
+  if (message !== undefined) {
+    const normalizedMessage = normalizeShellText(message);
+    const alreadyShown = [extractShellContentText(item), rawOutputText(item.rawOutput), shellView?.output ?? ""].some(
+      (text) => normalizeShellText(text).includes(normalizedMessage),
+    );
+    if (!alreadyShown) blocks.unshift({ type: "content", block: { type: "text", text: message } });
+  }
   return blocks;
 }
 
@@ -248,18 +355,110 @@ function renderChip(key: string, icon: IconName, label: string, value: string): 
   ]);
 }
 
+function renderShellSection(
+  ctx: TimelineRenderContext,
+  itemSeq: number,
+  blockKey: string,
+  section: "command" | "output",
+  text: string,
+): UiNode {
+  const { I18n, view, state, target } = ctx;
+  const taskId = state.selectedTaskId(target.key) ?? "";
+  const copyKey = `${target.key}\n${taskId}\ntool:${itemSeq}\nshell:${section}`;
+  const copied = ctx.isCopied(copyKey);
+  const copyLabel = I18n.T(section === "command" ? "timeline.shell.copyCommand" : "timeline.shell.copyOutput");
+  const label = copied ? I18n.T("timeline.shell.copied") : copyLabel;
+
+  return ui.box(
+    {
+      key: `${blockKey}-${section}`,
+      w: "full",
+      px: 10,
+      py: 8,
+      pr: 34,
+      fill: section === "command" ? "surface-1" : "surface-2",
+    },
+    [
+      ui.text(text, {
+        key: `${blockKey}-${section}-text`,
+        w: "full",
+        size: 12,
+        lineHeight: 18,
+        mono: true,
+        color: section === "command" ? "text-base" : "text-muted",
+        wrap: true,
+        selectable: true,
+        dir: "ltr",
+      }),
+      ui.iconButton({
+        key: `${blockKey}-${section}-copy`,
+        icon: copied ? "check" : "outline-copy",
+        size: "small",
+        variant: "ghost-muted",
+        label,
+        help: label,
+        helpOpen: copied,
+        pin: { top: 4, right: 4 },
+        onPress: view.Handler(() => {
+          ctx.copyText(itemSeq, copyKey, text);
+        }),
+      }),
+    ],
+  );
+}
+
+function renderShellCard(
+  ctx: TimelineRenderContext,
+  seq: number,
+  key: string,
+  shell: Pick<ShellCommandView, "command" | "output">,
+): UiNode {
+  const { I18n } = ctx;
+  const children: UiNode[] = [];
+  if (shell.command.length > 0) {
+    children.push(renderShellSection(ctx, seq, key, "command", shell.command));
+  }
+  if (shell.output.length > 0) {
+    if (children.length > 0) children.push(ui.divider({ key: `${key}-divider` }));
+    children.push(renderShellSection(ctx, seq, key, "output", shell.output));
+  }
+
+  return ui.frame(
+    {
+      key,
+      w: "full",
+      radius: 6,
+      border: "border-weak",
+      borderWidth: 1,
+      clip: true,
+      scrollY: true,
+      maxH: 240,
+      role: "region",
+      label: I18n.T("timeline.shell.scrollLabel"),
+    },
+    children,
+  );
+}
+
 export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCallItemDto, agentId?: string): UiNode {
   const { I18n, Links, view, target, state } = ctx;
   const kind = normalizeKind(item.kind);
+  const shellView = extractShellCommandView(item);
   const { targets, byKey } = collectTargets(item, target.directory);
-  const blocks = collectBlocks(item, targets, byKey);
+  const blocks = collectBlocks(item, targets, byKey, shellView);
 
   const rawTitle = item.title?.trim();
   const kindTitle = I18n.T(TOOL_META[kind].labelKey);
   // Built-in presentation override for the `agy` ACP agent's read calls.
   const isAgyRead = agentId === "agy" && kind === "read";
-  const title = isAgyRead ? kindTitle : rawTitle && rawTitle.length > 0 ? rawTitle : kindTitle;
-  const subtitle = targetSummary(I18n, targets, title, isAgyRead);
+  const baseTitle = isAgyRead
+    ? kindTitle
+    : rawTitle && rawTitle.length > 0
+      ? rawTitle
+      : (shellView?.command ?? kindTitle);
+  const title = shellView !== undefined ? collapseShellLine(baseTitle) : baseTitle;
+  const shellSummary = shellView?.summary !== undefined ? collapseShellLine(shellView.summary) : undefined;
+  const subtitle = shellSummary ?? targetSummary(I18n, targets, title, isAgyRead);
   const primaryTarget = targets[0];
   const args =
     targets.length === 1 && primaryTarget && primaryTarget.lines.length > 0
@@ -275,10 +474,16 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
   const headerIcon = kind === "read" && targets.length === 1 ? fileIcon(primaryTarget?.name) : TOOL_META[kind].icon;
   const triggerChildren: UiNode[] = [
     active ? ui.loader({ size: 13 }) : ui.icon(headerIcon, { size: 13, color: failed ? "status-danger" : "icon-weak" }),
-    ui.text(title, TITLE_TEXT, { dir: "auto", help: title }),
+    shellView !== undefined
+      ? ui.text(title, TITLE_TEXT, { dir: "auto", help: title, noWrap: true, shrink: true, minW: 0 })
+      : ui.text(title, TITLE_TEXT, { dir: "auto", help: title }),
   ];
   if (subtitle !== undefined)
-    triggerChildren.push(ui.text(subtitle, SUBTITLE_TEXT, { dir: "auto", help: subtitle, shrink: true }));
+    triggerChildren.push(
+      shellView !== undefined
+        ? ui.text(subtitle, SUBTITLE_TEXT, { dir: "auto", help: subtitle, shrink: true, noWrap: true, minW: 0 })
+        : ui.text(subtitle, SUBTITLE_TEXT, { dir: "auto", help: subtitle, shrink: true }),
+    );
   if (args !== undefined) triggerChildren.push(ui.text(args, ARGS_TEXT));
   if (failed) {
     triggerChildren.push(
@@ -342,18 +547,8 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
     const bodyBlocks: UiNode[] = blocks.map((block, index) => {
       const bKey = `acp-tool-${item.seq}-blk-${index}`;
       switch (block.type) {
-        case "error":
-          return ui.frame(ERROR_CARD_STYLE, { key: bKey, radius: 6, role: "alert" }, [
-            ui.text(I18n.T("timeline.tool.error"), { size: 12, weight: "semibold", color: "status-danger" }),
-            ui.text(block.message, {
-              size: 12,
-              mono: true,
-              color: "text-base",
-              wrap: true,
-              selectable: true,
-              dir: "auto",
-            }),
-          ]);
+        case "shell":
+          return renderShellCard(ctx, item.seq, bKey, block);
 
         case "diff": {
           const diffExpandKey = `diff:${item.seq}:${index}`;

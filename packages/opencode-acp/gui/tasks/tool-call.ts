@@ -141,6 +141,31 @@ const TOOL_META: Record<ToolKind, { readonly icon: IconName; readonly labelKey: 
 
 const TITLE_TEXT = Object.freeze({ size: 12, weight: "medium" as const, color: "text-base" as const, truncate: true });
 const SUBTITLE_TEXT = Object.freeze({ size: 12, color: "text-muted" as const, truncate: true });
+const SHELL_TITLE_TEXT = Object.freeze({
+  size: 13,
+  color: "text-muted" as const,
+  truncate: true,
+  noWrap: true,
+  shrink: true,
+  minW: 0,
+});
+const SHELL_SUBTITLE_TEXT = Object.freeze({
+  size: 13,
+  mono: true,
+  color: "text-base" as const,
+  truncate: true,
+  noWrap: true,
+  shrink: true,
+  minW: 0,
+});
+const SHELL_SUMMARY_TEXT = Object.freeze({
+  size: 13,
+  color: "text-base" as const,
+  truncate: true,
+  noWrap: true,
+  shrink: true,
+  minW: 0,
+});
 const ARGS_TEXT = Object.freeze({ size: 11, mono: true, color: "text-muted" as const, noWrap: true });
 const DIR_TEXT = Object.freeze({
   size: 12,
@@ -369,40 +394,52 @@ function renderShellSection(
   const copyLabel = I18n.T(section === "command" ? "timeline.shell.copyCommand" : "timeline.shell.copyOutput");
   const label = copied ? I18n.T("timeline.shell.copied") : copyLabel;
 
+  const fill = section === "command" ? ("bg-base" as const) : ("surface-1" as const);
+
   return ui.box(
     {
       key: `${blockKey}-${section}`,
       w: "full",
-      px: 10,
-      py: 8,
+      px: 12,
+      py: 10,
       pr: 34,
-      fill: section === "command" ? "surface-1" : "surface-2",
+      fill,
     },
     [
       ui.text(text, {
         key: `${blockKey}-${section}-text`,
         w: "full",
-        size: 12,
-        lineHeight: 18,
+        size: 13,
+        lineHeight: 20,
         mono: true,
         color: section === "command" ? "text-base" : "text-muted",
         wrap: true,
         selectable: true,
         dir: "ltr",
       }),
-      ui.iconButton({
-        key: `${blockKey}-${section}-copy`,
-        icon: copied ? "check" : "outline-copy",
-        size: "small",
-        variant: "ghost-muted",
-        label,
-        help: label,
-        helpOpen: copied,
-        pin: { top: 4, right: 4 },
-        onPress: view.Handler(() => {
-          ctx.copyText(itemSeq, copyKey, text);
-        }),
-      }),
+      ui.box(
+        {
+          key: `${blockKey}-${section}-copy-wrap`,
+          pin: { top: 4, right: 4 },
+          revealOnHover: !copied,
+          shrink: false,
+        },
+        [
+          ui.iconButton({
+            key: `${blockKey}-${section}-copy`,
+            icon: copied ? "check" : "outline-copy",
+            size: "small",
+            variant: "ghost-muted",
+            color: "icon-weak",
+            label,
+            help: label,
+            helpOpen: copied,
+            onPress: view.Handler(() => {
+              ctx.copyText(itemSeq, copyKey, text);
+            }),
+          }),
+        ],
+      ),
     ],
   );
 }
@@ -419,7 +456,7 @@ function renderShellCard(
     children.push(renderShellSection(ctx, seq, key, "command", shell.command));
   }
   if (shell.output.length > 0) {
-    if (children.length > 0) children.push(ui.divider({ key: `${key}-divider` }));
+    if (children.length > 0) children.push(ui.divider({ key: `${key}-divider`, color: "border-base" }));
     children.push(renderShellSection(ctx, seq, key, "output", shell.output));
   }
 
@@ -428,11 +465,13 @@ function renderShellCard(
       key,
       w: "full",
       radius: 6,
-      border: "border-weak",
-      borderWidth: 1,
+      border: "border-base",
+      borderWidth: 0.5,
+      fill: "bg-base",
       clip: true,
       scrollY: true,
       maxH: 240,
+      hoverGroup: true,
       role: "region",
       label: I18n.T("timeline.shell.scrollLabel"),
     },
@@ -472,18 +511,29 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
   const expanded = canExpand && state.isExpanded(expandKey, failed);
 
   const headerIcon = kind === "read" && targets.length === 1 ? fileIcon(primaryTarget?.name) : TOOL_META[kind].icon;
+  const collapsedShellSummary = shellView !== undefined && !expanded && shellSummary !== undefined;
   const triggerChildren: UiNode[] = [
     active ? ui.loader({ size: 13 }) : ui.icon(headerIcon, { size: 13, color: failed ? "status-danger" : "icon-weak" }),
-    shellView !== undefined
-      ? ui.text(title, TITLE_TEXT, { dir: "auto", help: title, noWrap: true, shrink: true, minW: 0 })
-      : ui.text(title, TITLE_TEXT, { dir: "auto", help: title }),
   ];
-  if (subtitle !== undefined)
+  if (collapsedShellSummary) {
+    triggerChildren.push(ui.text(shellSummary, SHELL_SUMMARY_TEXT, { dir: "auto", help: shellSummary }));
+  } else {
     triggerChildren.push(
       shellView !== undefined
-        ? ui.text(subtitle, SUBTITLE_TEXT, { dir: "auto", help: subtitle, shrink: true, noWrap: true, minW: 0 })
-        : ui.text(subtitle, SUBTITLE_TEXT, { dir: "auto", help: subtitle, shrink: true }),
+        ? ui.text(title, SHELL_TITLE_TEXT, { dir: "auto", help: title })
+        : ui.text(title, TITLE_TEXT, { dir: "auto", help: title }),
     );
+    if (subtitle !== undefined)
+      triggerChildren.push(
+        shellView !== undefined
+          ? ui.text(subtitle, shellSummary === undefined ? SHELL_SUBTITLE_TEXT : SUBTITLE_TEXT, {
+              dir: "auto",
+              help: subtitle,
+              shrink: true,
+            })
+          : ui.text(subtitle, SUBTITLE_TEXT, { dir: "auto", help: subtitle, shrink: true }),
+      );
+  }
   if (args !== undefined) triggerChildren.push(ui.text(args, ARGS_TEXT));
   if (failed) {
     triggerChildren.push(
@@ -493,12 +543,13 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
   if (canExpand)
     triggerChildren.push(ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }));
 
+  const headerLabel = collapsedShellSummary ? shellSummary : subtitle !== undefined ? `${title} ${subtitle}` : title;
   const headerRowChildren: UiNode[] = [
     ui.row(
       {
         key: `acp-tool-trigger-${item.seq}`,
         role: canExpand ? "button" : undefined,
-        label: canExpand ? (subtitle !== undefined ? `${title} ${subtitle}` : title) : undefined,
+        label: canExpand ? headerLabel : undefined,
         grow: 1,
         shrink: true,
         minW: 0,

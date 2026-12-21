@@ -1,6 +1,6 @@
-import type { AgentInput, AgentView, MutationResult } from "../../src/rpc";
+import ui from "@opencode/ui";
 
-const ui = require("@opencode/ui");
+import type { AgentInput, AgentView, MutationResult } from "../../src/rpc";
 
 const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
 const AGENT_DIALOG_ID = "acp-agent-form";

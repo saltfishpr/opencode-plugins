@@ -1,7 +1,7 @@
+import ui from "@opencode/ui";
+
 import { ageBucket, pathKey, sessionActivityTime } from "./model";
 import type { NavigatorController, Row, Scope } from "./navigator";
-
-const ui = require("@opencode/ui");
 
 export type NavigatorViewDeps = {
   readonly controller: NavigatorController;

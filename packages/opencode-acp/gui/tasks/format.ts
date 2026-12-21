@@ -1,7 +1,7 @@
+import ui from "@opencode/ui";
+
 import type { TaskStatus, TaskSummary, UsageSummary } from "../../src/rpc";
 import type { AcpState, SessionTarget } from "../store/acp-state";
-
-const ui = require("@opencode/ui");
 
 export interface TimelineRenderServices {
   readonly I18n: I18nService;

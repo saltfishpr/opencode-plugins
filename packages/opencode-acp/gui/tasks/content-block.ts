@@ -1,7 +1,7 @@
+import ui from "@opencode/ui";
+
 import type { ContentBlockDto } from "../../src/rpc";
 import type { TimelineRenderContext } from "./format";
-
-const ui = require("@opencode/ui");
 
 export const CONTENT_CHIP_STYLE = Object.freeze({
   px: 8,

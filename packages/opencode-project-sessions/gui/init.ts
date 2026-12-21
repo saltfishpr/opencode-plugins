@@ -1,12 +1,12 @@
+import plugin from "@opencode/plugin";
+import ui from "@opencode/ui";
+
 import { createActions } from "./actions";
 import { createNavigator } from "./navigator";
 import { createPrefs } from "./prefs";
 import { createServerApi } from "./server-api";
 import { createSessionData } from "./session-data";
 import { renderNavigator } from "./view";
-
-const plugin = require("@opencode/plugin");
-const ui = require("@opencode/ui");
 
 const DIALOG_ID = "navigator";
 const COMMAND_ID = "open";

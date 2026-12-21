@@ -1,7 +1,7 @@
+import ui from "@opencode/ui";
+
 import type { ServerSelection } from "./server-selection";
 import { formatServerName, serverIndicatorProps } from "./server-status";
-
-const ui = require("@opencode/ui");
 
 export interface ServerSwitcherOptions {
   /** Server selection controller created with `createServerSelection(ctx)`. */

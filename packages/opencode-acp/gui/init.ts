@@ -1,11 +1,10 @@
+import plugin from "@opencode/plugin";
 import { createServerSelection } from "@saltfishpr/opencode-shared-gui";
 
 import { registerSettingsPage } from "./settings/page";
 import { createAcpState } from "./store/acp-state";
 import { registerComposerPill } from "./tasks/composer-pill";
 import { registerTasksPanel } from "./tasks/panel";
-
-const plugin = require("@opencode/plugin");
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

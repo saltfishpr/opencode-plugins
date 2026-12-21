@@ -1,8 +1,8 @@
+import ui from "@opencode/ui";
+
 import type { ContentBlockDto, TimelineToolCallItemDto } from "../../src/rpc";
 import { CONTENT_CHIP_STYLE, fileIcon, renderContentBlock } from "./content-block";
 import type { TimelineRenderContext } from "./format";
-
-const ui = require("@opencode/ui");
 
 type ToolKind =
   "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "switch_mode" | "other";

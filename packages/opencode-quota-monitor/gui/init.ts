@@ -1,8 +1,8 @@
+import plugin from "@opencode/plugin";
+import ui from "@opencode/ui";
+
 import type { Balance, QuotaSnapshot, QuotaWindow } from "../src/rpc";
 import { rpcReadQuota } from "./rpc-client";
-
-const plugin = require("@opencode/plugin");
-const ui = require("@opencode/ui");
 
 const FAILURE_RETRY_DELAY_MS = 60_000;
 

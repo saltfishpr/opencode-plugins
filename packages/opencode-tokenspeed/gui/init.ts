@@ -1,7 +1,7 @@
-import { displayRate, SpeedMonitor, type SpeedSnapshot } from "../src/speed";
+import plugin from "@opencode/plugin";
+import ui from "@opencode/ui";
 
-const plugin = require("@opencode/plugin");
-const ui = require("@opencode/ui");
+import { displayRate, SpeedMonitor, type SpeedSnapshot } from "../src/speed";
 
 const EVENT_PREFIXES = [
   "session.execution.",

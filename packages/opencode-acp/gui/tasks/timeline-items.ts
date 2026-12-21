@@ -1,3 +1,5 @@
+import ui from "@opencode/ui";
+
 import type {
   ContentBlockDto,
   PlanEntryDto,
@@ -10,8 +12,6 @@ import type {
 } from "../../src/rpc";
 import { renderContentBlock } from "./content-block";
 import { ERROR_CARD_STYLE, META_MONO, META_TEXT, type TimelineRenderContext } from "./format";
-
-const ui = require("@opencode/ui");
 
 type ContentSegment =
   | { readonly kind: "text"; readonly text: string }

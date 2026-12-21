@@ -1,3 +1,4 @@
+import ui from "@opencode/ui";
 import {
   createServerSettingsStore,
   formatServerName,
@@ -11,8 +12,6 @@ import { callAcpRpc, type RpcCallResult } from "../rpc-client";
 import { registerAgentDialog } from "./agent-dialog";
 import { createAgentProbes } from "./agent-probe";
 import { renderAgentRow } from "./agent-row";
-
-const ui = require("@opencode/ui");
 
 type LogLevel = SettingsView["logLevel"];
 type LoadError = "unavailable" | "updatePlugin" | "loadFailed";

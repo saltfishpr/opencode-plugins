@@ -1,7 +1,7 @@
+import ui from "@opencode/ui";
+
 import type { AgentInfoSummary, AgentView, ProbedModelSummary } from "../../src/rpc";
 import type { AgentProbeUiState } from "./agent-probe";
-
-const ui = require("@opencode/ui");
 
 const MAX_TOOLTIP_MODELS = 12;
 

@@ -1,7 +1,7 @@
+import plugin from "@opencode/plugin";
+
 import { renderNavigationRail, type RailLabels, type RailNavAction } from "./rail";
 import { createTurnStore } from "./turn-store";
-
-const plugin = require("@opencode/plugin");
 
 // Mirror the chat panel's trailing inset from the window edge: 8 pt page inset when
 // the side panel is closed, or side panel width + 8 pt row gap + 8 pt page inset.

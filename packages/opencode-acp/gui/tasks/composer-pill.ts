@@ -1,7 +1,7 @@
+import ui from "@opencode/ui";
+
 import type { AcpState } from "../store/acp-state";
 import { formatTaskElapsed, formatTaskStatus, formatTaskTitle } from "./format";
-
-const ui = require("@opencode/ui");
 
 const ROW_STYLE = Object.freeze({
   w: "full" as const,

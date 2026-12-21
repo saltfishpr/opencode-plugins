@@ -1,3 +1,5 @@
+import ui from "@opencode/ui";
+
 import type { TimelineItemDto } from "../../src/rpc";
 import { isTaskActive } from "../store/acp-state";
 import {
@@ -19,8 +21,6 @@ import {
   renderUserMessage,
 } from "./timeline-items";
 import { renderToolCall } from "./tool-call";
-
-const ui = require("@opencode/ui");
 
 const HEADER_TITLE = Object.freeze({
   size: 13,

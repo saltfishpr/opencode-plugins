@@ -1,3 +1,5 @@
+import ui from "@opencode/ui";
+
 import type { TaskSummary } from "../../src/rpc";
 import { ACP_PANEL_ID, isTaskActive, type AcpState, type SessionTarget } from "../store/acp-state";
 import {
@@ -9,8 +11,6 @@ import {
   type TimelineRenderServices,
 } from "./format";
 import { renderTaskTimeline } from "./timeline";
-
-const ui = require("@opencode/ui");
 
 const HEADER_TITLE = Object.freeze({ size: 13, weight: "semibold" as const, color: "text-strong" as const });
 const ROW_CARD = Object.freeze({

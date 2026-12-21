@@ -1,6 +1,6 @@
-import type { RailTurn } from "./turns";
+import ui from "@opencode/ui";
 
-const ui = require("@opencode/ui");
+import type { RailTurn } from "./turns";
 
 const OVERLAY_TOP_INSET = 64;
 const OVERLAY_BOTTOM_INSET = 80;

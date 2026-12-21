@@ -1,3 +1,4 @@
+import ui from "@opencode/ui";
 import { renderServerSwitcher, type ServerSelection } from "@saltfishpr/opencode-shared-gui";
 
 import {
@@ -13,8 +14,6 @@ import {
   type SettingsView,
 } from "./shared";
 import { hasRoleEdits, type PstackState, type ServerForm } from "./state";
-
-const ui = require("@opencode/ui");
 
 const BUDGETS = ["large", "medium", "small"] as const satisfies readonly Budget[];
 const ALL_ROLE_KEYS = [...SINGLE_ROLE_KEYS, ...LIST_ROLE_KEYS] as const;

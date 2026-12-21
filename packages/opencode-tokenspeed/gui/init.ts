@@ -49,6 +49,7 @@ export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Sessions = ctx.GetService("Sessions");
   const Servers = ctx.GetService("Servers");
+  const App = ctx.GetService("App");
   const I18n = ctx.GetService("I18n");
   const Theme = ctx.GetService("Theme");
   const changed = ctx.CreateSignal();
@@ -103,6 +104,7 @@ export default plugin.defineWindow((ctx) => {
     syncRouted();
   }
 
+  App.RouteChanged.Connect(() => updateRoute());
   Sessions.RoutedChanged.Connect(() => updateRoute());
 
   Server.Connected.Connect((connected) => {

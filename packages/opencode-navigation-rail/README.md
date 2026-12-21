@@ -13,7 +13,7 @@
 
 前置条件：
 
-- OpenCode Desktop `>= 2.6.0`。
+- OpenCode Desktop `>= 2.6.6`。
 
 ```bash
 opencode plugin add @saltfishpr/opencode-navigation-rail@latest

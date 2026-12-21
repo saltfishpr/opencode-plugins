@@ -32,7 +32,7 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 }
 ```
 
-- Desktop 只会从内置本地服务器加载插件界面，因此界面类插件必须安装到全局配置，不能只写入项目配置。
+- Desktop 2.6.6+ 可从当前连接的本机或远端服务器加载已安装的 GUI 插件；需要跨项目使用时安装到全局配置，仅针对活动项目使用时也可写入项目配置。
 - 需要在远端服务器上运行时（如 ACP agent），也要在对应服务器上安装。
 - 固定版本时把 `@latest` 换成精确版本号。
 

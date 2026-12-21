@@ -7,5 +7,6 @@
   "balance": "API key balance",
   "resets": "Resets",
   "failed": "Read failed",
-  "retry": "Click to retry"
+  "retry": "Click to retry",
+  "stale": "Stale"
 }

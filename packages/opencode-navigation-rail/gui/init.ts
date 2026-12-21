@@ -14,7 +14,7 @@ export default plugin.defineWindow((ctx) => {
   const Timeline = ctx.GetService("Timeline");
   const Layout = ctx.GetService("Layout");
   const Dialog = ctx.GetService("Dialog");
-  const Composer = ctx.GetService("Composer");
+  const App = ctx.GetService("App");
   const I18n = ctx.GetService("I18n");
   const Theme = ctx.GetService("Theme");
 
@@ -30,11 +30,9 @@ export default plugin.defineWindow((ctx) => {
     pointerInRail = false;
   }
 
-  // Desktop v2.6.0 exposes no settings-open query. On a root session the composer stays
-  // Active() while Delivery() turns null once Settings covers the timeline; both reads
-  // register the host dependency that changes with Settings, so the overlay re-renders.
+  // Reading the route registers the host dependency that changes when Settings covers the timeline.
   function settingsOpen(): boolean {
-    return Composer.Active() && Composer.Delivery() == null;
+    return App.Route().kind === "settings";
   }
 
   // Leaving a row keeps the last hovered index so the wave stays stable across row gaps;

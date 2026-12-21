@@ -29,34 +29,23 @@ export const ERROR_CARD_STYLE = Object.freeze({
   borderWidth: 1,
 });
 
-const BADGE_STYLE = Object.freeze({
-  px: 6,
-  py: 2,
-  radius: 4,
-  align: "center" as const,
-  shrink: false,
-});
-
-function statusColors(status: TaskStatus): { text: Color; bg: Color } {
+function statusVariant(status: TaskStatus): NonNullable<UiBadgeProps["variant"]> {
   switch (status) {
     case "running":
-      return { text: "accent", bg: "accent-subtle" };
+      return "accent";
     case "waiting_permission":
-      return { text: "status-warning", bg: "status-warning-bg" };
+      return "warning";
     case "completed":
-      return { text: "status-success", bg: "status-success-bg" };
+      return "success";
     case "failed":
-      return { text: "status-danger", bg: "status-danger-bg" };
+      return "danger";
     case "cancelled":
-      return { text: "text-muted", bg: "surface-2" };
+      return "neutral";
   }
 }
 
 export function renderStatusBadge(status: TaskStatus, I18n: I18nService, key?: string): UiNode {
-  const colors = statusColors(status);
-  return ui.row(BADGE_STYLE, { key, fill: colors.bg }, [
-    ui.text(formatTaskStatus(status, I18n), { size: 11, weight: "medium", color: colors.text, noWrap: true }),
-  ]);
+  return ui.badge({ key, text: formatTaskStatus(status, I18n), variant: statusVariant(status) });
 }
 
 export function formatTaskTitle(task: Pick<TaskSummary, "title">, I18n: I18nService): string {

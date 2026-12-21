@@ -15,7 +15,7 @@
 
 前置条件：
 
-- OpenCode Desktop `>= 2.6.0`（仅支持 Desktop）。
+- OpenCode Desktop `>= 2.6.6`（仅支持 Desktop）。
 - 运行 ACP Agent 的服务器上已安装对应可执行程序（如 `agy`）。
 
 ```bash

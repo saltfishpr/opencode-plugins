@@ -4,8 +4,6 @@ import type { NavigatorController, Row, Scope } from "./navigator";
 const ui = require("@opencode/ui");
 
 export type NavigatorViewDeps = {
-  /** The plugin's id; its own icons are named `<id>:<name>`. */
-  readonly pluginId: string;
   readonly controller: NavigatorController;
   readonly I18n: I18nService;
 };
@@ -79,7 +77,7 @@ const CURRENT_BAR = Object.freeze({
   radius: 1,
   fill: "text-muted",
 } as const);
-const STATUS_DOT = Object.freeze({ w: 6, h: 6, radius: 3 });
+const SCOPE_TAB = Object.freeze({ h: 28, px: 8, radius: 6, center: true, role: "tab" } as const);
 const META_TEXT = Object.freeze({
   size: 12,
   lineHeight: 16,
@@ -88,7 +86,6 @@ const META_TEXT = Object.freeze({
   noWrap: true,
   hoverGroupColor: HIDDEN_ON_HOVER,
 } as const);
-const SCOPE_TAB = Object.freeze({ h: 28, px: 8, radius: 6, center: true, role: "tab" } as const);
 const KEYCAP = Object.freeze({
   h: 18,
   minW: 18,
@@ -130,13 +127,11 @@ function actionButton(
 }
 
 export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | null {
-  const { pluginId, controller, I18n } = deps;
+  const { controller, I18n } = deps;
   const renderCtx = controller.prepareRender(view);
 
   return view.Memo("ps-navigator", renderCtx.memoKey, () => {
     const T = (key: string, args?: Record<string, unknown>) => I18n.T(key, args);
-    // Rows of a virtual list build outside the plugin's render, where a bare name finds only the app's icons.
-    const own = (icon: string) => `${pluginId}:${icon}`;
     const frame = controller.buildFrame(renderCtx);
     const { rows, activeIndex, scope, inlineError, op, locked } = frame;
     const { writable, now, themeKey, reducedMotion, queryText } = renderCtx;
@@ -199,7 +194,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
       const buttons =
         scope === "hidden"
           ? [
-              actionButton("restore", own("undo-2"), T("restore"), false, locked, () =>
+              actionButton("restore", "outline-undo", T("restore"), false, locked, () =>
                 controller.restoreProject(group),
               ),
               actionButton("delete", "outline-trash", T("deleteProject"), running === "deleteProject", !canWrite, () =>
@@ -207,10 +202,10 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
               ),
             ]
           : [
-              actionButton("create", own("square-pen"), T("create"), false, !canWrite, () =>
+              actionButton("create", "new-session", T("create"), false, !canWrite, () =>
                 controller.createSession(group),
               ),
-              actionButton("hide", own("eye-off"), T("hideProject"), false, locked, () =>
+              actionButton("hide", "outline-eye-slash", T("hideProject"), false, locked, () =>
                 controller.hideProject(group),
               ),
             ];
@@ -275,10 +270,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           ]),
           ui.row({ gap: 8, align: "center", shrink: false }, [
             itemStatus
-              ? ui.row({ gap: 5, align: "center" }, [
-                  ui.box(STATUS_DOT, { fill: itemStatus === "working" ? "accent" : "status-warning" }),
-                  ui.text(T(itemStatus), FAINT, { color: "text-muted" }),
-                ])
+              ? ui.badge({ text: T(itemStatus), variant: itemStatus === "working" ? "accent" : "warning" })
               : null,
             ui.box(RIGHT_SLOT, [
               pinned
@@ -287,7 +279,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
                     ui.text(age, META_TEXT, { textAlign: "end" }),
                   ]),
               ui.row(ACTIONS, { revealOnHover: !pinned }, [
-                actionButton("archive", own("archive"), T("archive"), running === "archive", !canWrite, () =>
+                actionButton("archive", "archive", T("archive"), running === "archive", !canWrite, () =>
                   controller.archiveSession(entry),
                 ),
                 actionButton("delete", "outline-trash", T("delete"), running === "delete", !canWrite, () =>

@@ -63,6 +63,7 @@ export default plugin.defineWindow((ctx) => {
   let connected = Server.IsLive();
   let snapshot: QuotaSnapshot | null = null;
   let failed: string | undefined;
+  let retrying = false;
   let busy = false;
   let requestSeq = 0;
   let timerHandle: TaskHandle | null = null;
@@ -80,6 +81,7 @@ export default plugin.defineWindow((ctx) => {
     activeTarget = target;
     snapshot = null;
     failed = undefined;
+    retrying = false;
     busy = false;
     if (target !== null) timerHandle = task.defer(fetchQuota, target, seq);
   }
@@ -96,6 +98,8 @@ export default plugin.defineWindow((ctx) => {
 
     const previousSnapshot = snapshot;
     const previousFailure = failed;
+    const wasRetrying = retrying;
+    retrying = false;
     let delayMs: number | undefined;
     if (res.ok) {
       snapshot = res.output.quota;
@@ -110,7 +114,7 @@ export default plugin.defineWindow((ctx) => {
       failed = res.error;
       delayMs = FAILURE_RETRY_DELAY_MS;
     }
-    if (previousSnapshot !== snapshot || previousFailure !== failed) changed.Fire();
+    if (previousSnapshot !== snapshot || previousFailure !== failed || wasRetrying) changed.Fire();
     if (delayMs !== undefined) timerHandle = task.delay(delayMs / 1000, fetchQuota, target, seq);
   }
 
@@ -140,6 +144,8 @@ export default plugin.defineWindow((ctx) => {
     if (failed) {
       if (activeTarget) {
         cancelTimer();
+        retrying = true;
+        changed.Fire();
         void fetchQuota(activeTarget, requestSeq);
       }
       return;
@@ -235,6 +241,7 @@ export default plugin.defineWindow((ctx) => {
         !!props.compact,
         displayText,
         failed ?? "",
+        retrying ? "retrying" : "",
         visibleWindow?.remaining ?? "",
         visibleWindow?.resetsAt ?? "",
         selectionStore.Version(),
@@ -266,19 +273,18 @@ export default plugin.defineWindow((ctx) => {
           onPress: view.Handler(handlePress),
         };
 
-        const trigger = visibleWindow
+        const staleMarker =
+          failed && visibleWindow
+            ? props.compact
+              ? ui.icon("warning", { size: 14, color: "status-warning", help: I18n.T("stale") })
+              : ui.badge({ text: I18n.T("stale"), variant: "warning", icon: "warning" })
+            : null;
+
+        const trigger = retrying
           ? ui.row(TRIGGER_ROW_STYLE, buttonProps, [
-              ui.progressCircle({
-                appearance: "compact",
-                size: 16,
-                strokeWidth: 1.5,
-                percentage: visibleWindow.remaining,
-              }),
+              ui.icon("refresh", { size: 16, color: "icon-weak", spin: true }),
               !props.compact &&
-                ui.metric({
-                  value: visibleWindow.remaining,
-                  text: displayText,
-                  animate: false,
+                ui.text(displayText, {
                   size: 13,
                   weight: "regular",
                   lineHeight: 20,
@@ -286,15 +292,36 @@ export default plugin.defineWindow((ctx) => {
                   color: "text-faint",
                 }),
             ])
-          : props.compact
-            ? ui.iconButton({ ...buttonProps, icon: failed ? "warning" : "credit-card", variant: "ghost-muted" })
-            : ui.button({
-                ...buttonProps,
-                icon: failed ? "warning" : "credit-card",
-                variant: "ghost-muted",
-                size: "normal",
-                text: displayText,
-              });
+          : visibleWindow
+            ? ui.row(TRIGGER_ROW_STYLE, buttonProps, [
+                staleMarker,
+                ui.progressCircle({
+                  appearance: "compact",
+                  size: 16,
+                  strokeWidth: 1.5,
+                  percentage: visibleWindow.remaining,
+                }),
+                !props.compact &&
+                  ui.metric({
+                    value: visibleWindow.remaining,
+                    text: displayText,
+                    animate: false,
+                    size: 13,
+                    weight: "regular",
+                    lineHeight: 20,
+                    tracking: -0.04,
+                    color: "text-faint",
+                  }),
+              ])
+            : props.compact
+              ? ui.iconButton({ ...buttonProps, icon: failed ? "warning" : "credit-card", variant: "ghost-muted" })
+              : ui.button({
+                  ...buttonProps,
+                  icon: failed ? "warning" : "credit-card",
+                  variant: "ghost-muted",
+                  size: "normal",
+                  text: displayText,
+                });
 
         const tooltipNodes = lines.map((line) => ui.text(line.text, TOOLTIP_LINE_STYLES[line.kind]));
 

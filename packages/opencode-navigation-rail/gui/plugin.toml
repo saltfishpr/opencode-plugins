@@ -2,7 +2,7 @@
 id = "opencode-navigation-rail"
 name = "Navigation Rail"
 version = "0.2.0"
-contract = "1.15"
+contract = "1.22"
 description = "Minimal floating turn navigation rail on the right side of the session timeline with hover previews."
 entry = "init.js"
 license = "MIT"

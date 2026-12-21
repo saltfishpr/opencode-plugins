@@ -2,7 +2,7 @@
 id = "opencode-tokenspeed"
 name = "Token Speed"
 version = "0.2.0"
-contract = "1.15"
+contract = "1.22"
 description = "Real-time LLM token speed indicator for OpenCode."
 entry = "init.js"
 license = "MIT"

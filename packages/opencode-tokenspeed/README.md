@@ -13,7 +13,7 @@
 
 前置条件：
 
-- OpenCode Desktop `>= 2.6.0`。
+- OpenCode Desktop `>= 2.6.6`。
 - TUI 端需宿主提供 `@opentui/core >=0.8.0`、`@opentui/solid >=0.8.0` 与 `solid-js >=1.9.0`。
 
 ```bash

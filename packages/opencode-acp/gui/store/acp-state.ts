@@ -1,6 +1,6 @@
 import type { TaskStatus, TaskSummary, TimelinePatchEvent, TimelineSnapshotDto } from "../../src/rpc";
 import { createTimelineResources } from "../resources";
-import { callAcpRpc, parseAcpEvent } from "../rpc-client";
+import { callAcpRpc, parseAcpEvent, type AcpEventData, type ParsedAcpEvent } from "../rpc-client";
 import { applyPatch, replayBufferedPatches } from "./timeline-reducer";
 
 export const ACP_PANEL_ID = "acp";
@@ -471,6 +471,82 @@ export function createAcpState(ctx: WindowContext) {
     }
   }
 
+  function handleAcpEvent(parsed: ParsedAcpEvent, rawServerId: unknown): void {
+    if (task.signal.aborted) return;
+
+    const serverId = typeof rawServerId === "string" && rawServerId !== "" ? rawServerId : currentServerKey();
+    const { directory } = parsed;
+    const opencodeSessionId = parsed.data.opencodeSessionId;
+    if (opencodeSessionId === "") return;
+
+    const sessionKey = sessionKeyOf(serverId, opencodeSessionId);
+    if (!trackedSessionKeys().has(sessionKey)) return;
+
+    const existing = sessions.get(sessionKey);
+    if (
+      existing !== undefined &&
+      directory !== undefined &&
+      existing.directory !== "" &&
+      existing.directory !== directory
+    ) {
+      return;
+    }
+
+    if (parsed.type === "taskUpdated") {
+      const record = ensureRecord(sessionKey, directory ?? existing?.directory ?? "");
+      const updated = parsed.data.task;
+      record.pendingEvents?.set(updated.id, updated);
+      const exists = record.tasks.some((item) => item.id === updated.id);
+      record.tasks = sortTasks(
+        exists ? record.tasks.map((item) => (item.id === updated.id ? updated : item)) : [...record.tasks, updated],
+      );
+      notifyTasks();
+      return;
+    }
+
+    if (parsed.type === "taskRemoved") {
+      const taskId = parsed.data.taskId;
+      if (existing !== undefined) {
+        existing.pendingEvents?.set(taskId, null);
+        const next = existing.tasks.filter((item) => item.id !== taskId);
+        if (next.length !== existing.tasks.length) existing.tasks = next;
+      }
+      if (selectedBySession.get(sessionKey) === taskId) selectedBySession.set(sessionKey, null);
+      if (activeTimeline !== null && activeTimeline.sessionKey === sessionKey && activeTimeline.taskId === taskId) {
+        teardownTimeline();
+      }
+      notifyTasks();
+      return;
+    }
+
+    const patch = parsed.data;
+    const tl = activeTimeline;
+    if (tl === null || tl.sessionKey !== sessionKey || tl.taskId !== patch.taskId) return;
+    if (directory !== undefined && tl.directory !== "" && tl.directory !== directory) return;
+
+    if (tl.status === "loading") {
+      tl.buffered.push(patch);
+      return;
+    }
+    if (tl.status !== "ready" || tl.state === null) return;
+
+    const applied = applyPatch(tl.state, patch);
+    if (applied.resync) {
+      scheduleTimelineResync(tl);
+      return;
+    }
+    if (applied.state === tl.state) return;
+
+    if (applied.epochChanged) {
+      resources.clear();
+      tl.expanded.clear();
+      tl.itemVer.clear();
+    }
+    tl.state = applied.state;
+    for (const seq of applied.changedSeqs) tl.itemVer.set(seq, (tl.itemVer.get(seq) ?? 0) + 1);
+    notifyTimeline();
+  }
+
   // Subscriptions & lifecycle -----------------------------------------------------------------------
 
   const connections: Connection[] = [
@@ -480,83 +556,17 @@ export function createAcpState(ctx: WindowContext) {
     }),
     Server.Connected.Connect((up) => handleServerReadinessChange(up)),
     Servers.Changed.Connect(() => handleServerReadinessChange()),
-    Server.OnEvent("rpc.acp.", { server: "*" }).Connect((event) => {
-      if (task.signal.aborted) return;
-      const parsed = parseAcpEvent(event);
-      if (parsed === undefined) return;
-
-      const serverId =
-        typeof event.serverId === "string" && event.serverId !== "" ? event.serverId : currentServerKey();
-      const { directory } = parsed;
-      const opencodeSessionId = parsed.data.opencodeSessionId;
-      if (opencodeSessionId === "") return;
-
-      const sessionKey = sessionKeyOf(serverId, opencodeSessionId);
-      if (!trackedSessionKeys().has(sessionKey)) return;
-
-      const existing = sessions.get(sessionKey);
-      if (
-        existing !== undefined &&
-        directory !== undefined &&
-        existing.directory !== "" &&
-        existing.directory !== directory
-      ) {
-        return;
-      }
-
-      if (parsed.type === "taskUpdated") {
-        const record = ensureRecord(sessionKey, directory ?? existing?.directory ?? "");
-        const updated = parsed.data.task;
-        record.pendingEvents?.set(updated.id, updated);
-        const exists = record.tasks.some((item) => item.id === updated.id);
-        record.tasks = sortTasks(
-          exists ? record.tasks.map((item) => (item.id === updated.id ? updated : item)) : [...record.tasks, updated],
-        );
-        notifyTasks();
-        return;
-      }
-
-      if (parsed.type === "taskRemoved") {
-        const taskId = parsed.data.taskId;
-        if (existing !== undefined) {
-          existing.pendingEvents?.set(taskId, null);
-          const next = existing.tasks.filter((item) => item.id !== taskId);
-          if (next.length !== existing.tasks.length) existing.tasks = next;
-        }
-        if (selectedBySession.get(sessionKey) === taskId) selectedBySession.set(sessionKey, null);
-        if (activeTimeline !== null && activeTimeline.sessionKey === sessionKey && activeTimeline.taskId === taskId) {
-          teardownTimeline();
-        }
-        notifyTasks();
-        return;
-      }
-
-      const patch = parsed.data;
-      const tl = activeTimeline;
-      if (tl === null || tl.sessionKey !== sessionKey || tl.taskId !== patch.taskId) return;
-      if (directory !== undefined && tl.directory !== "" && tl.directory !== directory) return;
-
-      if (tl.status === "loading") {
-        tl.buffered.push(patch);
-        return;
-      }
-      if (tl.status !== "ready" || tl.state === null) return;
-
-      const applied = applyPatch(tl.state, patch);
-      if (applied.resync) {
-        scheduleTimelineResync(tl);
-        return;
-      }
-      if (applied.state === tl.state) return;
-
-      if (applied.epochChanged) {
-        resources.clear();
-        tl.expanded.clear();
-        tl.itemVer.clear();
-      }
-      tl.state = applied.state;
-      for (const seq of applied.changedSeqs) tl.itemVer.set(seq, (tl.itemVer.get(seq) ?? 0) + 1);
-      notifyTimeline();
+    Server.OnEvent<AcpEventData<"taskUpdated">>("rpc.acp.taskUpdated", { server: "*" }).Connect((event) => {
+      const parsed = parseAcpEvent("taskUpdated", event);
+      if (parsed !== undefined) handleAcpEvent(parsed, event.serverId);
+    }),
+    Server.OnEvent<AcpEventData<"taskRemoved">>("rpc.acp.taskRemoved", { server: "*" }).Connect((event) => {
+      const parsed = parseAcpEvent("taskRemoved", event);
+      if (parsed !== undefined) handleAcpEvent(parsed, event.serverId);
+    }),
+    Server.OnEvent<AcpEventData<"timelinePatch">>("rpc.acp.timelinePatch", { server: "*" }).Connect((event) => {
+      const parsed = parseAcpEvent("timelinePatch", event);
+      if (parsed !== undefined) handleAcpEvent(parsed, event.serverId);
     }),
   ];
 

@@ -7,5 +7,6 @@
   "balance": "API key 余额",
   "resets": "重置时间",
   "failed": "读取失败",
-  "retry": "点击重试"
+  "retry": "点击重试",
+  "stale": "上次结果"
 }

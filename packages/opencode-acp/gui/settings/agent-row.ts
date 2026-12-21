@@ -99,12 +99,7 @@ export function renderAgentRow(view: View, I18n: I18nService, props: AgentRowPro
       ui.row({ gap: 6, align: "center" }, [ui.loader({ size: 12 }), ui.text(I18n.T("probe.checking"), STATUS_TEXT)]),
     );
   } else if (probe?.status === "ok") {
-    actionChildren.push(
-      ui.row({ gap: 5, align: "center" }, [
-        ui.box({ w: 6, h: 6, radius: 3, fill: "status-success" }),
-        ui.text(I18n.T("probe.ready"), STATUS_TEXT, { color: "status-success" }),
-      ]),
-    );
+    actionChildren.push(ui.badge({ text: I18n.T("probe.ready"), variant: "success", icon: "circle-check" }));
     actionChildren.push(
       ui.tooltip({ key: `acp-models-tooltip-${serverKey}:${agent.id}`, side: "bottom" }, [
         ui.button({
@@ -118,12 +113,7 @@ export function renderAgentRow(view: View, I18n: I18nService, props: AgentRowPro
       ]),
     );
   } else if (probe?.status === "error") {
-    actionChildren.push(
-      ui.row({ gap: 5, align: "center" }, [
-        ui.box({ w: 6, h: 6, radius: 3, fill: "status-danger" }),
-        ui.text(I18n.T("probe.failed"), STATUS_TEXT, { color: "status-danger" }),
-      ]),
-    );
+    actionChildren.push(ui.badge({ text: I18n.T("probe.failed"), variant: "danger", icon: "circle-exclamation" }));
     actionChildren.push(
       ui.iconButton({
         key: `acp-recheck-${agent.id}`,

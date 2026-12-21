@@ -59,7 +59,7 @@ export default plugin.defineWindow((ctx) => {
       title: I18n.T("title"),
       size: "tall",
       onDismiss: () => controller.deactivate(),
-      render: (view) => renderNavigator(view, { pluginId: ctx.id, controller, I18n }),
+      render: (view) => renderNavigator(view, { controller, I18n }),
     });
   }
   registerLocalized();

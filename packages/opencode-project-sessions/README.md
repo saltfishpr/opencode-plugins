@@ -14,7 +14,7 @@
 
 前置条件：
 
-- OpenCode Desktop `>= 2.6.0`（纯 Desktop GUI 插件，无需服务端安装）。
+- OpenCode Desktop `>= 2.6.6`（纯 Desktop GUI 插件；使用本机服务器时无需额外安装，使用远端服务器时需在对应服务器安装，且远端加载的插件只能访问来源服务器）。
 
 ```bash
 opencode plugin add @saltfishpr/opencode-project-sessions@latest

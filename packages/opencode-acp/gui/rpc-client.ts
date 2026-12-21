@@ -8,7 +8,7 @@ const RETRY_DELAYS_SECONDS = [0.5, 1, 2, 4] as const;
 
 type AcpMethods = (typeof AcpRpc)["methods"];
 type AcpEvents = (typeof AcpRpc)["events"];
-type AcpEventData<K extends keyof AcpEvents> = Rpc.Output<AcpEvents[K]["schema"]>;
+export type AcpEventData<K extends keyof AcpEvents> = Rpc.Output<AcpEvents[K]["schema"]>;
 
 export type AcpMethod = keyof AcpMethods & string;
 export type AcpInput<M extends AcpMethod> = Rpc.Input<AcpMethods[M]["input"]>;
@@ -41,6 +41,12 @@ export interface RpcFailure {
 
 export type RpcCallResult<T> = { readonly ok: true; readonly output: T } | RpcFailure;
 
+interface AcpRpcBody<M extends AcpMethod> {
+  readonly output: AcpOutput<M>;
+  readonly type?: string;
+  readonly message?: string;
+}
+
 export interface RpcCallOptions extends ServerRequestOptions {
   /** Optional cancellation check evaluated before each attempt and between retries. */
   readonly isCancelled?: () => boolean;
@@ -69,9 +75,9 @@ export async function callAcpRpc<M extends AcpMethod>(
       return { ok: false, status: 0, message: "Cancelled" };
     }
 
-    let res: ServerResponse;
+    let res: ServerResponse<AcpRpcBody<M>>;
     try {
-      res = await Server.RpcAsync(ACP_RPC_ID, method, input, req);
+      res = await Server.RpcAsync<AcpRpcBody<M>, AcpInput<M>>(ACP_RPC_ID, method, input, req);
     } catch (error) {
       return {
         ok: false,
@@ -81,14 +87,14 @@ export async function callAcpRpc<M extends AcpMethod>(
     }
 
     if (res.ok) {
-      const body = res.json as { output: AcpOutput<M> } | undefined;
-      if (body === undefined) {
+      const body = res.json;
+      if (body?.output === undefined) {
         return { ok: false, status: res.status, message: "Invalid RPC response" };
       }
       return { ok: true, output: body.output };
     }
 
-    const body = res.json as { type?: string; message?: string } | undefined;
+    const body = res.json;
     const type = typeof body?.type === "string" && body.type !== "" ? body.type : undefined;
     const message =
       (typeof res.error === "string" && res.error !== "" ? res.error : undefined) ??
@@ -111,11 +117,26 @@ export type ParsedAcpEvent =
   | { readonly type: "taskRemoved"; readonly data: AcpEventData<"taskRemoved">; readonly directory?: string }
   | { readonly type: "timelinePatch"; readonly data: AcpEventData<"timelinePatch">; readonly directory?: string };
 
-/** Narrows an `rpc.acp.*` `ServerEvent` into a strongly-typed discriminated union. */
-export function parseAcpEvent(event: ServerEvent): ParsedAcpEvent | undefined {
+export type AcpEventType = keyof AcpEvents & string;
+
+/** Narrows a typed `rpc.acp.*` `ServerEvent` into a strongly-typed discriminated union. */
+export function parseAcpEvent(
+  type: "taskUpdated",
+  event: ServerEvent<AcpEventData<"taskUpdated">>,
+): Extract<ParsedAcpEvent, { readonly type: "taskUpdated" }> | undefined;
+export function parseAcpEvent(
+  type: "taskRemoved",
+  event: ServerEvent<AcpEventData<"taskRemoved">>,
+): Extract<ParsedAcpEvent, { readonly type: "taskRemoved" }> | undefined;
+export function parseAcpEvent(
+  type: "timelinePatch",
+  event: ServerEvent<AcpEventData<"timelinePatch">>,
+): Extract<ParsedAcpEvent, { readonly type: "timelinePatch" }> | undefined;
+export function parseAcpEvent(type: AcpEventType, event: ServerEvent<unknown>): ParsedAcpEvent | undefined {
   if (typeof event.data !== "object" || event.data === null || Array.isArray(event.data)) {
     return undefined;
   }
+  if (event.type !== `rpc.acp.${type}`) return undefined;
   const raw = event.data as { readonly eventLocation?: { readonly directory?: string } };
   const locationDir =
     typeof raw.eventLocation?.directory === "string" && raw.eventLocation.directory !== ""
@@ -123,14 +144,11 @@ export function parseAcpEvent(event: ServerEvent): ParsedAcpEvent | undefined {
       : undefined;
   const directory = typeof event.directory === "string" && event.directory !== "" ? event.directory : locationDir;
 
-  if (event.type === "rpc.acp.taskUpdated") {
-    return { type: "taskUpdated", data: event.data as AcpEventData<"taskUpdated">, directory };
+  if (type === "taskUpdated") {
+    return { type, data: event.data as AcpEventData<"taskUpdated">, directory };
   }
-  if (event.type === "rpc.acp.taskRemoved") {
-    return { type: "taskRemoved", data: event.data as AcpEventData<"taskRemoved">, directory };
+  if (type === "taskRemoved") {
+    return { type, data: event.data as AcpEventData<"taskRemoved">, directory };
   }
-  if (event.type === "rpc.acp.timelinePatch") {
-    return { type: "timelinePatch", data: event.data as AcpEventData<"timelinePatch">, directory };
-  }
-  return undefined;
+  return { type: "timelinePatch", data: event.data as AcpEventData<"timelinePatch">, directory };
 }

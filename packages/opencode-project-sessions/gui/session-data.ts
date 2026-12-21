@@ -60,11 +60,21 @@ const VCS_MAX_CONCURRENCY = 6;
 const VCS_RETRY_COOLDOWN_MS = 30_000;
 const META_THROTTLE_SECONDS = 0.08;
 
-function eventDirectory(event: ServerEvent): string | undefined {
+type BranchUpdatedData = {
+  readonly branch?: string;
+  readonly eventLocation?: { readonly directory?: string };
+};
+
+function eventDirectory(event: ServerEvent<BranchUpdatedData>): string | undefined {
   const data: unknown = event.data;
   const nested = isRecord(data) && isRecord(data.eventLocation) ? data.eventLocation.directory : undefined;
   const directory = nested ?? event.directory;
   return typeof directory === "string" && directory !== "" ? directory : undefined;
+}
+
+function eventBranch(event: ServerEvent<BranchUpdatedData>): string | null {
+  const data: unknown = event.data;
+  return isRecord(data) && typeof data.branch === "string" && data.branch !== "" ? data.branch : null;
 }
 
 export function createSessionData(
@@ -84,10 +94,9 @@ export function createSessionData(
   // `null` caches a checked non-Git directory so scrolling does not refetch it.
   const branchCache = new Map<string, string | null>();
   const branchRetryAt = new Map<string, number>();
+  const branchEventVersion = new Map<string, number>();
   const branchTasks = new Map<string, TaskHandle>();
-  const branchStale = new Set<string>();
   const branchQueue = new Map<string, BranchItem>();
-  const branchForce = new Set<string>();
 
   const seenStatus = new Map<string, string>();
 
@@ -146,17 +155,14 @@ export function createSessionData(
     for (const key of branchQueue.keys()) {
       if (key.startsWith(prefix)) branchQueue.delete(key);
     }
-    for (const key of branchStale) {
-      if (key.startsWith(prefix)) branchStale.delete(key);
-    }
-    for (const key of branchForce) {
-      if (key.startsWith(prefix)) branchForce.delete(key);
-    }
     for (const key of branchCache.keys()) {
       if (key.startsWith(prefix)) branchCache.delete(key);
     }
     for (const key of branchRetryAt.keys()) {
       if (key.startsWith(prefix)) branchRetryAt.delete(key);
+    }
+    for (const key of branchEventVersion.keys()) {
+      if (key.startsWith(prefix)) branchEventVersion.delete(key);
     }
   }
 
@@ -170,11 +176,16 @@ export function createSessionData(
 
   function fetchBranch(key: string, item: BranchItem): void {
     const token = epoch;
+    const eventVersion = branchEventVersion.get(key) ?? 0;
     const handle = task.spawn(async () => {
       try {
         const res = await api.getVcsBranch(item.server, item.directory);
         if (!active || token !== epoch) return;
         branchTasks.delete(key);
+        if ((branchEventVersion.get(key) ?? 0) !== eventVersion) {
+          pumpBranches();
+          return;
+        }
         if (res.ok) {
           branchRetryAt.delete(key);
           const prev = branchCache.get(key) ?? null;
@@ -183,16 +194,13 @@ export function createSessionData(
         } else {
           branchRetryAt.set(key, System.Now() + VCS_RETRY_COOLDOWN_MS);
         }
-        if (branchStale.delete(key)) {
-          branchForce.add(key);
-          branchQueue.set(key, item);
-        }
         pumpBranches();
       } catch {
         if (!active || token !== epoch) return;
         branchTasks.delete(key);
-        branchStale.delete(key);
-        branchRetryAt.set(key, System.Now() + VCS_RETRY_COOLDOWN_MS);
+        if ((branchEventVersion.get(key) ?? 0) === eventVersion) {
+          branchRetryAt.set(key, System.Now() + VCS_RETRY_COOLDOWN_MS);
+        }
         pumpBranches();
       }
     });
@@ -206,26 +214,18 @@ export function createSessionData(
       if (next.done) break;
       const [key, item] = next.value;
       branchQueue.delete(key);
-      const forced = branchForce.delete(key);
-      if (branchTasks.has(key)) {
-        if (forced) branchStale.add(key);
-        continue;
-      }
+      if (branchTasks.has(key)) continue;
       if (!isServerAvailable(Servers, item.server)) continue;
-      if (!forced && (branchCache.has(key) || (branchRetryAt.get(key) ?? 0) > now)) continue;
+      if (branchCache.has(key) || (branchRetryAt.get(key) ?? 0) > now) continue;
       fetchBranch(key, item);
     }
   }
 
-  function queueBranch(item: BranchItem, forced: boolean): void {
+  function queueBranch(item: BranchItem): void {
     if (!active || !isServerAvailable(Servers, item.server)) return;
     const key = groupKey(item.server, item.directory);
-    if (branchTasks.has(key)) {
-      if (forced) branchStale.add(key);
-      return;
-    }
-    if (!forced && (branchCache.has(key) || (branchRetryAt.get(key) ?? 0) > System.Now())) return;
-    if (forced) branchForce.add(key);
+    if (branchTasks.has(key)) return;
+    if (branchCache.has(key) || (branchRetryAt.get(key) ?? 0) > System.Now()) return;
     branchQueue.set(key, item);
     scheduleBranchPump();
   }
@@ -355,15 +355,19 @@ export function createSessionData(
     markMeta();
   }
 
-  function onBranchUpdated(event: ServerEvent): void {
+  function onBranchUpdated(event: ServerEvent<BranchUpdatedData>): void {
+    if (event.type !== "vcs.branch.updated") return;
     const server = normalizeServerKey(event.serverId);
     const directory = eventDirectory(event);
     if (!server || !directory) return;
     const key = groupKey(server, directory);
+    const branch = eventBranch(event);
     branchRetryAt.delete(key);
-    if (branchCache.has(key) || branchTasks.has(key)) {
-      queueBranch({ server, directory }, true);
-    }
+    branchQueue.delete(key);
+    branchEventVersion.set(key, (branchEventVersion.get(key) ?? 0) + 1);
+    const previous = branchCache.get(key);
+    branchCache.set(key, branch);
+    if (previous !== branch) markMeta();
   }
 
   return {
@@ -386,7 +390,7 @@ export function createSessionData(
         });
       });
       sessionsConn = Sessions.Changed.Connect(onSessionChanged);
-      branchConn = Server.OnEvent("vcs.branch.updated", { server: "*" }).Connect(onBranchUpdated);
+      branchConn = Server.OnEvent<BranchUpdatedData>("vcs.branch.updated", { server: "*" }).Connect(onBranchUpdated);
       startAll();
     },
 
@@ -417,9 +421,8 @@ export function createSessionData(
       for (const handle of branchTasks.values()) handle.cancel();
       branchTasks.clear();
       branchQueue.clear();
-      branchStale.clear();
-      branchForce.clear();
       branchRetryAt.clear();
+      branchEventVersion.clear();
       branchCache.clear();
       seenStatus.clear();
     },
@@ -493,7 +496,7 @@ export function createSessionData(
 
     prefetchBranches(items) {
       if (!active) return;
-      for (const item of items) queueBranch(item, false);
+      for (const item of items) queueBranch(item);
     },
   };
 }

@@ -13,7 +13,7 @@
 
 前置条件：
 
-- OpenCode Desktop `>= 2.6.0`（仅支持 Desktop）。
+- OpenCode Desktop `>= 2.6.6`（仅支持 Desktop）。
 - 使用远端服务器上的会话时，需在对应服务器也安装本插件并连接账号。
 
 ```bash

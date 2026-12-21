@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Launch an isolated OpenCode Desktop (v2.6.0+) that loads Psychoscript GUI plugins
+ * Launch an isolated OpenCode Desktop (v2.6.6+) that loads Psychoscript GUI plugins
  * from this workspace using native `RUNE_DIRS_ROOT`, `--plugin-dir`, `--plugin-hot`,
  * and `--plugin-index`.
  */
@@ -114,7 +114,7 @@ function valueOf(argv, index, name) {
 function printHelp() {
   console.log(`Usage: node scripts/desktop-test.mjs [options]
 
-Launches an isolated OpenCode Desktop (v2.6.0+) using RUNE_DIRS_ROOT and --plugin-dir.
+Launches an isolated OpenCode Desktop (v2.6.6+) using RUNE_DIRS_ROOT and --plugin-dir.
 
 Options:
   --plugins <list>   Package directory names or npm names, comma/space separated (or "all")

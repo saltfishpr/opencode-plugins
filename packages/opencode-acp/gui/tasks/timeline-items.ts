@@ -205,36 +205,9 @@ export function renderAgentThought(ctx: TimelineRenderContext, item: TimelineAge
   const preview = summarizeInlineText(item.text, 84);
   const thoughtLabel = preview.length > 0 ? `${I18n.T("timeline.thought")}: ${preview}` : I18n.T("timeline.thought");
 
-  const children: UiNode[] = [
-    ui.row(
-      {
-        key: `acp-thought-trigger-${item.seq}`,
-        role: "button",
-        label: thoughtLabel,
-        w: "full",
-        gap: 6,
-        align: "center",
-        px: 6,
-        py: 4,
-        radius: 5,
-        hover: "surface-hover",
-        cursor: "pointer",
-        onPress: view.Handler(() => {
-          state.toggleExpanded(item.seq, expandKey, false);
-        }),
-      },
-      [
-        ui.text(I18n.T("timeline.thought"), { size: 12, weight: "medium", color: "text-weak", noWrap: true }),
-        !expanded && preview.length > 0
-          ? ui.text(preview, { size: 12, color: "text-muted", truncate: true, shrink: true, minW: 0, dir: "auto" })
-          : null,
-        ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
-      ],
-    ),
-  ];
-
+  const body: UiNode[] = [];
   if (expanded && (item.content.length > 0 || item.text.length > 0)) {
-    children.push(
+    body.push(
       ui.row({ key: `acp-thought-body-${item.seq}`, w: "full", pl: 12, pt: 4, pb: 4, gap: 8 }, [
         ui.box({ w: 2, fill: "border-weak", radius: 1, shrink: false }),
         ui.col({ grow: 1, minW: 0, gap: 6 }, renderMessageContent(ctx, item)),
@@ -242,7 +215,23 @@ export function renderAgentThought(ctx: TimelineRenderContext, item: TimelineAge
     );
   }
 
-  return ui.col({ key: `acp-tl-thought-${item.seq}`, w: "full" }, children);
+  return ui.col({ key: `acp-tl-thought-${item.seq}`, w: "full" }, [
+    ui.collapsible(
+      {
+        key: `acp-thought-trigger-${item.seq}`,
+        w: "full",
+        title: expanded ? I18n.T("timeline.thought") : thoughtLabel,
+        open: expanded,
+        icon: expanded ? "chevron-down" : "chevron-right",
+        ghost: true,
+        size: "small",
+        onToggle: view.Handler(() => {
+          state.toggleExpanded(item.seq, expandKey, false);
+        }),
+      },
+      body,
+    ),
+  ]);
 }
 
 function renderPlanEntry(entry: PlanEntryDto, key: string): UiNode {
@@ -269,9 +258,22 @@ function renderPlanEntry(entry: PlanEntryDto, key: string): UiNode {
 
 export function renderPlan(I18n: I18nService, item: TimelinePlanItemDto): UiNode {
   let metaText: string | undefined;
+  let progress: UiNode | null = null;
   if (item.plan.type === "items") {
+    const total = item.plan.entries.length;
     const done = item.plan.entries.filter((e) => e.status === "completed").length;
-    metaText = I18n.T("timeline.plan.progress", { done, total: item.plan.entries.length });
+    metaText = I18n.T("timeline.plan.progress", { done, total });
+    if (total > 0) {
+      progress = ui.progressBar({
+        key: `acp-plan-progress-${item.seq}`,
+        w: "full",
+        value: done,
+        max: total,
+        tone: done === total ? "success" : "accent",
+        height: 4,
+        label: metaText,
+      });
+    }
   } else if (item.plan.path) {
     metaText = item.plan.path;
   }
@@ -297,6 +299,7 @@ export function renderPlan(I18n: I18nService, item: TimelinePlanItemDto): UiNode
       ui.text(I18n.T("timeline.plan.title"), { size: 12, weight: "semibold", color: "text-strong" }),
       metaText !== undefined ? ui.text(metaText, META_TEXT, { dir: "auto" }) : null,
     ]),
+    progress,
     body,
   ]);
 }
@@ -309,42 +312,70 @@ export function renderCompaction(ctx: TimelineRenderContext, item: TimelineCompa
       : item.status === "failed"
         ? I18n.T("timeline.compaction.failed")
         : I18n.T("timeline.compaction.title");
-  const hasSummary = item.summaryText.trim().length > 0 || item.summary?.some((block) => block.type !== "text");
+  const hasSummary =
+    item.summaryText.trim().length > 0 || Boolean(item.summary?.some((block) => block.type !== "text"));
   const expandKey = `compaction:${item.seq}`;
   const expanded = hasSummary && state.isExpanded(expandKey, false);
-
-  const children: UiNode[] = [
-    ui.row(
-      {
-        key: `acp-comp-bar-${item.seq}`,
-        role: hasSummary ? "button" : undefined,
-        label: hasSummary ? label : undefined,
-        w: "full",
-        gap: 8,
-        align: "center",
-        py: 4,
-        cursor: hasSummary ? "pointer" : "default",
-        onPress: hasSummary
-          ? view.Handler(() => {
-              state.toggleExpanded(item.seq, expandKey, false);
-            })
-          : undefined,
-      },
-      [
-        ui.box({ grow: 1, h: 1, fill: "border-weak" }),
-        ui.row({ gap: 5, align: "center", shrink: false }, [
-          item.status === "in_progress" ? ui.loader({ size: 12 }) : null,
-          item.status === "failed" ? ui.icon("circle-exclamation", { size: 13, color: "status-danger" }) : null,
-          ui.text(label, {
-            size: 11,
-            color: item.status === "failed" ? "status-danger" : "text-muted",
-            noWrap: true,
-          }),
-          hasSummary ? ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }) : null,
+  const summary: UiNode[] = expanded
+    ? [
+        ui.row({ key: `acp-comp-sum-${item.seq}`, w: "full", pl: 12, pt: 4, gap: 8 }, [
+          ui.box({ w: 2, fill: "border-weak", radius: 1, shrink: false }),
+          ui.col({ grow: 1, minW: 0, gap: 6 }, renderMessageContent(ctx, item)),
         ]),
-        ui.box({ grow: 1, h: 1, fill: "border-weak" }),
-      ],
-    ),
+      ]
+    : [];
+
+  const useCollapsible = hasSummary && item.status === "completed";
+  const children: UiNode[] = [
+    useCollapsible
+      ? ui.collapsible(
+          {
+            key: `acp-comp-bar-${item.seq}`,
+            w: "full",
+            title: label,
+            open: expanded,
+            icon: expanded ? "chevron-down" : "chevron-right",
+            ghost: true,
+            size: "small",
+            onToggle: view.Handler(() => {
+              state.toggleExpanded(item.seq, expandKey, false);
+            }),
+          },
+          summary,
+        )
+      : ui.row(
+          {
+            key: `acp-comp-bar-${item.seq}`,
+            role: hasSummary ? "button" : undefined,
+            label: hasSummary ? label : undefined,
+            w: "full",
+            gap: 8,
+            align: "center",
+            py: 4,
+            cursor: hasSummary ? "pointer" : "default",
+            onPress: hasSummary
+              ? view.Handler(() => {
+                  state.toggleExpanded(item.seq, expandKey, false);
+                })
+              : undefined,
+          },
+          [
+            ui.box({ grow: 1, h: 1, fill: "border-weak" }),
+            ui.row({ gap: 5, align: "center", shrink: false }, [
+              item.status === "in_progress" ? ui.loader({ size: 12 }) : null,
+              item.status === "failed" ? ui.icon("circle-exclamation", { size: 13, color: "status-danger" }) : null,
+              ui.text(label, {
+                size: 11,
+                color: item.status === "failed" ? "status-danger" : "text-muted",
+                noWrap: true,
+              }),
+              hasSummary
+                ? ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" })
+                : null,
+            ]),
+            ui.box({ grow: 1, h: 1, fill: "border-weak" }),
+          ],
+        ),
   ];
 
   if (item.error) {
@@ -363,14 +394,7 @@ export function renderCompaction(ctx: TimelineRenderContext, item: TimelineCompa
     );
   }
 
-  if (expanded) {
-    children.push(
-      ui.row({ key: `acp-comp-sum-${item.seq}`, w: "full", pl: 12, pt: 4, gap: 8 }, [
-        ui.box({ w: 2, fill: "border-weak", radius: 1, shrink: false }),
-        ui.col({ grow: 1, minW: 0, gap: 6 }, renderMessageContent(ctx, item)),
-      ]),
-    );
-  }
+  if (!useCollapsible) children.push(...summary);
 
   return ui.col({ key: `acp-tl-comp-${item.seq}`, w: "full", gap: 4 }, children);
 }

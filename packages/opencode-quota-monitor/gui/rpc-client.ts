@@ -6,6 +6,12 @@ const QUOTA_RPC_ID: (typeof Quota)["id"] = "opencode-quota-monitor";
 
 type QuotaRead = (typeof Quota)["methods"]["read"];
 
+interface QuotaRpcBody {
+  readonly output?: QuotaReadOutput;
+  readonly type?: string;
+  readonly message?: string;
+}
+
 export type QuotaReadResult =
   | { readonly ok: true; readonly output: QuotaReadOutput }
   | { readonly ok: false; readonly kind: "unsupported" }
@@ -48,9 +54,9 @@ export async function rpcReadQuota(
   input: Rpc.Input<QuotaRead["input"]>,
   options: ServerRequestOptions,
 ): Promise<QuotaReadResult> {
-  let res: ServerResponse;
+  let res: ServerResponse<QuotaRpcBody>;
   try {
-    res = await Server.RpcAsync(QUOTA_RPC_ID, "read", input, options);
+    res = await Server.RpcAsync<QuotaRpcBody, Rpc.Input<QuotaRead["input"]>>(QUOTA_RPC_ID, "read", input, options);
   } catch (error) {
     return { ok: false, kind: "error", error: errorMessage(error) };
   }
@@ -68,8 +74,9 @@ export async function rpcReadQuota(
     return { ok: false, kind: "error", error };
   }
 
-  if (!isRecord(res.json) || !isQuotaReadOutput(res.json.output)) {
+  const body = res.json;
+  if (!isRecord(body) || !isQuotaReadOutput(body.output)) {
     return { ok: false, kind: "error", error: "Invalid RPC response" };
   }
-  return { ok: true, output: res.json.output };
+  return { ok: true, output: body.output };
 }

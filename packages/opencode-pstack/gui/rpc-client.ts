@@ -9,6 +9,12 @@ export type PstackMethod = keyof PstackMethods;
 export type PstackInput<M extends PstackMethod> = Rpc.Input<PstackMethods[M]["input"]>;
 export type PstackOutput<M extends PstackMethod> = Rpc.Output<PstackMethods[M]["output"]>;
 
+interface PstackRpcBody<M extends PstackMethod> {
+  readonly output?: PstackOutput<M>;
+  readonly type?: string;
+  readonly message?: string;
+}
+
 export interface RpcFailure {
   readonly status: number;
   readonly type?: string;
@@ -25,9 +31,9 @@ export async function callPstackRpc<M extends PstackMethod>(
   input: PstackInput<M>,
   timeoutSeconds: number,
 ): Promise<RpcResult<PstackOutput<M>>> {
-  let res: ServerResponse;
+  let res: ServerResponse<PstackRpcBody<M>>;
   try {
-    res = await serverService.RpcAsync(PSTACK_RPC_ID, method, input, {
+    res = await serverService.RpcAsync<PstackRpcBody<M>, PstackInput<M>>(PSTACK_RPC_ID, method, input, {
       server: serverKey,
       timeout: timeoutSeconds,
     });
@@ -38,13 +44,13 @@ export async function callPstackRpc<M extends PstackMethod>(
     };
   }
   if (res.ok) {
-    const body = res.json as { output?: PstackOutput<M> } | undefined;
+    const body = res.json;
     if (body?.output === undefined) {
       return { ok: false, error: { status: res.status, message: "Invalid RPC response payload" } };
     }
     return { ok: true, output: body.output };
   }
-  const body = res.json as { type?: string; message?: string } | undefined;
+  const body = res.json;
   const type = typeof body?.type === "string" && body.type !== "" ? body.type : undefined;
   const message =
     (typeof body?.message === "string" && body.message !== "" ? body.message : undefined) ??

@@ -148,23 +148,34 @@ export function entryKey(server: string, sessionID: string): string {
   return `${server}\0${sessionID}`;
 }
 
-export function resolveCurrentSession(Sessions: SessionsService): CurrentSession | undefined {
+export function resolveCurrentSession(Sessions: SessionsService, App: AppService): CurrentSession | undefined {
   const routed = Sessions.Routed();
-  if (!routed) return undefined;
-  const server = normalizeServerKey(routed.serverId) ?? "local";
-  let id = routed.id;
-  let directory = routed.directory;
-  let projectID = routed.projectId;
-  let parent = routed.parentId;
-  for (let depth = 0; parent && depth < MAX_PARENT_DEPTH; depth++) {
-    id = parent;
-    const ancestor = Sessions.Get(parent, server);
-    if (!ancestor) break;
-    directory = ancestor.directory;
-    projectID = ancestor.projectId;
-    parent = ancestor.parentId;
+  if (routed) {
+    const server = normalizeServerKey(routed.serverId) ?? "local";
+    let id = routed.id;
+    let directory = routed.directory;
+    let projectID = routed.projectId;
+    let parent = routed.parentId;
+    for (let depth = 0; parent && depth < MAX_PARENT_DEPTH; depth++) {
+      id = parent;
+      const ancestor = Sessions.Get(parent, server);
+      if (!ancestor) break;
+      directory = ancestor.directory;
+      projectID = ancestor.projectId;
+      parent = ancestor.parentId;
+    }
+    return { server, id, directory, projectID };
   }
-  return { server, id, directory, projectID };
+  const route = App.Route();
+  if ((route.kind === "draft" || route.kind === "home") && route.server && route.directory) {
+    return {
+      server: normalizeServerKey(route.server) ?? "local",
+      id: "",
+      directory: route.directory,
+      projectID: undefined,
+    };
+  }
+  return undefined;
 }
 
 /** Monotonic integer bucket matching the relative-time label boundaries (now / minutes / hours / days). */
@@ -189,9 +200,16 @@ function projectAtDirectory(project: ProjectRecord, directory: string): boolean 
   );
 }
 
-function projectContains(project: ProjectRecord, directory: string): boolean {
-  const key = pathKey(project.canonical);
-  return key !== "/" && directory.startsWith(`${key}/`);
+function projectMatchDepth(project: ProjectRecord, directory: string): number {
+  if (project.id === GLOBAL_PROJECT) return -1;
+  let depth = -1;
+  for (const root of [project.canonical, ...project.sandboxes]) {
+    const key = pathKey(root);
+    if (key !== "/" && (directory === key || directory.startsWith(`${key}/`))) {
+      depth = Math.max(depth, key.length);
+    }
+  }
+  return depth;
 }
 
 /**
@@ -212,8 +230,9 @@ export function projectForLocation(
   const own = projects.find((project) => project.id === projectID && project.id !== GLOBAL_PROJECT);
   if (own) return own;
   return projects
-    .filter((project) => project.id !== GLOBAL_PROJECT && projectContains(project, key))
-    .sort((a, b) => pathKey(b.canonical).length - pathKey(a.canonical).length)[0];
+    .map((project) => ({ project, depth: projectMatchDepth(project, key) }))
+    .filter((item) => item.depth >= 0)
+    .sort((a, b) => b.depth - a.depth)[0]?.project;
 }
 
 export function directoryName(directory: string): string {

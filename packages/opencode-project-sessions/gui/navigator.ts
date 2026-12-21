@@ -352,6 +352,7 @@ export function createNavigator(
 ): NavigatorController {
   const Sessions = ctx.GetService("Sessions");
   const Servers = ctx.GetService("Servers");
+  const App = ctx.GetService("App");
   const Dialog = ctx.GetService("Dialog");
   const I18n = ctx.GetService("I18n");
   const Theme = ctx.GetService("Theme");
@@ -391,7 +392,9 @@ export function createNavigator(
     return current ? `${current.server}\0${current.id}\0${current.directory}\0${current.projectID ?? ""}` : "";
   }
 
-  function getStructure(current: CurrentSession | undefined = resolveCurrentSession(Sessions)): StructureProjection {
+  function getStructure(
+    current: CurrentSession | undefined = resolveCurrentSession(Sessions, App),
+  ): StructureProjection {
     const dataVersion = data.structureVersion();
     if (groupsCache?.version !== dataVersion) {
       groupsCache = { version: dataVersion, groups: groupSessions(data.snapshots()) };
@@ -459,7 +462,7 @@ export function createNavigator(
     pendingPrefetch ??= task.defer(() => {
       pendingPrefetch = undefined;
       if (!active || task.signal.aborted) return;
-      const current = resolveCurrentSession(Sessions);
+      const current = resolveCurrentSession(Sessions, App);
       const struct = getStructure(current);
       ensurePrefetched(struct, resolveActiveIndex(struct, state, current));
     });
@@ -501,7 +504,7 @@ export function createNavigator(
   }
 
   function interact(): { struct: StructureProjection; activeIndex: number } {
-    const current = resolveCurrentSession(Sessions);
+    const current = resolveCurrentSession(Sessions, App);
     const struct = getStructure(current);
     const activeIndex = resolveActiveIndex(struct, state, current);
     if (!state.orderFrozen) recordRanks(struct.ordered);
@@ -609,7 +612,7 @@ export function createNavigator(
       deps.notify();
       return;
     }
-    syncActiveAfterDataChange(resolveCurrentSession(Sessions), data.syncStatus().loading, false);
+    syncActiveAfterDataChange(resolveCurrentSession(Sessions, App), data.syncStatus().loading, false);
     deps.notify();
   }
 
@@ -693,7 +696,7 @@ export function createNavigator(
           if (!task.signal.aborted && Dialog.IsOpen(dialogId)) activate();
         });
       }
-      const current = resolveCurrentSession(Sessions);
+      const current = resolveCurrentSession(Sessions, App);
       const servers = Servers.List();
       const op = actions.op();
       const locked = op !== undefined;
@@ -846,7 +849,7 @@ export function createNavigator(
     onVisibleRows(first, last) {
       visibleRange = { first, last };
       if (!active) return;
-      const current = resolveCurrentSession(Sessions);
+      const current = resolveCurrentSession(Sessions, App);
       const struct = getStructure(current);
       ensurePrefetched(struct, resolveActiveIndex(struct, state, current));
     },
@@ -903,7 +906,7 @@ export function createNavigator(
     onDataChanged(kind) {
       if (!active || task.signal.aborted) return;
       if (kind === "structure") {
-        syncActiveAfterDataChange(resolveCurrentSession(Sessions), data.syncStatus().loading, true);
+        syncActiveAfterDataChange(resolveCurrentSession(Sessions, App), data.syncStatus().loading, true);
       }
       deps.notify();
     },

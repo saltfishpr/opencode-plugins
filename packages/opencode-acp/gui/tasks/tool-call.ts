@@ -372,7 +372,7 @@ function renderFilePath(fileTarget: Target, growName: boolean): (UiNode | null)[
   ];
 }
 
-function renderChip(key: string, icon: IconName, label: string, value: string): UiNode {
+function renderChip(key: string, icon: BuiltinIconName, label: string, value: string): UiNode {
   return ui.row(CONTENT_CHIP_STYLE, { key, help: value }, [
     ui.icon(icon, { size: 13, color: "icon-weak" }),
     ui.text(label, { size: 12, color: "text-base" }),
@@ -723,7 +723,7 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
           return renderChip(bKey, "terminal", I18n.T("timeline.tool.terminal"), block.terminalId);
 
         case "session":
-          return renderChip(bKey, "sessions-stack", I18n.T("timeline.tool.session"), block.sessionId);
+          return renderChip(bKey, "speech-bubble", I18n.T("timeline.tool.session"), block.sessionId);
 
         case "files":
           return ui.col(

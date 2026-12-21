@@ -13,8 +13,6 @@ export type SessionQuery = {
   readonly cursor?: string;
 };
 
-export type Worktree = { readonly directory: string; readonly strategy?: string };
-
 export type ServerApi = {
   listSessions(server: string, query: SessionQuery): Promise<ApiResult<SessionPage>>;
   paginateSessions(
@@ -26,8 +24,6 @@ export type ServerApi = {
   listProjects(server: string, archived?: boolean): Promise<ApiResult<readonly ProjectRecord[]>>;
   archiveSession(server: string, sessionID: string): Promise<ApiResult<void>>;
   deleteSession(server: string, sessionID: string): Promise<ApiResult<void>>;
-  listWorktrees(server: string, projectID: string): Promise<ApiResult<readonly Worktree[]>>;
-  removeWorktree(server: string, projectID: string, directory: string): Promise<ApiResult<void>>;
   getVcsBranch(server: string, directory: string): Promise<ApiResult<string | null>>;
 };
 
@@ -133,25 +129,6 @@ export function createServerApi(Server: ServerService): ServerApi {
 
     async deleteSession(server, sessionID) {
       const res = await request(server, "DELETE", `/api/session/${encode(sessionID)}`);
-      return res.ok ? { ok: true, value: undefined } : res;
-    },
-
-    async listWorktrees(server, projectID) {
-      const res = await request(server, "GET", `/api/worktree?projectID=${encode(projectID)}`);
-      if (!res.ok) return res;
-      const list = unwrapData(res.value);
-      if (!Array.isArray(list)) return MALFORMED;
-      const worktrees = list.flatMap((item): Worktree[] => {
-        if (!isRecord(item)) return [];
-        const { directory, strategy } = item;
-        if (typeof directory !== "string" || directory === "") return [];
-        return [{ directory, strategy: typeof strategy === "string" && strategy !== "" ? strategy : undefined }];
-      });
-      return { ok: true, value: worktrees };
-    },
-
-    async removeWorktree(server, projectID, directory) {
-      const res = await request(server, "DELETE", "/api/worktree", { projectID, directory, force: true });
       return res.ok ? { ok: true, value: undefined } : res;
     },
 

@@ -1,6 +1,5 @@
 import {
   isServerAvailable,
-  pathKey,
   projectAtCanonical,
   type ActionKind,
   type ActionTarget,
@@ -36,7 +35,7 @@ export type Actions = {
   remove(entry: Entry): Promise<void>;
   hideProject(group: ProjectGroup): void;
   restoreProject(group: ProjectGroup): void;
-  /** Deletes every session of the project and force-removes its managed worktrees, after a confirmation. */
+  /** Deletes every session of the project, after a confirmation. */
   deleteProject(group: ProjectGroup): Promise<void>;
   /** Clears visible error on dialog close while preserving any running op lock. */
   onDialogClosed(): void;
@@ -150,19 +149,7 @@ export function createActions(
       );
     }
     await Promise.all(workers);
-    if (task.signal.aborted || failed) return false;
-    if (!projectID) return true;
-
-    const worktrees = await api.listWorktrees(group.server, projectID);
-    if (task.signal.aborted || !worktrees.ok) return false;
-    const root = pathKey(group.directory);
-    for (const worktree of worktrees.value) {
-      if (task.signal.aborted) return false;
-      if (!worktree.strategy || pathKey(worktree.directory) === root) continue;
-      const res = await api.removeWorktree(group.server, projectID, worktree.directory);
-      if (!res.ok && res.status !== NOT_FOUND) failed = true;
-    }
-    return !failed;
+    return !task.signal.aborted && !failed;
   }
 
   async function changeSession(entry: Entry, kind: "archive" | "delete"): Promise<void> {

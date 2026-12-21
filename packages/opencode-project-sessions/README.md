@@ -28,7 +28,7 @@ opencode plugin add @saltfishpr/opencode-project-sessions@latest
 
 - 项目行提供新建会话和隐藏项目操作。新建会话会打开该项目目录下的新会话草稿，发送第一条消息后才会创建会话。
 - 隐藏不会删除会话、worktree 或本地文件；在「已隐藏」筛选中可以恢复项目，或对项目执行永久删除。
-- 永久删除项目会清除该项目的全部会话（包括已归档会话和子智能体会话）并强制删除托管的 worktree，worktree 中未提交的改动也会丢失，且无法撤销。主项目目录、Git 分支和项目元数据保持不变。
+- 永久删除项目只清除该项目的全部会话（包括已归档会话和子智能体会话），不会删除项目目录、worktree、Git 分支或项目元数据，且无法撤销。
 - 会话行支持归档和永久删除；归档只移出列表，不删除数据。
 - 列表只显示未归档的主会话，不包含子智能体会话。
 
@@ -46,9 +46,9 @@ opencode plugin add @saltfishpr/opencode-project-sessions@latest
 
 ## 数据与隐私
 
-- 归档、删除会话和删除 worktree 需要 `server-write` 权限，安装时 Desktop 会提示授权。
+- 归档、删除会话和永久删除项目需要 `server-write` 权限，安装时 Desktop 会提示授权。
 - 浏览状态（展开状态、显示数量、筛选范围）和已隐藏项目保存在插件本地状态中。
-- 插件通过 OpenCode Server API 读取和操作项目会话与 worktree，不直接读写磁盘上的项目或会话文件，不发起外部网络请求，也不执行外部程序。
+- 插件通过 OpenCode Server API 读取和操作项目会话，不直接读写磁盘上的项目或会话文件，不发起外部网络请求，也不执行外部程序。
 
 ## License
 

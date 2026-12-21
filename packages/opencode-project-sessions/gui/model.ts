@@ -205,7 +205,7 @@ function projectMatchDepth(project: ProjectRecord, directory: string): number {
   let depth = -1;
   for (const root of [project.canonical, ...project.sandboxes]) {
     const key = pathKey(root);
-    if (key !== "/" && (directory === key || directory.startsWith(`${key}/`))) {
+    if (key !== "/" && directory.startsWith(`${key}/`)) {
       depth = Math.max(depth, key.length);
     }
   }

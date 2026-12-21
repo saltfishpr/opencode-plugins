@@ -77,7 +77,6 @@ const CURRENT_BAR = Object.freeze({
   radius: 1,
   fill: "text-muted",
 } as const);
-const SCOPE_TAB = Object.freeze({ h: 28, px: 8, radius: 6, center: true, role: "tab" } as const);
 const META_TEXT = Object.freeze({
   size: 12,
   lineHeight: 16,
@@ -86,6 +85,7 @@ const META_TEXT = Object.freeze({
   noWrap: true,
   hoverGroupColor: HIDDEN_ON_HOVER,
 } as const);
+const SCOPE_TAB = Object.freeze({ h: 28, px: 8, radius: 6, center: true, role: "tab" } as const);
 const KEYCAP = Object.freeze({
   h: 18,
   minW: 18,

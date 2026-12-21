@@ -47,6 +47,93 @@ const TOOLTIP_LINE_STYLES: Readonly<Record<TooltipLine["kind"], UiTextProps>> = 
   danger: Object.freeze({ ...TOOLTIP_TEXT_BASE, weight: "regular", color: "status-danger" }),
 });
 
+const INDICATOR_TEXT_STYLE: UiTextProps = Object.freeze({
+  size: 13,
+  weight: "regular",
+  lineHeight: 20,
+  tracking: -0.04,
+  color: "text-faint",
+});
+
+interface TriggerButtonProps {
+  readonly key: string;
+  readonly label: string;
+  readonly onPress: UiHandler;
+}
+
+type TriggerView =
+  | { readonly kind: "retrying"; readonly displayText: string }
+  | {
+      readonly kind: "window";
+      readonly displayText: string;
+      readonly window: QuotaWindow;
+      readonly stale: boolean;
+    }
+  | { readonly kind: "icon"; readonly stale: boolean }
+  | { readonly kind: "button"; readonly displayText: string; readonly stale: boolean };
+
+function resolveTrigger(input: {
+  readonly compact: boolean;
+  readonly displayText: string;
+  readonly failed: boolean;
+  readonly retrying: boolean;
+  readonly window: QuotaWindow | undefined;
+}): TriggerView {
+  if (input.retrying) return { kind: "retrying", displayText: input.displayText };
+  if (input.window) {
+    return { kind: "window", displayText: input.displayText, window: input.window, stale: input.failed };
+  }
+  if (input.compact) return { kind: "icon", stale: input.failed };
+  return { kind: "button", displayText: input.displayText, stale: input.failed };
+}
+
+function renderTrigger(
+  trigger: TriggerView,
+  compact: boolean,
+  staleLabel: string,
+  buttonProps: TriggerButtonProps,
+): UiNode {
+  if (trigger.kind === "retrying") {
+    return ui.row(TRIGGER_ROW_STYLE, buttonProps, [
+      ui.icon("refresh", { size: 16, color: "icon-weak", spin: true }),
+      !compact && ui.text(trigger.displayText, INDICATOR_TEXT_STYLE),
+    ]);
+  }
+  if (trigger.kind === "window") {
+    return ui.row(TRIGGER_ROW_STYLE, buttonProps, [
+      trigger.stale
+        ? compact
+          ? ui.icon("warning", { size: 14, color: "status-warning", help: staleLabel })
+          : ui.badge({ text: staleLabel, variant: "warning", icon: "warning" })
+        : null,
+      ui.progressCircle({
+        appearance: "compact",
+        size: 16,
+        strokeWidth: 1.5,
+        percentage: trigger.window.remaining,
+      }),
+      !compact &&
+        ui.metric({
+          value: trigger.window.remaining,
+          text: trigger.displayText,
+          animate: false,
+          ...INDICATOR_TEXT_STYLE,
+        }),
+    ]);
+  }
+  const icon: IconName = trigger.stale ? "warning" : "credit-card";
+  if (trigger.kind === "icon") {
+    return ui.iconButton({ ...buttonProps, icon, variant: "ghost-muted" });
+  }
+  return ui.button({
+    ...buttonProps,
+    icon,
+    variant: "ghost-muted",
+    size: "normal",
+    text: trigger.displayText,
+  });
+}
+
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Servers = ctx.GetService("Servers");
@@ -273,55 +360,18 @@ export default plugin.defineWindow((ctx) => {
           onPress: view.Handler(handlePress),
         };
 
-        const staleMarker =
-          failed && visibleWindow
-            ? props.compact
-              ? ui.icon("warning", { size: 14, color: "status-warning", help: I18n.T("stale") })
-              : ui.badge({ text: I18n.T("stale"), variant: "warning", icon: "warning" })
-            : null;
-
-        const trigger = retrying
-          ? ui.row(TRIGGER_ROW_STYLE, buttonProps, [
-              ui.icon("refresh", { size: 16, color: "icon-weak", spin: true }),
-              !props.compact &&
-                ui.text(displayText, {
-                  size: 13,
-                  weight: "regular",
-                  lineHeight: 20,
-                  tracking: -0.04,
-                  color: "text-faint",
-                }),
-            ])
-          : visibleWindow
-            ? ui.row(TRIGGER_ROW_STYLE, buttonProps, [
-                staleMarker,
-                ui.progressCircle({
-                  appearance: "compact",
-                  size: 16,
-                  strokeWidth: 1.5,
-                  percentage: visibleWindow.remaining,
-                }),
-                !props.compact &&
-                  ui.metric({
-                    value: visibleWindow.remaining,
-                    text: displayText,
-                    animate: false,
-                    size: 13,
-                    weight: "regular",
-                    lineHeight: 20,
-                    tracking: -0.04,
-                    color: "text-faint",
-                  }),
-              ])
-            : props.compact
-              ? ui.iconButton({ ...buttonProps, icon: failed ? "warning" : "credit-card", variant: "ghost-muted" })
-              : ui.button({
-                  ...buttonProps,
-                  icon: failed ? "warning" : "credit-card",
-                  variant: "ghost-muted",
-                  size: "normal",
-                  text: displayText,
-                });
+        const trigger = renderTrigger(
+          resolveTrigger({
+            compact: !!props.compact,
+            displayText,
+            failed: failed !== undefined,
+            retrying,
+            window: visibleWindow,
+          }),
+          !!props.compact,
+          I18n.T("stale"),
+          buttonProps,
+        );
 
         const tooltipNodes = lines.map((line) => ui.text(line.text, TOOLTIP_LINE_STYLES[line.kind]));
 

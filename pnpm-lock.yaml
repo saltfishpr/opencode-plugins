@@ -92,6 +92,19 @@ importers:
         specifier: 'catalog:'
         version: 5.9.3
 
+  packages/opencode-genui:
+    dependencies:
+      '@opencode/plugin':
+        specifier: 'catalog:'
+        version: 2.6.6(@opentui/core@0.9.18(typescript@5.9.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.9.18(solid-js@1.9.20)(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.7
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+
   packages/opencode-navigation-rail:
     dependencies:
       '@opencode/plugin':

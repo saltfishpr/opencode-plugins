@@ -5,6 +5,12 @@ import { SuggestNextInputSchema, type SuggestNextInput } from "./rpc";
 
 type Messages = Awaited<ReturnType<Plugin.Context["session"]["context"]>>;
 
+const pendingPredictions = new Map<string, number>();
+
+export function isPredictionRequest(sessionID: string): boolean {
+  return (pendingPredictions.get(sessionID) ?? 0) > 0;
+}
+
 function recentTranscript(messages: Messages): string {
   const lines: string[] = [];
   for (let i = messages.length - 1; i >= 0 && lines.length < 6; i--) {
@@ -48,24 +54,24 @@ export async function suggestNext(ctx: Plugin.Context, input: SuggestNextInput, 
   const lastIdle = idleIndex >= 0 ? messages[idleIndex] : undefined;
   if (lastIdle?.type !== "idle" || lastIdle.outcome !== "succeeded") return null;
 
-  let model: { providerID: string; id: string; variant?: string } | undefined;
-  for (let i = idleIndex - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (message?.type === "assistant") {
-      model = message.model;
-      break;
-    }
-  }
-  if (!model) return null;
+  const hasAssistant = messages.slice(0, idleIndex).some((message) => message.type === "assistant");
+  if (!hasAssistant) return null;
 
   const transcript = recentTranscript(messages);
   if (!transcript) return null;
 
   const commands = await eligibleCommands(ctx);
   const prompt = buildPrompt(transcript, commands);
-  const { text } = await ctx.experimental.generate.text({ model, prompt }, { signal });
-  return normalizeSuggestion(
-    text,
-    commands.map((command) => command.name),
-  );
+  pendingPredictions.set(sessionID, (pendingPredictions.get(sessionID) ?? 0) + 1);
+  try {
+    const { text } = await ctx.session.generate({ sessionID, prompt }, { signal });
+    return normalizeSuggestion(
+      text,
+      commands.map((command) => command.name),
+    );
+  } finally {
+    const remaining = (pendingPredictions.get(sessionID) ?? 1) - 1;
+    if (remaining > 0) pendingPredictions.set(sessionID, remaining);
+    else pendingPredictions.delete(sessionID);
+  }
 }

@@ -19,6 +19,8 @@ export function buildPrompt(transcript: string, commands: readonly { name: strin
   ].join("\n");
 }
 
+const HINT_PREFIX = "✨ ";
+
 export function normalizeSuggestion(output: string, allowedCommands: readonly string[]): string | null {
   const unfenced = output
     .trim()
@@ -39,5 +41,6 @@ export function normalizeSuggestion(output: string, allowedCommands: readonly st
     .replace(/[.!?。！？]+$/u, "")
     .trim()
     .toUpperCase();
-  return text && sentinel !== "NONE" ? truncate(text, MAX_SUGGESTION_CHARS).trimEnd() : null;
+  if (!text || sentinel === "NONE") return null;
+  return `${HINT_PREFIX}${truncate(text, MAX_SUGGESTION_CHARS - Array.from(HINT_PREFIX).length).trimEnd()}`;
 }

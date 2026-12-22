@@ -1,0 +1,9 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "opencode-predict"
+name = "Predict"
+version = "0.1.0"
+contract = "1.22"
+description = "Predict the user's next message in the OpenCode Desktop composer."
+entry = "init.js"
+license = "MIT"
+capabilities = ["server-rpc"]

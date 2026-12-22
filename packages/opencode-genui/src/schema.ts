@@ -445,13 +445,3 @@ export function interpolateTemplate(template: string, spec: GenuiSpec, values: G
     return typeof value === "string" ? value : "";
   });
 }
-
-/** Stable hash for local block state; not a security boundary. */
-export function hashString(text: string): string {
-  let hash = 2166136261;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}

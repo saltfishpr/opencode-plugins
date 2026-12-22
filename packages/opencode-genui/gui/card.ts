@@ -8,7 +8,7 @@ interface CardOptions {
   panel: boolean;
   embed?: string;
   feedback?: string;
-  notice?: string;
+  notice?: UiNode;
   open?: () => void;
   edit?: (field: GenuiField, value: number | string) => void;
   insert?: (action: GenuiAction) => void;
@@ -29,7 +29,7 @@ export function renderCard(view: View, i18n: I18nService, options: CardOptions):
   ]);
   const body = ui.col({ w: "full", gap: 8, grow: panel ? 1 : undefined, scrollY: panel }, [
     spec.summary && ui.text(spec.summary, { color: "text-base", wrap: true }),
-    options.notice && ui.text(options.notice, { color: "text-weak", role: "status", wrap: true }),
+    options.notice,
     ...metrics.map((metric) =>
       ui.row({ w: "full", gap: 8 }, [
         ui.text(metric.label, { grow: 1, wrap: true, color: "text-weak" }),

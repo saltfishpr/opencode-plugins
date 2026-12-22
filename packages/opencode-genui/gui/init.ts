@@ -3,8 +3,6 @@ import ui from "@opencode/ui";
 
 import {
   createInitialValues,
-  GENUI_MAX_SOURCE_LENGTH,
-  hashString,
   interpolateTemplate,
   normalizeFieldValue,
   parseGenuiSpec,
@@ -14,40 +12,31 @@ import {
 } from "../src/schema";
 import { renderCanvasHtml, type CanvasThemeTokens } from "./canvas";
 import { renderCard } from "./card";
+import { codeTarget, readHistory, type HistoryIndex, type HistoryTarget, type Match } from "./history";
 
-interface HistoryPage {
-  data: { id: string; type: string; content?: { type: string; text?: string }[] }[];
-  cursor?: { next?: string };
-}
+type Resolution = Match | { kind: "unrouted" | "resolving" } | { kind: "missing" | "error"; retry: () => void };
 
-// Consume other fenced blocks as well: a Markdown example may itself contain a genui fence.
-function fences(text: string): string[] {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const result: string[] = [];
-  let mark = "",
-    start = 0,
-    genui = false;
-  for (let i = 0; i < lines.length; i++) {
-    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[i]!);
-    if (!match) continue;
-    const marker = match[1]!,
-      info = match[2]!.trim();
-    if (!mark) {
-      if (marker[0] === "`" && info.includes("`")) continue;
-      mark = marker;
-      genui = info.toLowerCase() === "genui";
-      start = i + 1;
-    } else if (marker.startsWith(mark) && !info) {
-      if (genui) result.push(lines.slice(start, i).join("\n"));
-      mark = "";
-    }
-  }
-  return result;
+const notices = {
+  unrouted: "status.unrouted",
+  resolving: "placeholder.resolving",
+  missing: "status.missing",
+  error: "errors.history",
+  ambiguous: "status.ambiguous",
+};
+
+const retryDelays = [0.5, 1.5, 3];
+
+interface History extends Pick<Session, "id" | "serverId" | "messagesVersion"> {
+  index?: HistoryIndex;
+  task?: TaskHandle;
+  retries: number;
+  unmatched: "resolving" | "missing" | "error";
 }
 
 interface Block {
   key: string;
   source: string;
+  target: HistoryTarget;
   spec: GenuiSpec;
   values: GenuiValues;
   feedback?: string;
@@ -69,14 +58,8 @@ export default plugin.defineWindow((ctx) => {
   const saved = Store.SessionValue<Record<string, GenuiValues>>("values", {});
   const changed = ctx.CreateSignal();
   const blocks = new Map<string, Block>();
-  let session: Session | null = null;
-  let version = -1,
-    generation = 0,
-    disposed = false,
-    loading = false;
-  let historyTask: TaskHandle | undefined;
-  let bySource = new Map<string, string | null>(),
-    byKey = new Map<string, string>();
+  let history: History | undefined;
+  let disposed = false;
 
   function themeTokens(): CanvasThemeTokens {
     return {
@@ -106,114 +89,101 @@ export default plugin.defineWindow((ctx) => {
     if (id) Embeds.Close(id);
   }
 
-  function reset() {
-    generation++;
-    historyTask?.cancel();
-    historyTask = undefined;
-    bySource.clear();
-    byKey.clear();
+  function clearBlocks() {
     for (const block of blocks.values()) close(block);
     blocks.clear();
-    version = -1;
-    session = null;
-    loading = false;
   }
 
-  function sync(sessionId?: string) {
+  function reset() {
+    history?.task?.cancel();
+    history = undefined;
+    clearBlocks();
+  }
+
+  function isCurrent(h: History) {
+    if (disposed || history !== h) return false;
     const route = Sessions.Routed();
-    if (disposed || !route || route.id !== sessionId) return false;
-    if (route.id !== session?.id || route.serverId !== session.serverId) reset();
-    session = route;
-    if (route.messagesVersion === version) return true;
-    const ticket = ++generation;
-    historyTask?.cancel();
-    version = route.messagesVersion;
-    bySource.clear();
-    byKey.clear();
-    loading = true;
-    historyTask = task.defer(async () => {
-      const sources = new Map<string, string | null>(),
-        keys = new Map<string, string>();
-      const cursors = new Set<string>();
-      const base = `/api/session/${Server.EncodeUri(route.id)}/message?limit=200`;
-      let path = `${base}&order=asc`;
-      try {
-        while (true) {
-          const res = await Server.RequestAsync<HistoryPage>("GET", path, undefined, { server: route.serverId });
-          if (generation !== ticket) return;
-          if (!res.ok || !Array.isArray(res.json?.data)) return;
-          for (const message of res.json.data) {
-            if (message.type !== "assistant" || !message.id) continue;
-            let ordinal = 0;
-            for (const part of message.content ?? []) {
-              if (part.type !== "text" || typeof part.text !== "string") continue;
-              for (const source of fences(part.text)) {
-                const key = JSON.stringify([route.serverId, route.id, message.id, ordinal++]);
-                if (source.length > GENUI_MAX_SOURCE_LENGTH) continue;
-                keys.set(key, source);
-                sources.set(source, sources.has(source) ? null : key);
-              }
-            }
-          }
-          const next = res.json.cursor?.next;
-          if (!next) break;
-          if (cursors.has(next)) return;
-          cursors.add(next);
-          path = `${base}&cursor=${Server.EncodeUri(next)}`;
-        }
-        bySource = sources;
-        byKey = keys;
-      } catch {
-        // A partial history cannot establish uniqueness.
-      } finally {
-        if (generation === ticket) {
-          for (const [key, block] of blocks) {
-            if (bySource.get(block.source) === key) continue;
-            blocks.delete(key);
-            close(block);
-          }
-          historyTask = undefined;
-          loading = false;
-          changed.Fire();
+    return route?.id === h.id && route.serverId === h.serverId && route.messagesVersion === h.messagesVersion;
+  }
+
+  function matches(index: HistoryIndex | undefined, block: Block, target = block.target) {
+    const match = index?.match(target);
+    return match?.kind === "unique" && match.key === block.key && match.source === block.source;
+  }
+
+  function scan(h: History, delay = 0) {
+    if (h.task) return;
+    h.unmatched = "resolving";
+    const load = async () => {
+      const next = await readHistory(Server, h, () => isCurrent(h)).catch(() => undefined);
+      if (!isCurrent(h)) return;
+      if (next) {
+        h.index = next;
+        for (const [key, block] of blocks) {
+          if (matches(next, block)) continue;
+          blocks.delete(key);
+          close(block);
         }
       }
-    });
-    return true;
+      h.task = undefined;
+      h.unmatched = next ? "missing" : "error";
+      changed.Fire();
+    };
+    h.task = delay ? task.delay(delay, load) : task.defer(load);
   }
 
-  function current(block: Block) {
+  function resolve(sessionId: string | undefined, target: HistoryTarget): Resolution {
     const route = Sessions.Routed();
-    return (
-      !disposed &&
-      route &&
-      route.id === session?.id &&
-      route.serverId === session.serverId &&
-      route.messagesVersion === version &&
-      blocks.get(block.key) === block &&
-      bySource.get(block.source) === block.key
-    );
-  }
-
-  function getBlock(key: string, source: string, spec: GenuiSpec) {
-    let block = blocks.get(key);
-    if (!block) {
-      const values = createInitialValues(spec),
-        stored = saved.Get(session!.id)?.[key];
-      for (const field of spec.fields) {
-        if (stored?.[field.id] !== undefined) values[field.id] = normalizeFieldValue(field, stored[field.id]);
-      }
-      block = { key, source, spec, values };
-      blocks.set(key, block);
+    if (disposed || !route || route.id !== sessionId) return { kind: "unrouted" };
+    const { id, serverId, messagesVersion } = route;
+    if (history && (id !== history.id || serverId !== history.serverId)) reset();
+    if (!history || messagesVersion !== history.messagesVersion) {
+      history?.task?.cancel();
+      history = { id, serverId, messagesVersion, retries: 0, unmatched: "resolving" };
+      scan(history);
     }
+    const h = history;
+    const match = h.index?.match(target);
+    if (match) return match;
+    if (h.unmatched === "resolving") return { kind: "resolving" };
+    const delay = retryDelays[h.retries];
+    if (delay !== undefined) {
+      h.retries++;
+      scan(h, delay);
+      return { kind: "resolving" };
+    }
+    return {
+      kind: h.unmatched,
+      retry: () => {
+        if (!isCurrent(h) || h.task || h.index?.match(target)) return;
+        scan(h);
+        changed.Fire();
+      },
+    };
+  }
+
+  function current(block: Block, target = block.target) {
+    return history && isCurrent(history) && blocks.get(block.key) === block && matches(history.index, block, target);
+  }
+
+  function createBlock(match: Extract<Match, { kind: "unique" }>, spec: GenuiSpec, target: HistoryTarget): Block {
+    const { key, source } = match;
+    const values = createInitialValues(spec),
+      stored = saved.Get(history!.id)?.[key];
+    for (const field of spec.fields) {
+      if (stored?.[field.id] !== undefined) values[field.id] = normalizeFieldValue(field, stored[field.id]);
+    }
+    const block = { key, source, spec, values, target };
+    blocks.set(key, block);
     return block;
   }
 
-  function edit(block: Block, field: GenuiField, raw: number | string) {
-    if (!current(block)) return;
+  function edit(block: Block, field: GenuiField, raw: number | string, target = block.target) {
+    if (!current(block, target)) return;
     const value = normalizeFieldValue(field, raw);
     block.values = { ...block.values, [field.id]: value };
     block.feedback = undefined;
-    const id = session!.id;
+    const id = history!.id;
     const recent = Object.entries(saved.Get(id) ?? {})
       .filter(([key]) => key !== block.key)
       .slice(-19);
@@ -258,41 +228,61 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
-  function draw(view: View, source: string, key: string | null | undefined, panel: boolean, pending: boolean) {
-    const id = session?.id;
-    const panelOwnsCanvas = id && selected.Get(id) === key && Layout.PanelState("genui", id) === "visible";
+  function lookupNotice(view: View, result: Exclude<Resolution, { kind: "unique" }>) {
+    const text = ui.text(I18n.T(notices[result.kind]), {
+      role: result.kind === "error" ? "alert" : "status",
+      color: "text-weak",
+      wrap: true,
+    });
+    if (!("retry" in result)) return text;
+    const label = I18n.T("buttons.retry");
+    return ui.col({ w: "full", gap: 8 }, [
+      text,
+      ui.button({ text: label, label, size: "small", onPress: view.Handler(result.retry) }),
+    ]);
+  }
+
+  function draw(view: View, target: HistoryTarget, result: Resolution) {
+    const panel = "key" in target;
+    const id = history?.id;
+    const key = result.kind === "unique" ? result.key : undefined;
+    const source = result.kind === "unique" ? result.source : !panel ? target.withoutTrailingLF : undefined;
+    const panelOwnsCanvas = key && id && selected.Get(id) === key && Layout.PanelState("genui", id) === "visible";
     const canvasHere = panel || !panelOwnsCanvas;
     const stamp = JSON.stringify([
-      source,
+      panel ? target.key : target.exact,
       key,
       id,
-      version,
+      history?.serverId,
+      history?.messagesVersion,
       changed.Version(),
       I18n.Locale().id,
       view.dark,
       canvasHere,
-      pending,
+      result.kind,
     ]);
-    return view.Memo(`${panel ? "panel" : "inline"}:${key ?? hashString(source)}`, stamp, () => {
-      let block = key ? blocks.get(key) : undefined;
+    return view.Memo(`${panel ? "panel" : "inline"}:${key ?? "preview"}`, stamp, () => {
+      const notice = result.kind === "unique" ? undefined : lookupNotice(view, result);
+      if (source === undefined) return ui.col({ w: "full", h: "full", pad: 12 }, [notice]);
+      const block = key ? blocks.get(key) : undefined;
       const parsed = block ? { ok: true as const, spec: block.spec } : parseGenuiSpec(source);
       if (!parsed.ok) return null;
       const spec = parsed.spec;
-      if (!block && key && id) block = getBlock(key, source, spec);
-      const active = block;
+      const active = block ?? (result.kind === "unique" ? createBlock(result, spec, target) : undefined);
+      if (active && !panel) active.target = target;
       if (active && canvasHere) ensureCanvas(active);
       return renderCard(view, I18n, {
         spec,
         panel,
         values: active?.values ?? createInitialValues(spec),
         embed: canvasHere ? active?.embed : undefined,
-        notice: !active ? I18n.T(pending ? "placeholder.resolving" : "status.readonly") : undefined,
+        notice,
         feedback: active?.feedback ? I18n.T(active.feedback) : undefined,
-        edit: active && ((field, value) => edit(active, field, value)),
+        edit: active && ((field, value) => edit(active, field, value, target)),
         open:
           !panel && active && id
             ? () => {
-                if (!current(active)) return;
+                if (!current(active, target)) return;
                 selected.Set(id, active.key);
                 Layout.OpenPanel("genui", { sessionId: id });
                 changed.Fire();
@@ -301,7 +291,7 @@ export default plugin.defineWindow((ctx) => {
         insert:
           active &&
           ((action) => {
-            if (!current(active)) return;
+            if (!current(active, target)) return;
             try {
               if (Composer.Active()) {
                 Composer.InsertText(interpolateTemplate(action.template, spec, active.values));
@@ -324,14 +314,8 @@ export default plugin.defineWindow((ctx) => {
         return view.Memo("genui-streaming", I18n.Locale().id, () =>
           ui.text(I18n.T("placeholder.streaming"), { role: "status", color: "text-weak", pad: 12 }),
         );
-      const source = props.code.replace(/\r\n/g, "\n");
-      const routed = sync(props.sessionId);
-      // Hosts may include the LF immediately preceding the closing fence.
-      const exact = routed && bySource.has(source);
-      const withoutLF = source.endsWith("\n") ? source.slice(0, -1) : source;
-      const ambiguous = exact && source !== withoutLF && bySource.has(withoutLF);
-      const code = exact ? source : withoutLF;
-      return draw(view, code, routed && !ambiguous ? bySource.get(code) : undefined, false, routed && loading);
+      const target = codeTarget(props.code);
+      return draw(view, target, resolve(props.sessionId, target));
     },
   });
 
@@ -346,10 +330,12 @@ export default plugin.defineWindow((ctx) => {
     mobile: { title: I18n.T("panel.title"), order: 60, kind: "menu" },
     render(view, props) {
       const key = selected.Get(props.sessionId);
-      const routed = props.active && key && sync(props.sessionId);
-      const source = routed && byKey.get(key);
-      if (source && bySource.get(source) === key) return draw(view, source, key, true, false);
-      const label = I18n.T(routed && loading ? "placeholder.resolving" : "panel.empty");
+      if (props.active && key) {
+        const target = { key };
+        const result = resolve(props.sessionId, target);
+        if (result.kind !== "unrouted") return draw(view, target, result);
+      }
+      const label = I18n.T("panel.empty");
       return view.Memo("panel-empty", label, () =>
         ui.col({ w: "full", h: "full", pad: 12 }, [ui.text(label, { color: "text-weak", wrap: true, role: "status" })]),
       );
@@ -358,13 +344,13 @@ export default plugin.defineWindow((ctx) => {
 
   const connections = [
     Sessions.RoutedChanged.Connect((route) => {
-      if (route && route.id === session?.id && route.serverId === session.serverId) return;
+      if (route && route.id === history?.id && route.serverId === history.serverId) return;
       reset();
       changed.Fire();
     }),
     Server.Connected.Connect((connected) => {
-      if (connected) {
-        version = -1;
+      if (connected && history && isCurrent(history)) {
+        scan(history);
         changed.Fire();
       }
     }),
@@ -374,7 +360,7 @@ export default plugin.defineWindow((ctx) => {
       changed.Fire();
     }),
     I18n.Changed.Connect(() => {
-      reset();
+      clearBlocks();
       changed.Fire();
     }),
     Embeds.Changed.Connect((id) => {

@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { openuiChatPromptOptions } from "@openuidev/react-ui/genui-lib";
 
 import { EVALUATION_LIMITS, PROTOCOL_LIMITS, RENDER_LIMITS } from "../shared/limits.ts";
@@ -31,13 +32,13 @@ for (const rule of openuiChatPromptOptions.additionalRules ?? []) {
 
 const previous = await readFile(file, "utf8").catch(() => null);
 if (previous !== content) {
-  await mkdir(dirname(file.pathname), { recursive: true });
+  await mkdir(dirname(fileURLToPath(file)), { recursive: true });
   await writeFile(file, content);
 }
 
 const skillFile = new URL("../skills/openui/SKILL.md", import.meta.url);
 const skill = await readFile(skillFile, "utf8");
-const section = /<!-- BEGIN DISPLAY_LIMITS -->\n[\s\S]*?<!-- END DISPLAY_LIMITS -->/;
+const section = /<!-- BEGIN DISPLAY_LIMITS -->\r?\n[\s\S]*?<!-- END DISPLAY_LIMITS -->/;
 if (!section.test(skill)) throw new Error("Missing DISPLAY_LIMITS section in SKILL.md");
 const n = (value) => value.toLocaleString("en-US");
 const limits = `<!-- BEGIN DISPLAY_LIMITS -->

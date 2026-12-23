@@ -50,7 +50,7 @@ export default plugin.defineWindow((ctx) => {
     ) {
       return null;
     }
-    if (!Composer.Active() || !Composer.Focused() || !Composer.IsEmpty() || Composer.Composing() || Composer.Picker()) {
+    if (!Composer.Active() || !Composer.IsEmpty() || Composer.Composing() || Composer.Picker()) {
       return null;
     }
     return entry.suggestion;
@@ -76,8 +76,7 @@ export default plugin.defineWindow((ctx) => {
       entry.status === "ready" &&
       entry.suggestion !== null &&
       !entry.dismissed &&
-      Composer.Active() &&
-      Composer.Focused()
+      Composer.Active()
     );
   }
 

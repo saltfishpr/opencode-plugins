@@ -1,10 +1,12 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
 
-import { DISPLAY_LIMITS, OPENUI_PLUGIN_ID, OPENUI_PROFILE } from "../shared/display";
-import { BINDING_NAME_PATTERN, isEvaluateResponse } from "../shared/display-guard";
+import { OPENUI_PLUGIN_ID, OPENUI_PROFILE, OPENUI_PROTOCOL_VERSION } from "../shared/display";
+import { isEvaluateResponse } from "../shared/display-guard";
+import { isValidInputs, type OpenUIInputs } from "../shared/inputs";
+import { PROTOCOL_LIMITS } from "../shared/limits";
 
-const version = { v: z.literal(1), profile: z.literal(OPENUI_PROFILE) };
+const version = { v: z.literal(OPENUI_PROTOCOL_VERSION), profile: z.literal(OPENUI_PROFILE) };
 
 export const OpenUI = Rpc.define({
   id: OPENUI_PLUGIN_ID,
@@ -15,14 +17,9 @@ export const OpenUI = Rpc.define({
         ...version,
         source: z
           .string()
-          .max(DISPLAY_LIMITS.sourceChars)
+          .max(PROTOCOL_LIMITS.sourceChars)
           .refine((value) => value.trim().length > 0),
-        inputs: z
-          .record(
-            z.string().regex(BINDING_NAME_PATTERN),
-            z.union([z.string().max(DISPLAY_LIMITS.sourceChars), z.tuple([z.number().finite()])]),
-          )
-          .refine((value) => Object.keys(value).length <= DISPLAY_LIMITS.bindings),
+        inputs: z.custom<OpenUIInputs>(isValidInputs, "Invalid or oversized card inputs"),
       }),
       output: z.unknown().refine(isEvaluateResponse, "Invalid OpenUI response"),
       errors: {},

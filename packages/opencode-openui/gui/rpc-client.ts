@@ -1,5 +1,13 @@
-import { OPENUI_PLUGIN_ID, OPENUI_PROFILE, type EvaluateRequest, type EvaluateResponse } from "../shared/display";
-import { diagnosticLine, isEvaluateResponse, isRecord } from "../shared/display-guard";
+import {
+  diagnosticLine,
+  OPENUI_PLUGIN_ID,
+  OPENUI_PROFILE,
+  OPENUI_PROTOCOL_VERSION,
+  type EvaluateRequest,
+  type EvaluateResponse,
+} from "../shared/display";
+import { isEvaluateResponse } from "../shared/display-guard";
+import { isRecord } from "../shared/guards";
 
 export async function evaluate(
   server: ServerService,
@@ -7,7 +15,7 @@ export async function evaluate(
   input: EvaluateRequest,
 ): Promise<EvaluateResponse> {
   const failure = (code: string, detail?: string): EvaluateResponse => ({
-    v: 1,
+    v: OPENUI_PROTOCOL_VERSION,
     profile: OPENUI_PROFILE,
     ok: false,
     code,
@@ -29,7 +37,8 @@ export async function evaluate(
       if (
         response.status === 400 &&
         response.json?.type === "rpc.invalid_input" &&
-        /^Invalid RPC input:\s*(?:v|profile)\b/i.test(detail)
+        (/^Invalid RPC input:\s*(?:v|profile)\b/i.test(detail) ||
+          /^Invalid input: expected (?:\d+|"chat-[^"]+")$/.test(detail))
       )
         return failure("rpc_protocol", detail);
       if (response.json?.type === "rpc.method_not_found") return failure("rpc_protocol", detail);

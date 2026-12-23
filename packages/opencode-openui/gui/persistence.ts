@@ -1,5 +1,7 @@
-import { DISPLAY_LIMITS, OPENUI_PROFILE, type OpenUIInputs } from "../shared/display";
-import { isRecord, isValidInputs } from "../shared/display-guard";
+import { OPENUI_PROFILE } from "../shared/display";
+import { isRecord } from "../shared/guards";
+import { isValidInputs, utf8Length, type OpenUIInputs } from "../shared/inputs";
+import { PROTOCOL_LIMITS } from "../shared/limits";
 import { addressKey, type CardAddress } from "./history";
 import hash from "./vendor/fast-sha256.js";
 
@@ -33,7 +35,7 @@ const filename = (a: CardAddress, rev: string) =>
 
 export type LoadResult =
   | { kind: "missing" }
-  | { kind: "ok"; inputs: OpenUIInputs }
+  | { kind: "ok"; inputs: OpenUIInputs; remember?: true; legacy?: true }
   | { kind: "corrupt"; detail: string }
   | { kind: "error"; detail: string };
 
@@ -60,36 +62,66 @@ export function createPersistence(app: AppService) {
             return { kind: "error", detail: "unreadable_record" };
           return { kind: "missing" };
         }
-        if (raw.length > DISPLAY_LIMITS.responseChars) return { kind: "corrupt", detail: "record_limit" };
+        if (utf8Length(raw) > PROTOCOL_LIMITS.responseBytes) return { kind: "corrupt", detail: "record_limit" };
         let record: unknown;
         try {
           record = JSON.parse(raw);
         } catch {
           return { kind: "corrupt", detail: "record_json" };
         }
-        if (!isRecord(record) || record.version !== 1 || record.profile !== OPENUI_PROFILE)
+        if (!isRecord(record) || (record.version !== 1 && record.version !== 2) || record.profile !== OPENUI_PROFILE)
           return { kind: "corrupt", detail: "record_version" };
+        const legacy = record.version === 1;
+        const hasRemember = !legacy && typeof record.remember === "boolean";
         const a = record.address;
         if (
           !isRecord(a) ||
           Object.keys(a).length !== 5 ||
           !Object.entries(address).every(([k, v]) => a[k] === v) ||
           record.sourceRevision !== sourceRevision ||
-          Object.keys(record).length !== 5
+          Object.keys(record).length !== (hasRemember ? 6 : 5)
         )
           return { kind: "corrupt", detail: "record_identity" };
         if (!isValidInputs(record.inputs)) return { kind: "corrupt", detail: "record_inputs" };
-        return { kind: "ok", inputs: record.inputs };
+        if (legacy) {
+          // v1 had 16 explicit $var slots, each a string or exactly one slider handle.
+          const entries = Object.entries(record.inputs);
+          if (
+            utf8Length(raw) > PROTOCOL_LIMITS.inputBytes ||
+            entries.length > 16 ||
+            !entries.every(
+              ([key, v]) =>
+                key.startsWith("$") &&
+                ((typeof v === "string" && v.length <= 32_000) ||
+                  (Array.isArray(v) && v.length === 1 && typeof v[0] === "number")),
+            )
+          )
+            return { kind: "corrupt", detail: "record_inputs" };
+        }
+        return {
+          kind: "ok",
+          inputs: record.inputs,
+          ...(legacy && { legacy: true }),
+          ...(hasRemember && record.remember === true && { remember: true }),
+        };
       } catch (error) {
         return { kind: "error", detail: error instanceof Error ? error.message : String(error) };
       }
     },
-    save(address: CardAddress, sourceRevision: string, inputs: OpenUIInputs, current: () => boolean) {
+    save(address: CardAddress, sourceRevision: string, inputs: OpenUIInputs, current: () => boolean, remember = false) {
       const path = filename(address, sourceRevision);
       return serial(path, async () => {
         if (!current()) return;
-        const data = JSON.stringify({ version: 1, profile: OPENUI_PROFILE, address, sourceRevision, inputs });
-        if (!root || data.length > DISPLAY_LIMITS.responseChars) throw new Error("record_limit");
+        if (!isValidInputs(inputs)) throw new Error("record_inputs");
+        const data = JSON.stringify({
+          version: 2,
+          profile: OPENUI_PROFILE,
+          address,
+          sourceRevision,
+          inputs,
+          ...(remember && { remember: true }),
+        });
+        if (!root || utf8Length(data) > PROTOCOL_LIMITS.responseBytes) throw new Error("record_limit");
         const result = await app.WriteDataFileAsync(path, data);
         if (!result.ok) throw new Error(result.error || "write_failed");
       });

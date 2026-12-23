@@ -1,5 +1,5 @@
-import { DISPLAY_LIMITS } from "../shared/display";
-import { isRecord } from "../shared/display-guard";
+import { isRecord } from "../shared/guards";
+import { PROTOCOL_LIMITS } from "../shared/limits";
 
 export interface CardAddress {
   serverKey: string;
@@ -177,8 +177,8 @@ export class HistoryIndex {
 
   add(source: string, address?: CardAddress) {
     const normalized = normalizeNewlines(source);
-    if (normalized.length > DISPLAY_LIMITS.sourceChars + 1) return;
-    if (address && source.length <= DISPLAY_LIMITS.sourceChars) {
+    if (normalized.length > PROTOCOL_LIMITS.sourceChars + 1) return;
+    if (address && source.length <= PROTOCOL_LIMITS.sourceChars) {
       const key = addressKey(address);
       const located: Located = { kind: "unique", source, address, key };
       this.positions.set(key, located);

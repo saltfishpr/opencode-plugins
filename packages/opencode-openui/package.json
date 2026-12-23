@@ -25,12 +25,10 @@
     "skills"
   ],
   "scripts": {
-    "build": "node --experimental-strip-types scripts/generate-signatures.mjs && node ../../scripts/build-gui.mjs",
+    "build": "node --experimental-strip-types scripts/generate-skill.mjs && node ../../scripts/build-gui.mjs",
     "dev": "node ../../scripts/build-gui.mjs --watch",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json",
-    "check:examples": "node --experimental-strip-types scripts/check-examples.mjs",
-    "check:history": "node --experimental-strip-types scripts/check-history.mjs",
-    "check:interactions": "node --experimental-strip-types scripts/check-interactions.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json && tsc --noEmit -p test/tsconfig.json",
+    "test": "vitest run",
     "prepack": "pnpm run build"
   },
   "dependencies": {
@@ -42,6 +40,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

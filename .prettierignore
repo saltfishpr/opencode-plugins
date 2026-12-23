@@ -6,4 +6,4 @@ pnpm-lock.yaml
 assets/
 packages/opencode-pstack/pstack/
 packages/opencode-openui/gui/vendor/
-
+packages/opencode-openui/skills/openui/references/sdk-prompt.md

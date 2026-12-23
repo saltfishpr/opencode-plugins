@@ -1,241 +1,85 @@
 import { isElementNode, isReactiveAssign, type ElementNode, type Store } from "@openuidev/lang-core";
 
 import {
-  DISPLAY_LIMITS,
   OPENUI_PROFILE,
+  OPENUI_PROTOCOL_VERSION,
   type ButtonNode,
   type CardDocument,
-  type ChartSpec,
   type DisplayNode,
-  type FormField,
-  type InlineRun,
-  type Tone,
 } from "../shared/display";
-import { isCardDocument, isRecord } from "../shared/display-guard";
-import { components } from "./support";
+import { isCardDocument } from "../shared/display-guard";
+import { isRecord } from "../shared/guards";
+import type { OpenUIInputs } from "../shared/inputs";
+import { PROTOCOL_LIMITS, RENDER_LIMITS } from "../shared/limits";
+import { projectAction, selectedItem } from "./project-actions";
+import { chart } from "./project-chart";
+import { field } from "./project-fields";
+import {
+  array,
+  choice,
+  element,
+  flag,
+  iconRef,
+  imageUrl,
+  invalid,
+  number,
+  optional,
+  optionalFields,
+  runs,
+  text,
+  tone,
+} from "./project-parts";
 import { ProgramError, type Declaration } from "./syntax";
-
-function invalid(message: string, code = "invalid_component"): never {
-  throw new ProgramError(code, message);
-}
-function array(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : invalid("Expected array");
-}
-function text(value: unknown): string {
-  return typeof value === "string" ? value : invalid("Expected text");
-}
-function optional(value: unknown) {
-  return value == null ? undefined : text(value);
-}
-function optionalFields<T extends object>(fields: T): Partial<T> {
-  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
-}
-function number(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : invalid("Expected finite number");
-}
-function flag(value: unknown) {
-  return value == null ? undefined : typeof value === "boolean" ? value : invalid("Expected boolean");
-}
-function choice<const T extends string>(value: unknown, ...options: T[]): T | undefined {
-  if (value == null) return undefined;
-  return options.find((o) => o === value) ?? invalid(`Expected ${options.join(" / ")}`);
-}
-function element(value: unknown, ...types: string[]): ElementNode {
-  if (!isElementNode(value) || value.partial || (types.length && !types.includes(value.typeName)))
-    invalid(`Expected ${types.join(" / ") || "component"}`);
-  const support = components.get(value.typeName);
-  if (!support) invalid(value.typeName, "unsupported_component");
-  for (const [key, prop] of Object.entries(value.props)) {
-    if (prop != null && !support.supported.includes(key) && prop !== support.schema.properties?.[key]?.default)
-      invalid(`${value.typeName}.${key}`, "unsupported_prop");
-  }
-  return value;
-}
-function imageUrl(value: unknown) {
-  const src = text(value);
-  if (!URL.canParse(src) || !["https:", "http:"].includes(new URL(src).protocol))
-    invalid("Image source must be an HTTP(S) URL", "unsupported_url");
-  return src;
-}
-function tone(value: unknown): Tone {
-  return value === "danger" ? "error" : (choice(value, "neutral", "info", "success", "warning", "error") ?? "neutral");
-}
-function runs(value: unknown): InlineRun[] {
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
-    return [{ kind: "text", text: String(value) }];
-  const { typeName, props: p } = element(value);
-  switch (typeName) {
-    case "Text":
-    case "BoldText": {
-      const bold = typeName === "BoldText";
-      const subtextVariant = choice(p.subtextVariant, "text", "number", "metric");
-      const result: InlineRun[] =
-        p.variant === "number"
-          ? [{ kind: "metric", value: text(p.value) }]
-          : [{ kind: "text", text: text(p.value), bold }];
-      if (p.subtext != null) {
-        if (subtextVariant === "metric" || subtextVariant === "number")
-          result.push({ kind: "metric", value: text(p.subtext) });
-        else if (result[0].kind === "metric") result[0].label = text(p.subtext);
-        else result.push({ kind: "text", text: text(p.subtext), muted: true });
-      }
-      return result;
-    }
-    case "Icon":
-      return [{ kind: "icon", name: text(p.name) }];
-    case "Tag":
-      return [
-        ...(p.icon == null ? [] : runs(element(p.icon, "Icon"))),
-        { kind: "tag", label: text(p.text), tone: tone(p.variant) },
-      ];
-    case "Image":
-      if (p.src == null) return [{ kind: "text", text: text(p.alt) }];
-      return [{ kind: "inlineImage", src: imageUrl(p.src), alt: text(p.alt) }];
-    case "IconText":
-    case "ImageText":
-    case "ImageTextLarge": {
-      const prefix: InlineRun[] =
-        typeName === "IconText"
-          ? runs(element(p.icon, "Icon"))
-          : [
-              {
-                kind: "inlineImage",
-                src: imageUrl(p.src),
-                alt: optional(p.alt) ?? "",
-                size: typeName === "ImageTextLarge" ? "large" : "small",
-              },
-            ];
-      prefix.push({ kind: "text", text: text(p.title), ...optionalFields({ bold: flag(p.bold) }) });
-      if (p.subtitle != null) prefix.push({ kind: "text", text: text(p.subtitle), muted: true });
-      return prefix;
-    }
-    case "MetricIndicatorInline":
-    case "MetricIndicatorWithStrikethrough": {
-      const result: InlineRun[] = [
-        { kind: "metric", value: text(p.value), ...optionalFields({ label: optional(p.subtext) }) },
-      ];
-      if (p.previousValue != null) result.push({ kind: "metric", value: text(p.previousValue), strike: true });
-      return result;
-    }
-    default:
-      return invalid(typeName, "unsupported_inline");
-  }
-}
 
 function button(value: unknown): ButtonNode {
   const { typeName, props: p } = element(value, "Button", "IconButton");
-  if (!isRecord(p.action) || !Array.isArray(p.action.steps) || p.action.steps.length !== 1)
-    invalid("Expected one action step", "unsupported_action");
-  const step = p.action.steps[0];
-  if (
-    !isRecord(step) ||
-    step.type !== "continue_conversation" ||
-    Object.keys(step).some((k) => k !== "type" && k !== "message" && !(k === "context" && step[k] === undefined))
-  )
-    invalid("Expected @ToAssistant(message)", "unsupported_action");
-  const message = text(step.message);
-  if (Buffer.byteLength(message) > DISPLAY_LIMITS.draftChars) invalid("Draft exceeds 4 KiB", "limit");
   const iconOnly = typeName === "IconButton";
+  const label = text(iconOnly ? p.name : p.label);
+  const icon = iconOnly ? iconRef(p.icon) : undefined;
   return {
     kind: "button",
-    label: text(iconOnly ? p.name : p.label),
-    ...(iconOnly && { icon: text(element(p.icon, "Icon").props.name) }),
+    label,
+    ...optionalFields({ icon: icon?.name, iconCategory: icon?.category, shape: choice(p.shape, "circle", "square") }),
     iconOnly,
     variant: choice(p.variant, "primary", "secondary", "tertiary") ?? (iconOnly ? "secondary" : "primary"),
     ...optionalFields({ tone: choice(p.type, "normal", "destructive") }),
     size: choice(p.size, "extra-small", "small", "medium", "large") ?? "medium",
-    action: { kind: "insertDraft", text: message },
+    action: projectAction(p.action, label),
   };
 }
 
-const seriesCharts = {
-  BarChart: "bar",
-  LineChart: "line",
-  AreaChart: "area",
-  HorizontalBarChart: "horizontalBar",
-  RadarChart: "radar",
-} as const;
-function chart({ typeName, props: p }: ElementNode): ChartSpec {
-  const datasets = p.datasets ?? p.series;
-  if (Array.isArray(datasets) && datasets.length > DISPLAY_LIMITS.chartSeries)
-    invalid("Too many chart series", "limit");
-  if (typeName === "ScatterChart") {
-    const series = array(p.datasets).map((s) => {
-      const { name, points } = element(s, "ScatterSeries").props;
-      return {
-        name: text(name),
-        points: array(points).map((point) => {
-          const { x, y } = element(point, "Point").props;
-          return { x: number(x), y: number(y) };
-        }),
-      };
-    });
-    if (series.reduce((n, s) => n + s.points.length, 0) > DISPLAY_LIMITS.chartPoints)
-      invalid("Too many scatter points", "limit");
-    return { type: "scatter", series };
-  }
-  const labels = array(p.labels).map(text);
-  if (Object.hasOwn(seriesCharts, typeName)) {
-    const series = array(p.series).map((s) => {
-      const { category, values } = element(s, "Series").props;
-      return { name: text(category), values: array(values).map(number) };
-    });
-    if (series.some((s) => s.values.length !== labels.length)) invalid("Expected one value per label in every series");
-    if (series.length * labels.length > DISPLAY_LIMITS.chartPoints) invalid("Too many chart points", "limit");
-    return { type: seriesCharts[typeName as keyof typeof seriesCharts], labels, series };
-  }
-  const values = array(p.values).map(number);
-  if (labels.length !== values.length) invalid("Expected one value per label");
-  return {
-    type: typeName === "PieChart" ? "pie" : typeName === "RadialChart" ? "radial" : "stackedBar",
-    slices: labels.map((label, i) => ({ label, value: values[i] })),
-  };
-}
-
-function field(value: unknown, store: Store): FormField {
-  const { label, input, hint } = element(value, "FormControl").props;
-  const { typeName, props: p } = element(input, "Slider", "Select");
-  if (!isReactiveAssign(p.value) || p.value.expr.k !== "StateRef" || p.value.expr.n !== "$value")
-    invalid("Invalid direct binding", "unsupported_binding");
-  const bind = p.value.target,
-    current = store.get(bind);
-  const common = { name: text(p.name), label: text(label), ...optionalFields({ description: optional(hint) }) };
-  if (typeName === "Slider")
-    return {
-      ...common,
-      control: {
-        kind: "slider",
-        bind,
-        variant: choice(p.variant, "continuous", "discrete") ?? "continuous",
-        min: number(p.min),
-        max: number(p.max),
-        step: number(p.step ?? 1),
-        value: array(current).map(number),
-      },
-    };
-  const options = array(p.items).map((item) => {
-    const { value, label } = element(item, "SelectItem").props;
-    return { value: text(value), label: text(label) };
-  });
-  return {
-    ...common,
-    control: {
-      kind: "select",
-      bind,
-      options,
-      value: text(current),
-      ...optionalFields({ size: choice(p.size, "small", "medium", "large"), placeholder: optional(p.placeholder) }),
-    },
-  };
-}
-
-export function project(root: ElementNode, store: Store, statements: Declaration[]): CardDocument {
+export function project(
+  root: ElementNode,
+  store: Store,
+  statements: Declaration[],
+  inputs: OpenUIInputs,
+  rememberable: string[] = [],
+): CardDocument {
+  let nodes = 0,
+    depth = 0;
   function children(value: unknown) {
-    return array(value).map(node);
+    const items = array(value);
+    if (items.length > RENDER_LIMITS.childrenPerNode) invalid("Too many child elements", "limit");
+    return items
+      .filter((child) => {
+        if (!isElementNode(child) || child.typeName !== "Callout") return true;
+        const visible = child.props.visible;
+        if (visible == null) return true;
+        const current = isReactiveAssign(visible) ? store.get(visible.target) : visible;
+        if (typeof current !== "boolean")
+          throw new ProgramError("invalid_component", "Callout.visible must be boolean", {
+            statement: child.statementId ?? child.componentId?.split(".")[0] ?? "root",
+            prop: "visible",
+          });
+        return current;
+      })
+      .map(node);
   }
   function node(value: unknown): DisplayNode {
     const el = element(value);
     try {
+      if (++depth > RENDER_LIMITS.treeDepth || ++nodes > RENDER_LIMITS.displayNodes)
+        invalid("Display tree limit exceeded", "limit");
       return projectElement(el);
     } catch (error) {
       if (error instanceof ProgramError && !error.at) {
@@ -247,6 +91,8 @@ export function project(root: ElementNode, store: Store, statements: Declaration
           };
       }
       throw error;
+    } finally {
+      depth--;
     }
   }
   function projectElement(el: ElementNode): DisplayNode {
@@ -274,8 +120,15 @@ export function project(root: ElementNode, store: Store, statements: Declaration
           ...optionalFields({ subtitle: optional(p.subtitle ?? p.description) }),
           variant: typeName === "CardHeader" ? "card" : "inline",
         };
+      case "Label":
+        return { kind: "text", tone: "strong", content: runs(text(p.text)) };
       case "TextContent":
-        return { kind: "markdown", text: text(p.text), variant: "clear" };
+        return {
+          kind: "markdown",
+          text: text(p.text),
+          variant: "clear",
+          ...optionalFields({ size: choice(p.size, "small", "default", "large", "small-heavy", "large-heavy") }),
+        };
       case "MarkDownRenderer":
         return {
           kind: "markdown",
@@ -287,6 +140,7 @@ export function project(root: ElementNode, store: Store, statements: Declaration
         return {
           kind: "callout",
           tone: tone(p.variant),
+          ...(isReactiveAssign(p.visible) && { dismissBind: p.visible.target }),
           ...optionalFields({ title: optional(p.title), description: optional(p.description) }),
         };
       case "Separator":
@@ -333,7 +187,7 @@ export function project(root: ElementNode, store: Store, statements: Declaration
         return {
           kind: "form",
           name: text(p.name),
-          fields: array(p.fields ?? []).map((f) => field(f, store)),
+          fields: array(p.fields ?? []).map((f) => field(f, store, text(p.name), inputs)),
           actions: [node(p.buttons)],
         };
       case "Buttons":
@@ -349,14 +203,30 @@ export function project(root: ElementNode, store: Store, statements: Declaration
         return {
           kind: "list",
           ordered: choice(p.variant, "number", "image") !== "image",
+          ...optionalFields({ size: choice(p.size, "default", "small") }),
           items: array(p.items).map((item) => {
-            const { title, subtitle } = element(item, "ListItem").props;
-            return { content: runs(text(title)), ...(subtitle != null && { description: runs(text(subtitle)) }) };
+            const { title, subtitle, image, action, actionLabel } = element(item, "ListItem").props;
+            if (image != null && (!isRecord(image) || Object.keys(image).some((key) => key !== "src" && key !== "alt")))
+              invalid("Invalid list image");
+            return {
+              content: runs(text(title)),
+              ...(subtitle != null && { description: runs(text(subtitle)) }),
+              ...(image != null && { image: { src: imageUrl(image.src), alt: text(image.alt) } }),
+              ...(action != null && {
+                action: projectAction(action),
+                actionLabel: optional(actionLabel) ?? text(title),
+              }),
+            };
           }),
         };
       case "FollowUpBlock":
-        if (array(p.items).length) invalid("Follow-up clicks send a message", "unsupported_action");
-        return { kind: "followUps", items: [] };
+        return {
+          kind: "followUps",
+          items: array(p.items).map((item) => {
+            const label = text(element(item, "FollowUpItem").props.text);
+            return { label, action: projectAction(undefined, label) };
+          }),
+        };
       case "Steps":
         return {
           kind: "steps",
@@ -385,7 +255,11 @@ export function project(root: ElementNode, store: Store, statements: Declaration
           ...optionalFields({ variant: choice(p.variant, "card", "sunk") }),
         };
       case "TagBlock":
-        return { kind: "tags", items: array(p.tags).map((v) => ({ label: text(v) })) };
+        return {
+          kind: "tags",
+          ...optionalFields({ size: choice(p.size, "sm", "md", "lg") }),
+          items: array(p.tags).map((v) => ({ label: text(v) })),
+        };
       case "EntityList": {
         const entityRow = (r: unknown) => {
           if (!isRecord(r) || Object.keys(r).some((k) => !["left", "right", "rightVariant"].includes(k)))
@@ -394,7 +268,7 @@ export function project(root: ElementNode, store: Store, statements: Declaration
             left: runs(text(r.left)),
             right:
               choice(r.rightVariant, "text", "number") === "number"
-                ? [{ kind: "metric" as const, value: text(r.right) }]
+                ? [{ kind: "metric" as const, variant: "number" as const, value: text(r.right) }]
                 : runs(text(r.right)),
           };
         };
@@ -419,7 +293,7 @@ export function project(root: ElementNode, store: Store, statements: Declaration
         }));
         const data = cols.map((c) => (Array.isArray(c.data) ? c.data : [c.data]));
         const count = Math.max(0, ...data.map((c) => c.length));
-        if (count > DISPLAY_LIMITS.tableRows || columns.length > DISPLAY_LIMITS.tableColumns)
+        if (count > RENDER_LIMITS.tableRows || columns.length > RENDER_LIMITS.tableColumns)
           invalid("Table size limit", "limit");
         const rows = Array.from({ length: count }, (_, i) => ({
           cells: data.map((col) => {
@@ -436,10 +310,36 @@ export function project(root: ElementNode, store: Store, statements: Declaration
       case "CompositeCardBlock":
       case "VisualCardBlock": {
         const itemName = typeName.endsWith("Block") ? `${typeName.slice(0, -5)}Item` : typeName;
-        const cards = array(p.items).map((item) => node(element(item, itemName)));
+        const action = p.action != null ? projectAction(p.action) : undefined;
+        const needsItemData = action?.steps.some((step) => step.kind === "draft");
+        const cards = array(p.items).map((item, index) => {
+          const el = element(item, itemName);
+          const card = node(el);
+          if (action && card.kind === "card") card.selectedItem = needsItemData ? selectedItem(el, index) : { index };
+          return card;
+        });
+        let gap;
+        if (p.gap != null) {
+          const points =
+            p.gap === "small"
+              ? 4
+              : p.gap === "medium"
+                ? 8
+                : p.gap === "large"
+                  ? 16
+                  : typeof p.gap === "string" && /^-?(?:\d+(?:\.\d+)?|\.\d+)px$/.test(p.gap)
+                    ? Number(p.gap.slice(0, -2))
+                    : p.gap;
+          gap = Math.max(0, Math.min(48, number(points)));
+        }
         return choice(p.layout, "grid", "carousel") === "carousel"
-          ? { kind: "carousel", slides: cards.map((c) => [c]) }
-          : { kind: "grid", children: cards };
+          ? { kind: "carousel", slides: cards.map((c) => [c]), ...optionalFields({ gap, action }) }
+          : {
+              kind: "grid",
+              children: cards,
+              responsive: flag(p.responsive) ?? true,
+              ...optionalFields({ gap, action }),
+            };
       }
       case "SnippetCardItem":
       case "OverviewCardItem":
@@ -461,6 +361,7 @@ export function project(root: ElementNode, store: Store, statements: Declaration
           kind: "card",
           ...(p.bgImageSrc != null && { media: { src: imageUrl(p.bgImageSrc), alt: optional(p.bgImageAlt) ?? "" } }),
           layout: typeName === "SnippetCardItem" ? "horizontal" : "vertical",
+          ...(choice(p.bgColor, "gray") && { surface: "sunk" as const }),
           children: content,
         };
       }
@@ -478,7 +379,9 @@ export function project(root: ElementNode, store: Store, statements: Declaration
         return invalid(typeName, "unsupported_component");
     }
   }
-  const document = { v: 1, profile: OPENUI_PROFILE, root: node(root) };
+  const document = { v: OPENUI_PROTOCOL_VERSION, profile: OPENUI_PROFILE, root: node(root), rememberable };
+  if (Buffer.byteLength(JSON.stringify(document)) > PROTOCOL_LIMITS.responseBytes)
+    invalid("Document exceeds the response size limit", "limit");
   if (!isCardDocument(document)) invalid("Display tree is invalid or exceeds chat-1 limits");
   return document;
 }

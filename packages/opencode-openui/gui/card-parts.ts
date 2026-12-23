@@ -1,6 +1,7 @@
 import ui from "@opencode/ui";
 
-import type { ChartSpec, InlineRun, Tone } from "../shared/display";
+import type { Caption, IconRef, InlineRun, TagSize, Tone } from "../shared/inline";
+import { isWebUrl } from "../shared/url";
 
 export const toneColor = {
   neutral: "text-weak",
@@ -9,20 +10,6 @@ export const toneColor = {
   warning: "status-warning",
   error: "status-danger",
 } as const;
-const palette = [
-  "avatar-blue",
-  "avatar-orange",
-  "avatar-purple",
-  "avatar-green",
-  "avatar-pink",
-  "avatar-cyan",
-  "avatar-yellow",
-  "avatar-red",
-] as const;
-
-function color(index: number, tone?: Tone): Color {
-  return tone ? toneColor[tone] : palette[index % palette.length]!;
-}
 
 export function surface(variant?: "plain" | "clear" | "card" | "sunk"): UiBoxProps {
   if (variant !== "card" && variant !== "sunk") return {};
@@ -30,204 +17,184 @@ export function surface(variant?: "plain" | "clear" | "card" | "sunk"): UiBoxPro
 }
 
 export function image(src: string | undefined, alt: string, size?: number, key?: string): UiNode {
-  // Host image sources can also name local/server files. Card media is URL content.
-  if (!src || !/^(https?:\/\/|data:image\/(?:png|jpeg|gif|webp);base64,)/i.test(src))
-    return ui.text(alt, key ? { key } : {});
+  if (!isWebUrl(src)) return ui.text(alt, key ? { key } : {});
   return ui.image(
     { key, src, label: alt, role: "img", w: size ?? "full", h: size ?? 152, fit: "contain", radius: 4 },
     ui.text(alt),
   );
 }
 
-export function tag(label: string, tone?: Tone, key?: string): UiNode {
+// Desktop 2.6.6 BuiltinIconName. Never resolve an input string as a file or another plugin's icon.
+const builtins = new Set(
+  `align-right appearance archive arrow-down-to-line arrow-left arrow-right arrow-undo-down arrow-up
+arrow-up-right brain branch branch-out bubble-5 bullet-list check check-small checklist chevron-double-right
+chevron-down chevron-grabber-vertical chevron-left chevron-right circle-ban-sign circle-ban-sign-bold
+circle-check circle-check-bold circle-exclamation circle-x circle-xmark clock close close-small cloud-upload
+code code-lines code-slash collapse comment console copy cube dash dash-bold discord dot-grid download edit
+edit-small-2 enter expand extensions eye file-document file-tree file-tree-active filetree fill-triangle-down
+flask folder folder-add-left fork github glasses globe graduation-cap grid-plus help help-bold info keyboard
+layout-bottom layout-bottom-full layout-bottom-partial layout-left layout-left-full layout-left-partial
+layout-right layout-right-full layout-right-partial link lock magnifying-glass magnifying-glass-menu mcp menu
+minus models monitor new-session new-session-active notifications open-file outline-arrow-left
+outline-arrow-right outline-arrow-to-corner-top-right outline-arrow-up-right outline-audio outline-brain
+outline-browser-annotate outline-chevron-down outline-chevron-right outline-code-brackets outline-console
+outline-cookie outline-copy outline-dots outline-expand outline-eye outline-eye-slash outline-globe
+outline-globe-plus outline-hexagonal-warning outline-list-changelog outline-magnifier-minus
+outline-magnifier-plus outline-maximize outline-pair outline-photo outline-quote outline-reset
+outline-rotate-clockwise outline-share outline-sliders outline-square-arrow outline-steer outline-text
+outline-trash outline-undo outline-video outline-wave-audio outline-worktree outline-xmark pencil-line photo
+plus plus-small post-skill prompt providers refresh reset review review-active review-arrow-left
+review-arrow-right review-collapse-lines review-expand-lines review-split review-unified select-chevron
+select-element selector server settings-gear share shield sidebar sidebar-active sliders speech-bubble split
+square-arrow-top-right status status-active stop task terminal terminal-active text-wrap trash unified
+warning warning-bold waveform window-analytics window-cursor workspace workspace-isolated workspace-new
+xmark-small`.split(/\s+/),
+);
+const categories = new Map<string, BuiltinIconName>([
+  ["people", "outline-pair"],
+  ["charts", "window-analytics"],
+  ["finance", "window-analytics"],
+  ["buildings", "workspace"],
+  ["travel", "globe"],
+  ["nature", "globe"],
+  ["tools", "settings-gear"],
+  ["shapes", "cube"],
+  ["communication", "speech-bubble"],
+  ["multimedia", "outline-video"],
+  ["home", "workspace"],
+]);
+
+export function hostIcon(name: string, category?: string): IconName {
+  return builtins.has(name) ? name : (categories.get(category ?? "") ?? "info");
+}
+
+export function iconButton(props: UiIconButtonProps, shape?: "circle" | "square"): UiNode {
+  if (shape !== "circle") return ui.iconButton(props);
+  const side = props.size === "small" ? 24 : props.size === "large" ? 36 : 30;
+  return ui.box({ w: side, h: side, radius: side / 2, clip: side / 2 }, [
+    ui.iconButton({ ...props, w: side, h: side }),
+  ]);
+}
+
+const toneFill = {
+  neutral: "bg-weak",
+  info: "status-info-bg",
+  success: "status-success-bg",
+  warning: "status-warning-bg",
+  error: "status-danger-bg",
+} as const;
+const fontSize = { xs: 11, sm: 12, md: 14, lg: 16 } as const;
+const iconSize = { xs: 12, sm: 15, md: 18, lg: 24, xl: 32 } as const;
+const iconStyle = {
+  neutral: [toneFill.neutral, toneColor.neutral],
+  info: [toneFill.info, toneColor.info],
+  success: [toneFill.success, toneColor.success],
+  warning: [toneFill.warning, toneColor.warning],
+  danger: [toneFill.error, toneColor.error],
+  inverted: ["surface-inverse", "bg-base"],
+  filled: ["accent", "icon-on-accent"],
+  soft: ["accent-subtle", "text-interactive"],
+} as const;
+
+export function tag(label: string, tone: Tone = "neutral", key?: string, size?: TagSize, icon?: IconRef): UiNode {
+  const glyph = icon && hostIcon(icon.name, icon.category);
+  if (size === "lg")
+    return ui.row({ key, align: "center", gap: 4, fill: toneFill[tone], px: 9, py: 4, radius: 8 }, [
+      glyph && ui.icon(glyph, { size: 16, label: icon?.name, color: toneColor[tone] }),
+      ui.text(label, { size: 16, weight: "medium", color: toneColor[tone] }),
+    ]);
   return ui.badge({
     key,
     text: label,
+    icon: glyph,
+    standard: size === "md",
     variant: tone === "error" ? "danger" : tone === "info" ? "accent" : tone,
   });
 }
 
-export function inline(runs: InlineRun[], tone?: "default" | "muted" | "strong", keyPrefix = "inline"): UiNode {
-  const children: UiNode[] = [];
-  let segments: UiRichSegment[] = [];
-  let part = 0;
-  const nextKey = () => `${keyPrefix}/${part++}`;
-  function flush() {
-    if (!segments.length) return;
-    children.push(ui.rich(segments, { key: nextKey(), selectable: true, shrink: true }));
-    segments = [];
-  }
-  for (const run of runs) {
+function captioned(media: UiNode, caption?: Caption): UiNode {
+  if (!caption) return media;
+  const labels = ui.col({ gap: 2, shrink: true, minW: 0 }, [
+    ui.text(caption.title, { weight: caption.bold ? "semibold" : "regular", selectable: true }),
+    caption.subtitle !== undefined && ui.text(caption.subtitle, { size: 12, color: "text-weak", selectable: true }),
+  ]);
+  return caption.layout === "vertical"
+    ? ui.col({ gap: 4 }, [media, labels])
+    : ui.row({ gap: 6, align: "center" }, [media, labels]);
+}
+
+export function inline(
+  runs: InlineRun[],
+  tone?: "default" | "muted" | "strong",
+  keyPrefix = "inline",
+  defaultSize?: number,
+): UiNode {
+  const children = runs.map((run, i): UiNode => {
+    const key = `${keyPrefix}/${i}`;
     switch (run.kind) {
       case "text":
-        segments.push({
-          text: run.text,
-          bold: run.bold || tone === "strong",
-          strike: run.strike,
-          color: run.muted || tone === "muted" ? "text-weak" : "text-base",
+        return ui.rich(
+          [
+            {
+              text: run.text,
+              bold: run.bold || tone === "strong",
+              strike: run.strike,
+              color: run.muted || tone === "muted" ? "text-weak" : "text-base",
+            },
+          ],
+          {
+            key,
+            selectable: true,
+            shrink: true,
+            size: run.size ? fontSize[run.size] : defaultSize,
+            tabular: run.tabular,
+          },
+        );
+      case "metric": {
+        const change = (run.variant ?? "change") === "change";
+        const sign = change ? run.value.trim()[0] : undefined;
+        const segments: UiRichSegment[] = [
+          {
+            text: run.value,
+            bold: run.variant === "headline",
+            color: sign === "+" ? "status-success" : sign === "-" || sign === "−" ? "status-danger" : "text-base",
+          },
+        ];
+        if (run.previousValue !== undefined)
+          segments.push({ text: ` ${run.previousValue}`, strike: true, color: "text-weak" });
+        if (run.trend) {
+          const up = run.trend.direction === "up";
+          segments.push({
+            text: ` ${up ? "↑" : "↓"} ${Math.abs(run.trend.value)}%`,
+            color: up ? "status-success" : "status-danger",
+          });
+        }
+        if (run.label && run.previousValue === undefined)
+          segments.push({ text: ` ${run.label}`, color: "text-weak", size: 12 });
+        const value = ui.rich(segments, {
+          key,
+          size: run.size ? fontSize[run.size] : (defaultSize ?? (change ? 12 : 14)),
+          selectable: true,
+          tabular: true,
         });
-        break;
-      case "metric":
-        segments.push({ text: run.value, bold: true, strike: run.strike });
-        if (run.label) segments.push({ text: ` ${run.label}`, color: "text-weak" });
-        break;
-      case "icon":
-        flush();
-        children.push(ui.icon(run.name, { key: nextKey(), label: run.label || run.name, size: 15 }));
-        if (run.label) segments.push({ text: run.label });
-        break;
+        return run.label && run.previousValue !== undefined
+          ? ui.col({ gap: 2 }, [value, ui.text(run.label, { color: "text-weak", size: 12, selectable: true })])
+          : value;
+      }
+      case "icon": {
+        const size = run.size ? iconSize[run.size] : 15;
+        const [fill, color] = iconStyle[run.variant ?? "neutral"];
+        const glyph = ui.icon(hostIcon(run.name, run.category), { key, size, color, label: run.label || run.name });
+        return captioned(run.variant ? ui.box({ pad: 4, radius: 6, fill }, [glyph]) : glyph, run.caption);
+      }
       case "inlineImage":
-        flush();
-        children.push(image(run.src, run.alt, run.size === "large" ? 42 : 22, nextKey()));
-        break;
+        return captioned(
+          image(run.src, run.alt, run.size === "large" ? undefined : (run.size ?? 22), key),
+          run.caption,
+        );
       case "tag":
-        flush();
-        children.push(tag(run.label, run.tone, nextKey()));
-        break;
+        return tag(run.label, run.tone, key, run.size, run.icon);
     }
-  }
-  flush();
+  });
   return children.length === 1 ? children[0]! : ui.row({ gap: 4, wrap: true, align: "center" }, children);
-}
-
-function scale(value: number, low: number, high: number): number {
-  if (low === high) return 0.5;
-  if (Number.isFinite(high - low)) return (value - low) / (high - low);
-  return (value / 2 - low / 2) / (high / 2 - low / 2);
-}
-
-export function chartView(chart: ChartSpec, key: string): UiNode {
-  const plots: UiNode[] = [];
-  const legend: UiNode[] = [];
-  const shapes: CanvasOp[] = [];
-  function detail(index: number, name: string, text: string, tone?: Tone) {
-    legend.push(
-      ui.rich([{ text: "● ", color: color(index, tone) }, { text: name, bold: true }, { text: `: ${text}` }], {
-        size: 12,
-        selectable: true,
-      }),
-    );
-  }
-
-  if ("slices" in chart) {
-    const max = Math.max(0, ...chart.slices.map((s) => s.value));
-    const total = max > 0 ? chart.slices.reduce((n, s) => n + s.value / max, 0) : 0;
-    const drawable = max > 0 && chart.slices.every((s) => s.value >= 0);
-    let start = 0;
-    chart.slices.forEach((slice, i) => {
-      detail(i, slice.label, String(slice.value), slice.tone);
-      if (!drawable || slice.value === 0) return;
-      const fill = color(i, slice.tone);
-      const fraction = slice.value / max / total;
-      if (chart.type === "stackedBar") {
-        shapes.push({ kind: "rect", rect: [start * 240, 3, fraction * 240, 20], fill });
-      } else {
-        const radial = chart.type === "radial";
-        const band = 60 / chart.slices.length;
-        const a = (radial ? 0 : start) * 2 * Math.PI - Math.PI / 2;
-        shapes.push({
-          kind: "arc",
-          center: [120, 80],
-          radius: radial ? 72 - (i + 0.5) * band : 36,
-          startAngle: a,
-          endAngle: a + 2 * Math.PI * (radial ? slice.value / max : fraction),
-          stroke: fill,
-          strokeWidth: radial ? band * 0.85 : 72,
-        });
-      }
-      start += fraction;
-    });
-  } else if (chart.type === "scatter") {
-    const points = chart.series.flatMap((s) => s.points);
-    const xs = points.map((p) => p.x),
-      ys = points.map((p) => p.y);
-    const xmin = Math.min(...xs),
-      xmax = Math.max(...xs),
-      ymin = Math.min(...ys),
-      ymax = Math.max(...ys);
-    const layers: UiNode[] = [];
-    chart.series.forEach((s, i) => {
-      detail(i, s.name, s.points.map((p) => `${p.label ? `${p.label} ` : ""}(${p.x}, ${p.y})`).join(" · "));
-      layers.push(
-        ui.canvas({
-          pin: { left: 0, top: 0, right: 0 },
-          h: 160,
-          w: "full",
-          viewBox: [240, 160],
-          shapes: s.points.map((p) => ({
-            kind: "circle",
-            center: [8 + 224 * scale(p.x, xmin, xmax), 152 - 144 * scale(p.y, ymin, ymax)],
-            radius: 2.5,
-            fill: color(i),
-          })),
-        }),
-      );
-    });
-    plots.push(ui.box({ w: "full", h: 160 }, layers));
-  } else {
-    const values = chart.series.flatMap((s) => s.values);
-    const low = Math.min(0, ...values),
-      high = Math.max(0, ...values);
-    const series = chart.series.map((s, i) => ({ ...s, color: color(i) }));
-    const range = low === high ? undefined : [low, high];
-    series.forEach((s, i) => {
-      detail(i, s.name, chart.labels.map((label, j) => `${label} ${s.values[j]}`).join(" · "));
-      if (chart.type === "bar" || chart.type === "horizontalBar") {
-        // Desktop 2.6.x uses only series[0] for bars. Keep each series on the same scale.
-        plots.push(
-          ui.chart({
-            key: `${key}/${i}`,
-            kind: "bar",
-            horizontal: chart.type === "horizontalBar",
-            labels: chart.labels,
-            series: [s],
-            range,
-            label: s.name,
-          }),
-        );
-      } else if (chart.type === "radar") {
-        const points = s.values.map((v, j) => {
-          const a = (j * 2 * Math.PI) / chart.labels.length - Math.PI / 2;
-          const r = 72 * scale(v, low, high);
-          const tip = [120 + Math.cos(a) * 72, 80 + Math.sin(a) * 72];
-          if (i === 0) shapes.push({ kind: "line", from: [120, 80], to: tip, color: "border-base" });
-          return [120 + Math.cos(a) * r, 80 + Math.sin(a) * r];
-        });
-        shapes.push({ kind: "polyline", points, closed: true, width: 2, color: s.color });
-      } else if (chart.type === "area") {
-        const points = s.values.map((v, j) => [
-          8 + 224 * scale(j, 0, chart.labels.length - 1),
-          152 - 144 * scale(v, low, high),
-        ]);
-        const baseline = 152 - 144 * scale(0, low, high);
-        const area: CanvasOp = {
-          kind: "polygon",
-          points: [[points[0]![0]!, baseline], ...points, [points[points.length - 1]![0]!, baseline]],
-          fill: s.color,
-        };
-        const trace: CanvasOp =
-          points.length === 1
-            ? { kind: "circle", center: points[0], radius: 2, fill: s.color }
-            : { kind: "polyline", points, width: 2, color: s.color };
-        plots.push(
-          ui.canvas({
-            pin: { left: 0, right: 0, top: 0 },
-            w: "full",
-            h: 160,
-            viewBox: [240, 160],
-            opacity: 0.25,
-            shapes: [area],
-          }),
-          ui.canvas({ pin: { left: 0, right: 0, top: 0 }, w: "full", h: 160, viewBox: [240, 160], shapes: [trace] }),
-        );
-      }
-    });
-    if (chart.type === "line") plots.push(ui.chart({ key, kind: "line", labels: chart.labels, series, range }));
-    if (chart.type === "area") return ui.col({ gap: 6 }, [ui.box({ w: "full", h: 160 }, plots), ...legend]);
-  }
-  if (shapes.length) {
-    const height = chart.type === "stackedBar" ? 26 : 160;
-    plots.push(ui.canvas({ w: "full", h: height, viewBox: [240, height], shapes }));
-  }
-  return ui.col({ gap: 6, minW: 0 }, [...plots, ...legend]);
 }

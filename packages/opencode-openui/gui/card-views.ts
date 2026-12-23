@@ -1,18 +1,25 @@
 import ui from "@opencode/ui";
 
-import { DISPLAY_LIMITS, type ButtonNode, type DisplayNode, type FormField } from "../shared/display";
+import type { Action, SelectedItem } from "../shared/actions";
+import type { ButtonNode, DisplayNode } from "../shared/display";
+import { PROTOCOL_LIMITS } from "../shared/limits";
+import { runAction, type FormNode } from "./action-runner";
+import type { CalloutTimers } from "./callouts";
 import type { CardRenderCallbacks, CardRenderModel } from "./card";
-import { chartView, image, inline, surface, tag, toneColor } from "./card-parts";
+import { hostIcon, iconButton, image, inline, surface, tag, toneColor } from "./card-parts";
+import { chartView } from "./chart-view";
+import type { FieldState } from "./field-state";
+import { renderField } from "./field-view";
 
 export interface CardViewState {
-  choices: Map<string, number>;
-  previews: Map<string, number>;
-  copied?: string;
-  copyError?: string;
-  copyTimer?: TaskHandle;
+  fields: FieldState;
+  callouts: CalloutTimers;
+  choices: Map<string, number | string>;
+  actionPending?: boolean;
 }
 
 export interface CardViewContext {
+  ctx: WindowContext;
   view: View;
   model: CardRenderModel;
   callbacks: CardRenderCallbacks;
@@ -21,26 +28,21 @@ export interface CardViewContext {
   redraw(): void;
   prefix: string;
   t(key: string): string;
-  system: { CopyText(text: string): void } | undefined;
-}
-
-export function clearCopyTimer(state: CardViewState) {
-  state.copyTimer?.cancel();
-  state.copyTimer = undefined;
 }
 
 export function renderCardView(ctx: CardViewContext): UiNode {
-  const { view, model, callbacks, state, current, redraw, prefix, t, system } = ctx;
-  const { choices, previews } = state;
+  const visibleCallouts = new Map<string, () => boolean>();
+  const { view, model, callbacks, state, current, redraw, prefix, t } = ctx;
+  const { choices } = state;
+  let hasFormInputs = false;
   const editable =
     model.interactive &&
     (model.phase === "ready" || model.phase === "pending" || (model.phase === "failed" && !!model.document)) &&
     !!callbacks.onEdit;
-  if (!editable) previews.clear();
 
-  function choose(path: string, index: number) {
-    if (!current() || choices.get(path) === index) return;
-    choices.set(path, index);
+  function choose(path: string, value: number | string) {
+    if (!current() || choices.get(path) === value) return;
+    choices.set(path, value);
     redraw();
   }
 
@@ -52,14 +54,32 @@ export function renderCardView(ctx: CardViewContext): UiNode {
     );
   }
 
-  function button(node: ButtonNode, path: string): UiNode {
+  function button(node: ButtonNode, path: string, owner?: FormNode, selectedItem?: SelectedItem): UiNode {
     const action = node.action;
     const key = prefix + path;
+    const form = (node.variant ?? "primary") === "primary" ? owner : undefined;
+    const enabled =
+      !!action &&
+      !node.disabled &&
+      model.interactive &&
+      model.phase === "ready" &&
+      !!callbacks.stillCurrent &&
+      !state.actionPending;
+    const dataKey = path + "/omit-data";
+    const offersData = action?.steps.some(
+      (s) =>
+        s.kind === "draft" &&
+        (s.context !== undefined ||
+          selectedItem ||
+          form?.fields.some((f) => f.control.kind !== "input" || f.control.inputType !== "password")),
+    );
     const props: UiButtonProps = {
       key,
       text: node.label,
-      label: node.label,
-      icon: node.icon,
+      label: selectedItem
+        ? `${node.label}: ${selectedItem.title ?? selectedItem.header ?? selectedItem.tag ?? selectedItem.id ?? selectedItem.index + 1}`
+        : node.label,
+      icon: node.icon && hostIcon(node.icon, node.iconCategory),
       variant:
         node.tone === "destructive"
           ? "danger"
@@ -69,187 +89,39 @@ export function renderCardView(ctx: CardViewContext): UiNode {
               ? "ghost"
               : "neutral",
       size: node.size === "extra-small" ? "small" : node.size === "medium" ? "normal" : node.size,
-      disabled: true,
+      disabled: !enabled,
+      onPress: enabled
+        ? view.Handler(() => runAction(ctx, action, form, selectedItem, choices.get(dataKey) !== 1))
+        : undefined,
     };
     const trigger =
-      node.iconOnly && node.icon ? ui.iconButton({ ...props, icon: node.icon, label: node.label }) : ui.button(props);
-    if (!action) return trigger;
-    if (!system) return ui.text(action.text, { key: key + "/preview", selectable: true });
-    const copied = state.copied === path;
-    const ready = model.phase === "ready";
-    const copy = () => {
-      if (!current() || model.phase !== "ready") return;
-      try {
-        system.CopyText(action.text);
-        clearCopyTimer(state);
-        state.copied = path;
-        state.copyError = undefined;
-        const timer = task.delay(1.6, () => {
-          if (state.copyTimer !== timer) return;
-          state.copyTimer = undefined;
-          if (!current() || state.copied !== path) return;
-          state.copied = undefined;
-          redraw();
-        });
-        state.copyTimer = timer;
-        redraw();
-      } catch {
-        state.copied = undefined;
-        state.copyError = path;
-        redraw();
-      }
-    };
-    return ui.col({ key: key + "/draft", gap: 6, minW: 0 }, [
-      ui.text(action.text, { key: key + "/preview", selectable: true }),
-      ui.row({ key: key + "/actions", gap: 8, align: "center", wrap: true }, [
-        ui.button({
-          key: key + "/copy",
-          text: copied ? t("buttons.copied") : t("buttons.copyDraft"),
-          label: copied ? t("buttons.copied") : t("buttons.copyDraft"),
-          icon: copied ? "check" : "copy",
-          variant: "neutral",
-          size: "small",
-          disabled: !ready,
-          onPress: ready ? view.Handler(copy) : undefined,
-        }),
-        state.copyError === path &&
-          ui.text(t("errors.copyDraft"), { key: key + "/copy-error", color: "text-weak", size: 12 }),
-      ]),
+      node.iconOnly && props.icon
+        ? iconButton({ ...props, icon: props.icon, label: node.label }, node.shape)
+        : ui.button(props);
+    if (!offersData) return trigger;
+    return ui.col({ gap: 4 }, [
+      trigger,
+      ui.checkbox({
+        key: key + "/data",
+        text: t("actions.includeData"),
+        label: `${node.label}: ${t("actions.includeData")}`,
+        checked: choices.get(dataKey) !== 1,
+        disabled: !enabled,
+        onChange: enabled
+          ? view.Handler((e) => {
+              if (typeof e.checked === "boolean") choose(dataKey, e.checked ? 0 : 1);
+            })
+          : undefined,
+      }),
     ]);
   }
 
-  function fieldView(field: FormField, path: string): UiNode {
-    const c = field.control;
-    const label = field.label || field.name;
-    const bind = c.bind;
-    const enabled = editable && !!bind;
-    const desired = bind ? model.pendingInputs?.[bind] : undefined;
-    const key = prefix + path;
-    function control(): UiNode {
-      switch (c.kind) {
-        case "slider": {
-          const initial = c.value[0];
-          if (initial === undefined || c.value.length !== 1)
-            return ui.text(c.value.join(" – "), { label, tabular: true });
-          const local = `${path}:${bind}`;
-          return ui.slider({
-            key,
-            label,
-            value: previews.get(local) ?? (Array.isArray(desired) ? desired[0] : initial),
-            min: c.min,
-            max: c.max,
-            step: c.step,
-            showValue: true,
-            disabled: !enabled,
-            onChange: enabled
-              ? view.Handler((e) => {
-                  if (!current() || typeof e.numberValue !== "number" || !Number.isFinite(e.numberValue)) return;
-                  if (e.committed === true) {
-                    previews.delete(local);
-                    callbacks.onEdit?.(bind, [e.numberValue]);
-                  } else {
-                    previews.set(local, e.numberValue);
-                  }
-                  redraw();
-                })
-              : undefined,
-          });
-        }
-        case "select":
-          return ui.select({
-            key,
-            label,
-            options: c.options,
-            value: typeof desired === "string" ? desired : c.value,
-            placeholder: c.placeholder,
-            disabled: !enabled,
-            onChange: enabled
-              ? view.Handler((e) => {
-                  if (current() && typeof e.value === "string" && c.options.some((o) => o.value === e.value))
-                    callbacks.onEdit?.(bind, e.value);
-                })
-              : undefined,
-          });
-        case "input":
-          return ui.text(c.inputType === "password" && c.value ? "••••••" : (c.value ?? c.placeholder ?? ""), {
-            label,
-          });
-        case "textarea":
-          return ui.text(c.value ?? c.placeholder ?? "", { label, selectable: true });
-        case "datePicker":
-          return ui.text(typeof c.value === "object" ? `${c.value.start} – ${c.value.end}` : (c.value ?? ""), {
-            label,
-          });
-        case "radioGroup":
-          return ui.col(
-            { gap: 4 },
-            c.items.map((o) =>
-              ui.radio({ text: o.label, description: o.description, checked: c.value === o.value, disabled: true }),
-            ),
-          );
-        case "checkboxGroup":
-          return ui.col(
-            { gap: 4 },
-            c.items.map((o) =>
-              ui.checkbox({
-                text: o.label,
-                description: o.description,
-                checked: !!c.value?.[o.name],
-                disabled: true,
-              }),
-            ),
-          );
-        case "switchGroup":
-          return ui.col(
-            { gap: 4 },
-            c.items.map((o) =>
-              ui.row({ gap: 6 }, [
-                ui.switch({ label: o.label || o.name, checked: !!c.value?.[o.name], disabled: true }),
-                ui.col({}, [ui.text(o.label || o.name), o.description && ui.text(o.description)]),
-              ]),
-            ),
-          );
-        case "chips":
-        case "optionCards": {
-          const selected = (v: string) => (Array.isArray(c.value) ? c.value.includes(v) : c.value === v);
-          if (c.kind === "chips")
-            return ui.row(
-              { gap: 4, wrap: true },
-              c.items.map((o) => ui.checkbox({ text: o.label, checked: selected(o.value), disabled: true })),
-            );
-          return ui.col(
-            { gap: 4 },
-            c.items.map((o, i) =>
-              ui.col(surface("card"), [
-                o.top && inline([o.top], undefined, `${path}/${i}/top`),
-                ui.checkbox({ text: o.title, checked: selected(o.value), description: o.subtitle, disabled: true }),
-              ]),
-            ),
-          );
-        }
-        case "editableTable":
-          return ui.table({
-            columns: c.columns.map((col, i) => ({ key: String(i), title: col.header })),
-            rows: c.rows.map((row) =>
-              Object.fromEntries(
-                row.values.map((v, i) => [String(i), c.columns[i]?.options?.find((o) => o.value === v)?.label ?? v]),
-              ),
-            ),
-          });
-      }
-    }
-    return ui.col({ gap: 4, role: "group", label }, [
-      ui.text(label, { weight: "medium" }),
-      field.description && ui.text(field.description, { color: "text-weak" }),
-      control(),
-    ]);
+  type Scope = { form?: FormNode; blockAction?: Action };
+  function children(nodes: DisplayNode[], path: string, scope?: Scope): UiNode[] {
+    return nodes.map((node, i) => draw(node, `${path}/${i}`, scope));
   }
 
-  function children(nodes: DisplayNode[], path: string): UiNode[] {
-    return nodes.map((node, i) => draw(node, `${path}/${i}`));
-  }
-
-  function draw(node: DisplayNode, path: string): UiNode {
+  function draw(node: DisplayNode, path: string, scope?: Scope): UiNode {
     const key = prefix + path;
     switch (node.kind) {
       case "card": {
@@ -257,6 +129,14 @@ export function renderCardView(ctx: CardViewContext): UiNode {
         if (node.media) body.unshift(image(node.media.src, node.media.alt, undefined, `${key}/media`));
         return ui.col({ ...surface(node.surface ?? (path === "root" ? "plain" : "card")), gap: 8 }, [
           node.layout === "horizontal" ? ui.row({ gap: 8, wrap: true }, body) : ui.col({ gap: 8 }, body),
+          scope?.blockAction &&
+            node.selectedItem &&
+            button(
+              { kind: "button", label: t("actions.useItem"), action: scope.blockAction },
+              `${path}/select`,
+              undefined,
+              node.selectedItem,
+            ),
           ...(node.sources ?? []).map((s) =>
             ui.text([s.title, s.sourceName, s.url].filter(Boolean).join(" · "), {
               color: "text-weak",
@@ -272,55 +152,72 @@ export function renderCardView(ctx: CardViewContext): UiNode {
           ? ui.row({ gap, wrap: true }, children(node.children, path))
           : ui.col({ gap }, children(node.children, path));
       }
-      case "grid":
-        return ui.row({ cols: node.columns ?? 2, wrap: true, gap: 8 }, children(node.children, path));
+      case "grid": {
+        const cards = children(node.children, path, { blockAction: node.action });
+        const columns = node.columns ?? 2,
+          gap = node.gap ?? 8;
+        if (!node.responsive) return ui.row({ cols: columns, wrap: true, gap }, cards);
+        const rows: UiNode[] = [];
+        for (let i = 0; i < cards.length; i += columns) {
+          rows.push(
+            ui.row(
+              { gap, wrap: true },
+              cards.slice(i, i + columns).map((card) => ui.col({ w: 160, grow: 1, shrink: true }, [card])),
+            ),
+          );
+        }
+        return ui.col({ gap }, rows);
+      }
       case "tabs": {
-        const i = choices.get(path) ?? 0;
-        const index = node.items[i] ? i : 0;
-        const active = node.items[index];
+        const active = node.items.find((item) => item.id === choices.get(path)) ?? node.items[0];
         if (!active) return ui.col({});
         return ui.col({ gap: 8 }, [
           ui.row({ scrollX: true }, [
             ui.tabs({
               key,
-              items: node.items.map((item, j) => ({ id: String(j), label: item.label })),
-              value: String(index),
+              items: node.items.map(({ id, label }) => ({ id, label })),
+              value: active.id,
               onChange: view.Handler((e) => {
-                if (e.value !== undefined && node.items[Number(e.value)]) choose(path, Number(e.value));
+                if (typeof e.value === "string" && node.items.some((item) => item.id === e.value))
+                  choose(path, e.value);
               }),
             }),
           ]),
-          ...children(active.children, `${path}/${index}`),
+          ...children(active.children, `${path}/${active.id.replace(/~/g, "~0").replace(/\//g, "~1")}`),
         ]);
       }
-      case "accordion":
+      case "accordion": {
+        const selected = choices.get(path);
+        const active = selected === -1 ? undefined : (node.items.find((item) => item.id === selected) ?? node.items[0]);
         return ui.col(
           { gap: 4 },
-          node.items.map((item, i) => {
-            const subpath = `${path}/${i}`;
+          node.items.map((item) => {
+            const subpath = `${path}/${item.id.replace(/~/g, "~0").replace(/\//g, "~1")}`;
             if (node.foldable === false)
               return ui.col({ gap: 4 }, [
                 ui.text(item.label, { role: "heading", weight: "semibold" }),
                 ...children(item.children, subpath),
               ]);
-            const open = (choices.get(path) ?? 0) === i;
+            const open = active === item;
             return ui.collapsible(
               {
                 key: prefix + subpath,
                 title: item.label,
                 open,
-                onToggle: view.Handler((e) => choose(path, e.open ? i : -1)),
+                onToggle: view.Handler((e) => choose(path, e.open ? item.id : -1)),
               },
               open ? children(item.children, subpath) : [],
             );
           }),
         );
+      }
       case "carousel": {
         const last = node.slides.length - 1;
         if (last < 0) return ui.col({});
-        const i = Math.min(last, choices.get(path) ?? 0);
+        const selected = choices.get(path);
+        const i = typeof selected === "number" ? Math.max(0, Math.min(last, selected)) : 0;
         const page = (n: number) => `${n + 1} / ${last + 1}`;
-        return ui.col({ ...surface(node.variant), gap: 8 }, [
+        return ui.col({ ...surface(node.variant), gap: node.gap ?? 8 }, [
           ui.row({ align: "center", gap: 8 }, [
             ui.iconButton({
               icon: "chevron-left",
@@ -336,7 +233,7 @@ export function renderCardView(ctx: CardViewContext): UiNode {
               onPress: view.Handler(() => choose(path, Math.min(last, i + 1))),
             }),
           ]),
-          ...children(node.slides[i]!, `${path}/${i}`),
+          ...children(node.slides[i]!, `${path}/${i}`, { blockAction: node.action }),
         ]);
       }
       case "steps":
@@ -352,20 +249,32 @@ export function renderCardView(ctx: CardViewContext): UiNode {
             ]),
           ),
         );
-      case "list":
+      case "list": {
+        const small = node.size === "small",
+          gap = small ? 3 : 6,
+          size = small ? 12 : 14;
         return ui.col(
-          { role: "list", gap: 6 },
+          { role: "list", gap },
           node.items.map((item, i) =>
-            ui.row({ role: "listitem", gap: 6 }, [
-              ui.text(node.ordered ? `${i + 1}.` : "•"),
-              ui.col({ gap: 4, shrink: true }, [
-                inline(item.content, undefined, `${path}/${i}/content`),
-                item.description && inline(item.description, "muted", `${path}/${i}/desc`),
-                item.action && button({ kind: "button", label: item.action.text, action: item.action }, `${path}/${i}`),
+            ui.row({ role: "listitem", gap }, [
+              node.ordered
+                ? ui.text(`${i + 1}.`, { size })
+                : item.image
+                  ? image(item.image.src, item.image.alt, small ? 24 : 36, `${path}/${i}/image`)
+                  : ui.text("•", { size }),
+              ui.col({ gap: small ? 2 : 4, shrink: true }, [
+                inline(item.content, undefined, `${path}/${i}/content`, size),
+                item.description && inline(item.description, "muted", `${path}/${i}/desc`, size),
+                item.action &&
+                  button(
+                    { kind: "button", label: item.actionLabel ?? t("actions.useItem"), action: item.action },
+                    `${path}/${i}`,
+                  ),
               ]),
             ]),
           ),
         );
+      }
       case "followUps":
         return ui.col(
           { gap: 6 },
@@ -385,7 +294,7 @@ export function renderCardView(ctx: CardViewContext): UiNode {
       case "tags":
         return ui.row(
           { wrap: true, gap: 4 },
-          node.items.map((item, i) => tag(item.label, item.tone, `${key}/${i}`)),
+          node.items.map((item, i) => tag(item.label, item.tone, `${key}/${i}`, node.size)),
         );
       case "heading":
         return ui.col({ gap: 2 }, [
@@ -394,9 +303,29 @@ export function renderCardView(ctx: CardViewContext): UiNode {
         ]);
       case "text":
         return inline(node.content, node.tone, `${key}/content`);
-      case "markdown":
-        return ui.col(surface(node.variant), [ui.markdown({ source: node.text, onLink: view.Handler(() => {}) })]);
+      case "markdown": {
+        const size = node.size?.startsWith("small") ? 12 : node.size?.startsWith("large") ? 16 : 14;
+        // Markdown image references and HTML have a separate resource loader. Keep them literal;
+        // image components are the only card content allowed to load a resource.
+        if (/!\[|<[a-z/!?]/i.test(node.text)) return ui.text(node.text, { size, selectable: true });
+        const plainHeavy =
+          node.size?.endsWith("-heavy") &&
+          !/[\n\r`*_~\[\]<>\\]|^\s*(?:#|>|[-+*](?:\s|$)|\d+[.)]\s|---)/.test(node.text);
+        return ui.col(surface(node.variant), [
+          plainHeavy
+            ? ui.text(node.text, { size, weight: "semibold", selectable: true })
+            : ui.markdown({ source: node.text, size, lineHeight: size + 6, onLink: view.Handler(() => {}) }),
+        ]);
+      }
       case "callout":
+        if (node.dismissBind && model.interactive && callbacks.onEdit) {
+          const bind = node.dismissBind;
+          visibleCallouts.set(bind, () => {
+            if (!current() || !callbacks.stillCurrent?.()) return false;
+            callbacks.onEdit?.(bind, false);
+            return true;
+          });
+        }
         return ui.col(
           {
             pad: 8,
@@ -428,12 +357,15 @@ export function renderCardView(ctx: CardViewContext): UiNode {
       case "separator":
         return ui.divider({ vertical: node.orientation === "vertical", role: node.decorative ? "none" : undefined });
       case "chart":
-        return view.Memo(key, JSON.stringify([view.dark, node.chart]), () => chartView(node.chart, key))!;
+        return chartView(node.chart, key, ctx);
       case "table": {
         const simple = node.rows.every((row) =>
           row.cells.every(
             (cell) =>
-              Array.isArray(cell) && cell.every((run) => run.kind === "text" && !run.bold && !run.muted && !run.strike),
+              Array.isArray(cell) &&
+              cell.every(
+                (run) => run.kind === "text" && !run.bold && !run.muted && !run.strike && !run.size && !run.tabular,
+              ),
           ),
         );
         if (simple)
@@ -472,16 +404,17 @@ export function renderCardView(ctx: CardViewContext): UiNode {
         ]);
       }
       case "form":
+        if (node.fields.length) hasFormInputs = true;
         return ui.col({ role: "group", label: node.name, gap: 10 }, [
-          ...node.fields.map((field, i) => fieldView(field, `${path}/field/${i}`)),
-          ...children(node.actions, `${path}/actions`),
+          ...node.fields.map((field, i) => renderField(ctx, node.name, field, `${path}/field/${i}`, editable)),
+          ...children(node.actions, `${path}/actions`, { form: node }),
         ]);
       case "buttons":
         return node.direction === "row"
-          ? ui.row({ gap: 6, wrap: true }, children(node.items, path))
-          : ui.col({ gap: 6 }, children(node.items, path));
+          ? ui.row({ gap: 6, wrap: true }, children(node.items, path, scope))
+          : ui.col({ gap: 6 }, children(node.items, path, scope));
       case "button":
-        return button(node, path);
+        return button(node, path, scope?.form);
     }
   }
 
@@ -495,6 +428,21 @@ export function renderCardView(ctx: CardViewContext): UiNode {
     [
       loading && ui.loader({ key: prefix + "/loading", size: 14, label: t("placeholder.loading") }),
       model.document && draw(model.document.root, "root"),
+      (hasFormInputs || model.rememberInputs) &&
+        model.rememberInputs !== undefined &&
+        ui.checkbox({
+          key: prefix + "/remember-inputs",
+          text: t("privacy.remember"),
+          label: t("privacy.remember"),
+          checked: !!model.rememberInputs,
+          description: model.inputTransferNotice,
+          disabled: !callbacks.onRemember,
+          onChange: callbacks.onRemember
+            ? view.Handler((e) => {
+                if (current() && typeof e.checked === "boolean") callbacks.onRemember?.(e.checked);
+              })
+            : undefined,
+        }),
       failed &&
         ui.text(model.notice || t("openui.failed"), {
           key: prefix + "/notice",
@@ -505,7 +453,7 @@ export function renderCardView(ctx: CardViewContext): UiNode {
         disclosure("details", t("buttons.details"), () =>
           ui.col({ gap: 6, minW: 0 }, [
             model.diagnostic &&
-              ui.text(model.diagnostic.slice(0, DISPLAY_LIMITS.diagnosticChars), {
+              ui.text(model.diagnostic.slice(0, PROTOCOL_LIMITS.diagnosticChars), {
                 key: prefix + "/diagnostic",
                 mono: true,
                 selectable: true,
@@ -540,5 +488,6 @@ export function renderCardView(ctx: CardViewContext): UiNode {
         ]),
     ],
   );
+  state.callouts.update(model.panel, visibleCallouts);
   return model.panel ? ui.col({ h: "full", w: "full", scrollY: true, pad: 8 }, [card]) : card;
 }

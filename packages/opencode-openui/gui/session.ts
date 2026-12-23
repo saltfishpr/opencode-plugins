@@ -1,5 +1,5 @@
-import type { CardDocument, EvaluateResponse, OpenUIInputs } from "../shared/display";
-import { diagnosticLine, isBindingName } from "../shared/display-guard";
+import { diagnosticLine, type CardDocument, type EvaluateResponse } from "../shared/display";
+import { isBindingName, type InputValue, type OpenUIInputs } from "../shared/inputs";
 import type { Located } from "./history";
 import { sha256, type createPersistence } from "./persistence";
 import { MAX_RETRIES, retryDelay } from "./retry";
@@ -27,6 +27,8 @@ const notices: Readonly<Record<string, string>> = {
   invalid_argument: "errors.invalidArgument",
   invalid_value: "errors.invalidValue",
   invalid_domain: "errors.invalidDomain",
+  invalid_rule: "errors.invalidRule",
+  sensitive_binding: "errors.sensitiveBinding",
   unknown_binding: "errors.unknownBinding",
   unknown_reference: "errors.unknownReference",
   duplicate_declaration: "errors.duplicateDeclaration",
@@ -36,7 +38,14 @@ const notices: Readonly<Record<string, string>> = {
   evaluation_failed: "errors.evaluation",
 };
 
-const inputFailures = new Set(["invalid_value", "invalid_domain", "invalid_argument"]);
+const inputFailures = new Set(["invalid_value", "invalid_domain", "invalid_argument", "unknown_binding"]);
+
+function savedInputs(inputs: OpenUIInputs, document: CardDocument, remember: boolean) {
+  if (remember) return inputs;
+  // Use the compiler's allowlist across all aliases, including controls absent from this render.
+  const keys = new Set(document.rememberable);
+  return Object.fromEntries(Object.entries(inputs).filter(([binding]) => keys.has(binding)));
+}
 
 function detail(error: unknown) {
   return diagnosticLine(error instanceof Error ? error.message : String(error));
@@ -53,6 +62,8 @@ export class CardSession {
   diagnostic?: string;
   retryable = false;
   restoreOffered = false;
+  rememberInputs = false;
+  private nextRemember?: boolean;
   private busy = false;
   private dirty = false;
   private loaded = false;
@@ -71,7 +82,13 @@ export class CardSession {
   }
 
   get viewPhase() {
-    return this.phase === "failed" && this.retryable && !this.givenUp ? "pending" : this.phase;
+    return this.phase === "failed" && this.retryable && !this.givenUp && this.nextRemember === undefined
+      ? "pending"
+      : this.phase;
+  }
+
+  get canChangeRemember() {
+    return !!this.document && !this.busy;
   }
 
   private cancelRetry() {
@@ -81,7 +98,7 @@ export class CardSession {
 
   private scheduleRetry() {
     this.cancelRetry();
-    if (!this.services.online() || this.retryAttempts >= MAX_RETRIES) {
+    if ((!this.services.online() && this.nextRemember === undefined) || this.retryAttempts >= MAX_RETRIES) {
       this.givenUp = this.retryAttempts >= MAX_RETRIES;
       return;
     }
@@ -129,6 +146,32 @@ export class CardSession {
         this.loaded = true;
         this.restored = loaded.kind === "ok";
         this.desired = loaded.kind === "ok" ? loaded.inputs : {};
+        this.rememberInputs = loaded.kind === "ok" && loaded.remember === true;
+        this.dirty = loaded.kind === "ok" && loaded.legacy === true;
+      }
+      if (this.nextRemember !== undefined && this.document) {
+        failure = "errors.save";
+        retryable = true;
+        const remember = this.nextRemember;
+        // Consent is local to this address. Finish the queued write even if the user has left the card.
+        await storage.save(
+          this.located.address,
+          this.sourceRevision,
+          savedInputs(this.committed, this.document, remember),
+          () => true,
+          remember,
+        );
+        if (!current()) return;
+        this.rememberInputs = remember;
+        this.nextRemember = undefined;
+        if (!fresh()) return;
+        if (!this.dirty) {
+          this.phase = "ready";
+          this.retryAttempts = 0;
+          this.givenUp = false;
+          return;
+        }
+        retryable = false;
       }
       failure = "openui.failed";
       const inputs = this.desired;
@@ -140,9 +183,9 @@ export class CardSession {
         else if (result.code.startsWith("unsupported_")) failure = "errors.unsupported";
         retryable = result.code === "rpc_network" || result.code === "rpc_error";
         if (this.restored && Object.keys(inputs).length > 0 && inputFailures.has(result.code)) {
-          const fallback = await this.services.evaluate({});
+          const savedInputsRejected = result.code === "unknown_binding" || (await this.services.evaluate({})).ok;
           if (!fresh()) return;
-          if (fallback.ok) {
+          if (savedInputsRejected) {
             restore = true;
             failure = "errors.savedInputs";
           }
@@ -154,7 +197,13 @@ export class CardSession {
       if (this.dirty) {
         failure = "errors.save";
         retryable = true;
-        await storage.save(this.located.address, this.sourceRevision, inputs, fresh);
+        await storage.save(
+          this.located.address,
+          this.sourceRevision,
+          savedInputs(inputs, result.document, this.rememberInputs),
+          fresh,
+          this.rememberInputs,
+        );
         if (!fresh()) return;
       }
       this.cancelRetry();
@@ -195,7 +244,21 @@ export class CardSession {
     }
   }
 
-  edit(binding: string, value: string | [number], document: CardDocument | undefined) {
+  setRemember(remember: boolean, document: CardDocument | undefined) {
+    if (
+      !this.services.current() ||
+      this.busy ||
+      !document ||
+      document !== this.document ||
+      remember === this.rememberInputs
+    )
+      return;
+    this.nextRemember = remember;
+    this.revision++;
+    void this.update();
+  }
+
+  edit(binding: string, value: InputValue, document: CardDocument | undefined) {
     if (!this.services.current() || !document || document !== this.document || !isBindingName(binding)) return;
     this.desired = { ...this.desired, [binding]: value };
     this.revision++;
@@ -208,6 +271,7 @@ export class CardSession {
     if (!this.services.current() || !this.restoreOffered || this.busy) return;
     this.loaded = this.dirty = true;
     this.restoreOffered = this.restored = false;
+    this.rememberInputs = false;
     this.revision++;
     this.desired = {};
     void this.update();

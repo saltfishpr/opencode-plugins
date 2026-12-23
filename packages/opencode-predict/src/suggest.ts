@@ -7,6 +7,22 @@ type Messages = Awaited<ReturnType<Plugin.Context["session"]["context"]>>;
 
 const pendingPredictions = new Map<string, number>();
 
+interface SuggestionCacheEntry {
+  assistantMessageID: string;
+  result?: { suggestion: string | null };
+  pending?: Promise<string | null>;
+}
+
+const suggestionCache = new Map<string, SuggestionCacheEntry>();
+
+function cacheEntry(sessionID: string, assistantMessageID: string): SuggestionCacheEntry {
+  const existing = suggestionCache.get(sessionID);
+  if (existing?.assistantMessageID === assistantMessageID) return existing;
+  const entry: SuggestionCacheEntry = { assistantMessageID };
+  suggestionCache.set(sessionID, entry);
+  return entry;
+}
+
 export function isPredictionRequest(sessionID: string): boolean {
   return (pendingPredictions.get(sessionID) ?? 0) > 0;
 }
@@ -41,6 +57,27 @@ async function eligibleCommands(ctx: Plugin.Context) {
   }
 }
 
+async function generateSuggestion(
+  ctx: Plugin.Context,
+  sessionID: string,
+  prompt: string,
+  commands: readonly { name: string }[],
+  signal: AbortSignal,
+): Promise<string | null> {
+  pendingPredictions.set(sessionID, (pendingPredictions.get(sessionID) ?? 0) + 1);
+  try {
+    const { text } = await ctx.session.generate({ sessionID, prompt }, { signal });
+    return normalizeSuggestion(
+      text,
+      commands.map((command) => command.name),
+    );
+  } finally {
+    const remaining = (pendingPredictions.get(sessionID) ?? 1) - 1;
+    if (remaining > 0) pendingPredictions.set(sessionID, remaining);
+    else pendingPredictions.delete(sessionID);
+  }
+}
+
 export async function suggestNext(ctx: Plugin.Context, input: SuggestNextInput, signal: AbortSignal) {
   const { sessionID } = SuggestNextInputSchema.parse(input);
   const messages = await ctx.session.context({ sessionID }, { signal });
@@ -54,24 +91,36 @@ export async function suggestNext(ctx: Plugin.Context, input: SuggestNextInput, 
   const lastIdle = idleIndex >= 0 ? messages[idleIndex] : undefined;
   if (lastIdle?.type !== "idle" || lastIdle.outcome !== "succeeded") return null;
 
-  const hasAssistant = messages.slice(0, idleIndex).some((message) => message.type === "assistant");
-  if (!hasAssistant) return null;
+  let lastAssistant: Extract<(typeof messages)[number], { type: "assistant" }> | undefined;
+  for (let i = idleIndex - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.type === "assistant") {
+      lastAssistant = message;
+      break;
+    }
+  }
+  if (!lastAssistant) return null;
+
+  const cached = cacheEntry(sessionID, lastAssistant.id);
+  if (cached.result) return cached.result.suggestion;
+  if (cached.pending) return cached.pending;
 
   const transcript = recentTranscript(messages);
   if (!transcript) return null;
 
   const commands = await eligibleCommands(ctx);
+  const entry = cacheEntry(sessionID, lastAssistant.id);
+  if (entry.result) return entry.result.suggestion;
+  if (entry.pending) return entry.pending;
+
   const prompt = buildPrompt(transcript, commands);
-  pendingPredictions.set(sessionID, (pendingPredictions.get(sessionID) ?? 0) + 1);
+  const pending = generateSuggestion(ctx, sessionID, prompt, commands, signal);
+  entry.pending = pending;
   try {
-    const { text } = await ctx.session.generate({ sessionID, prompt }, { signal });
-    return normalizeSuggestion(
-      text,
-      commands.map((command) => command.name),
-    );
+    const suggestion = await pending;
+    entry.result = { suggestion };
+    return suggestion;
   } finally {
-    const remaining = (pendingPredictions.get(sessionID) ?? 1) - 1;
-    if (remaining > 0) pendingPredictions.set(sessionID, remaining);
-    else pendingPredictions.delete(sessionID);
+    if (entry.pending === pending) entry.pending = undefined;
   }
 }

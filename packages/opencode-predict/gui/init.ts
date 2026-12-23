@@ -136,8 +136,6 @@ export default plugin.defineWindow((ctx) => {
       { server: session.serverId, directory: session.directory },
     );
     if (entries.get(key)?.requestId !== entry.requestId || entry.status !== "loading") return;
-    const current = routedSession();
-    if (!current || sessionKey(current) !== key) return;
     entry.suggestion = result.ok ? result.output.suggestion : null;
     entry.status = "ready";
     reconcile();
@@ -165,13 +163,6 @@ export default plugin.defineWindow((ctx) => {
     const key = session ? sessionKey(session) : null;
     if (activeKey !== key) {
       cancelTimer();
-      if (activeKey !== null) {
-        const previous = entries.get(activeKey);
-        if (previous?.status === "loading") {
-          if (previous.dismissed) previous.status = "ready";
-          else entries.delete(activeKey);
-        }
-      }
       activeKey = key;
     }
     clearGhost();

@@ -556,15 +556,15 @@ export function createAcpState(ctx: WindowContext) {
     }),
     Server.Connected.Connect((up) => handleServerReadinessChange(up)),
     Servers.Changed.Connect(() => handleServerReadinessChange()),
-    Server.OnEvent<AcpEventData<"taskUpdated">>("rpc.acp.taskUpdated", { server: "*" }).Connect((event) => {
+    Server.OnEvent<AcpEventData<"taskUpdated">>("rpc.acp.taskUpdated").Connect((event) => {
       const parsed = parseAcpEvent("taskUpdated", event);
       if (parsed !== undefined) handleAcpEvent(parsed, event.serverId);
     }),
-    Server.OnEvent<AcpEventData<"taskRemoved">>("rpc.acp.taskRemoved", { server: "*" }).Connect((event) => {
+    Server.OnEvent<AcpEventData<"taskRemoved">>("rpc.acp.taskRemoved").Connect((event) => {
       const parsed = parseAcpEvent("taskRemoved", event);
       if (parsed !== undefined) handleAcpEvent(parsed, event.serverId);
     }),
-    Server.OnEvent<AcpEventData<"timelinePatch">>("rpc.acp.timelinePatch", { server: "*" }).Connect((event) => {
+    Server.OnEvent<AcpEventData<"timelinePatch">>("rpc.acp.timelinePatch").Connect((event) => {
       const parsed = parseAcpEvent("timelinePatch", event);
       if (parsed !== undefined) handleAcpEvent(parsed, event.serverId);
     }),

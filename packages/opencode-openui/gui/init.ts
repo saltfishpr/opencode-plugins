@@ -62,7 +62,7 @@ export default plugin.defineWindow((ctx) => {
     Server.Connected.Connect(session.connected),
     Server.OnEvent("session.message.content.updated").Connect(historyChanged),
     Server.OnEvent("session.revert.").Connect(historyChanged),
-    Server.OnEvent<unknown>("session.deleted", { server: "*" }).Connect(async (event) => {
+    Server.OnEvent<unknown>("session.deleted").Connect(async (event) => {
       if (
         event.type !== "session.deleted" ||
         !event.serverId ||

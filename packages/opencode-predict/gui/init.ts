@@ -172,7 +172,7 @@ export default plugin.defineWindow((ctx) => {
 
   Sessions.RoutedChanged.Connect(syncRoute);
   App.RouteChanged.Connect(syncRoute);
-  Server.OnEvent("session.execution.", { server: "*" }).Connect((event) => {
+  Server.OnEvent("session.execution.").Connect((event) => {
     const session = routedSession();
     if (!session || event.serverId !== session.serverId || event.data?.sessionID !== session.id) return;
     if (event.type === "session.execution.started") {
@@ -184,7 +184,7 @@ export default plugin.defineWindow((ctx) => {
       dismiss();
     }
   });
-  Server.OnEvent("session.status", { server: "*" }).Connect((event) => {
+  Server.OnEvent("session.status").Connect((event) => {
     const session = routedSession();
     if (
       event.type !== "session.status" ||

@@ -390,7 +390,7 @@ export function createSessionData(
         });
       });
       sessionsConn = Sessions.Changed.Connect(onSessionChanged);
-      branchConn = Server.OnEvent<BranchUpdatedData>("vcs.branch.updated", { server: "*" }).Connect(onBranchUpdated);
+      branchConn = Server.OnEvent<BranchUpdatedData>("vcs.branch.updated").Connect(onBranchUpdated);
       startAll();
     },
 

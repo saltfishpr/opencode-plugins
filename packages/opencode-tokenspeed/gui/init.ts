@@ -96,7 +96,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   for (const prefix of EVENT_PREFIXES) {
-    Server.OnEvent(prefix, { server: "*" }).Connect(handleEvent);
+    Server.OnEvent(prefix).Connect(handleEvent);
   }
 
   function updateRoute(): void {

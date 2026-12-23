@@ -3,10 +3,6 @@ import type { Plugin } from "@opencode/plugin";
 import { buildPrompt, normalizeSuggestion, truncate } from "./prompt";
 import { SuggestNextInputSchema, type SuggestNextInput } from "./rpc";
 
-type Messages = Awaited<ReturnType<Plugin.Context["session"]["context"]>>;
-
-const pendingPredictions = new Map<string, number>();
-
 interface SuggestionCacheEntry {
   assistantMessageID: string;
   result?: { suggestion: string | null };
@@ -21,25 +17,6 @@ function cacheEntry(sessionID: string, assistantMessageID: string): SuggestionCa
   const entry: SuggestionCacheEntry = { assistantMessageID };
   suggestionCache.set(sessionID, entry);
   return entry;
-}
-
-export function isPredictionRequest(sessionID: string): boolean {
-  return (pendingPredictions.get(sessionID) ?? 0) > 0;
-}
-
-function recentTranscript(messages: Messages): string {
-  const lines: string[] = [];
-  for (let i = messages.length - 1; i >= 0 && lines.length < 6; i--) {
-    const message = messages[i];
-    if (message.type !== "user" && message.type !== "assistant") continue;
-    const text =
-      message.type === "user"
-        ? message.text
-        : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(" ");
-    const excerpt = truncate(text.trim().replace(/\s+/gu, " "), 600);
-    if (excerpt) lines.push(`${message.type}: ${excerpt}`);
-  }
-  return lines.reverse().join("\n");
 }
 
 async function eligibleCommands(ctx: Plugin.Context) {
@@ -64,18 +41,11 @@ async function generateSuggestion(
   commands: readonly { name: string }[],
   signal: AbortSignal,
 ): Promise<string | null> {
-  pendingPredictions.set(sessionID, (pendingPredictions.get(sessionID) ?? 0) + 1);
-  try {
-    const { text } = await ctx.session.generate({ sessionID, prompt }, { signal });
-    return normalizeSuggestion(
-      text,
-      commands.map((command) => command.name),
-    );
-  } finally {
-    const remaining = (pendingPredictions.get(sessionID) ?? 1) - 1;
-    if (remaining > 0) pendingPredictions.set(sessionID, remaining);
-    else pendingPredictions.delete(sessionID);
-  }
+  const { text } = await ctx.session.generate({ sessionID, prompt }, { signal });
+  return normalizeSuggestion(
+    text,
+    commands.map((command) => command.name),
+  );
 }
 
 export async function suggestNext(ctx: Plugin.Context, input: SuggestNextInput, signal: AbortSignal) {
@@ -105,15 +75,12 @@ export async function suggestNext(ctx: Plugin.Context, input: SuggestNextInput, 
   if (cached.result) return cached.result.suggestion;
   if (cached.pending) return cached.pending;
 
-  const transcript = recentTranscript(messages);
-  if (!transcript) return null;
-
   const commands = await eligibleCommands(ctx);
   const entry = cacheEntry(sessionID, lastAssistant.id);
   if (entry.result) return entry.result.suggestion;
   if (entry.pending) return entry.pending;
 
-  const prompt = buildPrompt(transcript, commands);
+  const prompt = buildPrompt(commands);
   const pending = generateSuggestion(ctx, sessionID, prompt, commands, signal);
   entry.pending = pending;
   try {

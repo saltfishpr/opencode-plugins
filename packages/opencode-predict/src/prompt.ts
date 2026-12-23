@@ -1,3 +1,4 @@
+import { HINT_PREFIX } from "./hint";
 import { MAX_SUGGESTION_CHARS } from "./rpc";
 
 export function truncate(text: string, maxChars: number): string {
@@ -18,8 +19,6 @@ export function buildPrompt(transcript: string, commands: readonly { name: strin
     transcript,
   ].join("\n");
 }
-
-const HINT_PREFIX = "✨ ";
 
 export function normalizeSuggestion(output: string, allowedCommands: readonly string[]): string | null {
   const unfenced = output

@@ -1,5 +1,6 @@
 import plugin from "@opencode/plugin";
 
+import { HINT_PREFIX } from "../src/hint";
 import { suggestNext } from "./rpc-client";
 
 interface Entry {
@@ -226,7 +227,7 @@ export default plugin.defineWindow((ctx) => {
       run: () => {
         const suggestion = visibleSuggestion();
         if (suggestion === null) return false;
-        Composer.SetText(suggestion);
+        Composer.SetText(suggestion.startsWith(HINT_PREFIX) ? suggestion.slice(HINT_PREFIX.length) : suggestion);
         Composer.Focus();
         Composer.RevealCaret();
         dismiss();

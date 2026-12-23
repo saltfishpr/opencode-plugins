@@ -5,4 +5,5 @@ pnpm-lock.yaml
 **/gui/init.js
 assets/
 packages/opencode-pstack/pstack/
+packages/opencode-openui/gui/vendor/
 

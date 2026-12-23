@@ -12,7 +12,7 @@
 | [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话，支持隐藏、恢复和永久删除项目                                                                    | Desktop       |
 | [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                                                                                         | Desktop       |
 | [`@saltfishpr/opencode-tokenspeed`](./packages/opencode-tokenspeed)                 | 实时显示 LLM 输出速度与首 token 延迟（TTFT）                                                                                                        | Desktop / TUI |
-| [`@saltfishpr/opencode-genui`](./packages/opencode-genui)                           | 在 Desktop 回复中渲染可交互的生成式 UI 卡片与按需画布                                                                                               | Desktop       |
+| [`@saltfishpr/opencode-openui`](./packages/opencode-openui)                         | 在 Desktop 回复中把 OpenUI 卡片渲染为原生图表、表格和可调参数控件，支持试算与复制草稿                                                               | Desktop       |
 | [`@saltfishpr/opencode-deepseek-websearch`](./packages/opencode-deepseek-websearch) | 为 DeepSeek 对话注入官方联网工具，并为其他模型提供 `websearch` 服务                                                                                 | CLI / Desktop |
 | [`@saltfishpr/opencode-pstack`](./packages/opencode-pstack)                         | 将 Cursor `pstack` 与 `cursor-team-kit` 原生移植为 OpenCode 插件，内置 78 个 Skill、多模型委派与 Desktop 配置页（私有包，暂未发布 npm，仅源码安装） | CLI / Desktop |
 

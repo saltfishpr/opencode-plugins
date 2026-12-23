@@ -1,0 +1,47 @@
+{
+  "name": "@saltfishpr/opencode-openui",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Render OpenUI Lang replies as native OpenCode Desktop cards.",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saltfishpr/opencode-plugins.git",
+    "directory": "packages/opencode-openui"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./gui-experimental": "./gui/plugin.toml",
+    "./rpc": "./src/rpc.ts"
+  },
+  "files": [
+    "src",
+    "shared",
+    "gui",
+    "skills"
+  ],
+  "scripts": {
+    "build": "node --experimental-strip-types scripts/generate-signatures.mjs && node ../../scripts/build-gui.mjs",
+    "dev": "node ../../scripts/build-gui.mjs --watch",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json",
+    "check:examples": "node --experimental-strip-types scripts/check-examples.mjs",
+    "check:history": "node --experimental-strip-types scripts/check-history.mjs",
+    "check:interactions": "node --experimental-strip-types scripts/check-interactions.mjs",
+    "prepack": "pnpm run build"
+  },
+  "dependencies": {
+    "@opencode/plugin": "catalog:",
+    "@openuidev/lang-core": "1.4.0",
+    "@openuidev/react-lang": "1.4.0",
+    "@openuidev/react-ui": "0.20.7",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

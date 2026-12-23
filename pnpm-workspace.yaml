@@ -26,5 +26,7 @@ minimumReleaseAgeExclude:
   - "@opencode/util@2.6.6"
   - "@opentui/core@0.9.18"
   - "@opentui/solid@0.9.18"
+  - "@openuidev/lang-core@1.4.0"
+  - "@openuidev/react-lang@1.4.0"
   - "@types/node@22.20.7"
 minimumReleaseAgeExcludePrune: true

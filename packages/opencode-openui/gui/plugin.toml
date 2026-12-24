@@ -1,6 +1,6 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-openui"
-name = "opencode-openui"
+name = "OpenUI"
 version = "0.1.0"
 contract = "1.22"
 description = "Render OpenUI Lang replies as native OpenCode Desktop cards."

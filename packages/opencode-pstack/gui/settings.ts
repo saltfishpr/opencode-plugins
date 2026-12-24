@@ -4,12 +4,15 @@ import { renderServerSwitcher, type ServerSelection } from "@saltfishpr/opencode
 import {
   INHERIT_PARENT,
   isBudget,
+  joinModelSpec,
   LIST_ROLE_KEYS,
   modelBase,
+  previewSingleRoleModel,
   SINGLE_ROLE_KEYS,
   splitModelSpec,
   type AvailableModel,
   type Budget,
+  type BulkModelPreview,
   type RoleConfig,
   type SettingsView,
 } from "./shared";
@@ -21,20 +24,17 @@ type RoleKey = (typeof ALL_ROLE_KEYS)[number];
 
 type ModelCatalog = ReturnType<typeof buildCatalog>;
 
-function buildCatalog(I18n: I18nService, source: readonly AvailableModel[], localeId: string) {
+function buildCatalog(source: readonly AvailableModel[], localeId: string) {
   const models = [...source].sort((a, b) => {
     const providerCmp = a.providerID.localeCompare(b.providerID);
     if (providerCmp !== 0) return providerCmp;
     return (a.name || a.modelID).localeCompare(b.name || b.modelID);
   });
   const byBase = new Map<string, AvailableModel>();
-  const options: UiSelectOption[] = [{ value: INHERIT_PARENT, label: I18n.T("model.inheritParent") }];
   for (const model of models) {
-    const value = modelBase(model);
-    byBase.set(value, model);
-    options.push({ value, label: formatModelLabel(model) });
+    byBase.set(modelBase(model), model);
   }
-  return { source, localeId, byBase, options };
+  return { source, localeId, byBase, models };
 }
 
 function roleEntryId(role: RoleKey): string {
@@ -217,6 +217,28 @@ const ERROR_TEXT = Object.freeze({
   wrap: true,
 } as const);
 
+const HINT_TEXT = Object.freeze({
+  size: 12,
+  weight: "regular",
+  lineHeight: 16,
+  color: "text-muted",
+  wrap: true,
+} as const);
+
+const BATCH_CONTROLS_COL_STYLE = Object.freeze({
+  gap: 8,
+  align: "end",
+  shrink: true,
+  minW: 0,
+} as const);
+
+const BATCH_STATUS_ROW_STYLE = Object.freeze({
+  gap: 8,
+  align: "center",
+  justify: "end",
+  wrap: true,
+} as const);
+
 const DEFAULT_VARIANT_VALUE = "__default__";
 
 const MODEL_CONTROLS_END_STYLE = Object.freeze({
@@ -244,15 +266,122 @@ const MODEL_WARN_ICON_STYLE = Object.freeze({
   helpSide: "top",
 } as const);
 
+const MODEL_PICKER_POPOVER_ID = "pstack-model-picker";
+const PICKER_OPTION_ROW_HEIGHT = 32;
+const PICKER_LIST_MAX_HEIGHT = 260;
+
+const PICKER_PANEL_STYLE = Object.freeze({
+  w: 360,
+  pad: 6,
+  gap: 6,
+  radius: 10,
+  fill: "surface-1",
+  shadow: "floating",
+} as const);
+
+const PICKER_OPTION_LABEL = Object.freeze({
+  size: 13,
+  weight: "regular",
+  lineHeight: 18,
+  color: "text-chrome",
+  truncate: true,
+  shrink: true,
+  minW: 0,
+  dir: "ltr",
+} as const);
+
+interface ModelPickerRequest {
+  readonly title: string;
+  readonly anchorKey: string;
+  readonly align: "start" | "end";
+  readonly currentBase: string | undefined;
+  readonly currentSpec: string | undefined;
+  readonly onPick: (base: string) => void;
+}
+
+interface ModelControlContext {
+  readonly openPicker: (request: ModelPickerRequest) => void;
+  readonly notice: string | undefined;
+  readonly onNotice: (variant: string | undefined) => void;
+}
+
+interface ModelPickerSession {
+  readonly id: number;
+  readonly serverKey: string;
+  readonly title: string;
+  readonly options: readonly ModelPickerOption[];
+  readonly onPick: (base: string) => void;
+}
+
+interface ModelPickerOption {
+  readonly value: string;
+  readonly label: string;
+  readonly searchText: string;
+  readonly isCurrent: boolean;
+}
+
 function formatModelLabel(model: Pick<AvailableModel, "providerID" | "modelID" | "name">): string {
   const display = model.name.trim() || model.modelID;
   return `${display} (${model.providerID})`;
 }
 
-function joinModelSpec(base: string, variant: string | undefined): string {
-  if (base === INHERIT_PARENT) return INHERIT_PARENT;
-  if (!variant || variant === DEFAULT_VARIANT_VALUE) return base;
-  return `${base}#${variant}`;
+function buildModelPickerOptions(
+  I18n: I18nService,
+  catalog: ModelCatalog,
+  currentBase: string | undefined,
+  currentSpec: string | undefined,
+): ModelPickerOption[] {
+  const inheritLabel = I18n.T("model.inheritParent");
+  const options: ModelPickerOption[] = [
+    {
+      value: INHERIT_PARENT,
+      label: inheritLabel,
+      searchText: inheritLabel,
+      isCurrent: currentBase === INHERIT_PARENT,
+    },
+  ];
+
+  if (currentBase !== undefined && currentBase !== INHERIT_PARENT && !catalog.byBase.has(currentBase)) {
+    const raw = currentSpec?.trim() || currentBase;
+    const label = I18n.T("model.unavailableCurrentOption", { model: raw });
+    options.push({ value: currentBase, label, searchText: `${label} ${raw}`, isCurrent: true });
+  }
+
+  for (const model of catalog.models) {
+    const base = modelBase(model);
+    const name = model.name.trim() || model.modelID;
+    options.push({
+      value: base,
+      label: base,
+      searchText: `${name}\n${base}\n${model.providerID}\n${model.modelID}`,
+      isCurrent: base === currentBase,
+    });
+  }
+
+  return options;
+}
+
+function filterPickerOptions(options: readonly ModelPickerOption[], query: string): ModelPickerOption[] {
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return [...options];
+  return options.filter((option) => {
+    const haystack = `${option.label}\n${option.searchText}`.toLocaleLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+
+function renderBulkPreview(I18n: I18nService, preview: BulkModelPreview): string {
+  const parts = [I18n.T("batch.preview.changed", { count: preview.changed })];
+  if (preview.touched > 0) {
+    parts.push(I18n.T("batch.preview.touched", { count: preview.touched }));
+  }
+  if (preview.variantResets > 0) {
+    parts.push(I18n.T("batch.preview.variantResets", { count: preview.variantResets }));
+  }
+  if (preview.variantClears > 0) {
+    parts.push(I18n.T("batch.preview.variantClears", { count: preview.variantClears }));
+  }
+  return parts.join(I18n.T("batch.preview.separator"));
 }
 
 function renderModelSpecControls(
@@ -262,6 +391,7 @@ function renderModelSpecControls(
   roleLabel: string,
   spec: string,
   catalog: ModelCatalog,
+  context: ModelControlContext,
   disabled: boolean,
   onChange: (nextSpec: string) => void,
   alignEnd: boolean,
@@ -269,16 +399,19 @@ function renderModelSpecControls(
   const parsed = splitModelSpec(spec);
   const matchedModel = catalog.byBase.get(parsed.base);
   const isUnavailableModel = parsed.base !== INHERIT_PARENT && matchedModel === undefined;
-
-  let modelOptions = catalog.options;
-  if (isUnavailableModel) {
-    const raw = parsed.variant ? `${parsed.base}#${parsed.variant}` : parsed.base;
-    modelOptions = [...modelOptions];
-    modelOptions.splice(1, 0, {
-      value: parsed.base,
-      label: I18n.T("model.unavailableOption", { model: raw }),
-    });
-  }
+  const rawSpec = parsed.variant ? `${parsed.base}#${parsed.variant}` : parsed.base;
+  const triggerText =
+    parsed.base === INHERIT_PARENT
+      ? I18n.T("model.inheritParent")
+      : matchedModel !== undefined
+        ? matchedModel.name.trim() || matchedModel.modelID
+        : rawSpec;
+  const fullLabel =
+    parsed.base === INHERIT_PARENT
+      ? I18n.T("model.inheritParent")
+      : matchedModel !== undefined
+        ? formatModelLabel(matchedModel)
+        : I18n.T("model.unavailableOption", { model: rawSpec });
 
   const variantOptions: UiSelectOption[] = [];
   if (matchedModel !== undefined) {
@@ -305,9 +438,7 @@ function renderModelSpecControls(
 
   if (isUnavailableModel || isUnavailableVariant) {
     const unavailableHint = isUnavailableModel
-      ? I18n.T("model.unavailableOption", {
-          model: parsed.variant ? `${parsed.base}#${parsed.variant}` : parsed.base,
-        })
+      ? I18n.T("model.unavailableOption", { model: rawSpec })
       : I18n.T("variant.unavailableOption", { variant: parsed.variant ?? "" });
     items.push(
       ui.icon("warning", MODEL_WARN_ICON_STYLE, {
@@ -318,29 +449,42 @@ function renderModelSpecControls(
   }
 
   items.push(
-    ui.select({
+    ui.button({
       key: `${keyPrefix}-model`,
-      label: I18n.T("model.label", { role: roleLabel }),
-      options: modelOptions,
-      value: parsed.base,
-      placeholder: I18n.T("model.placeholder"),
+      text: triggerText,
+      variant: "neutral",
       disabled,
       minW: 180,
       maxW: 280,
       shrink: true,
-      onChange: view.Handler((ev) => {
-        if (typeof ev.value !== "string") return;
-        if (ev.value === INHERIT_PARENT) {
-          onChange(INHERIT_PARENT);
-          return;
-        }
-        const nextModel = catalog.byBase.get(ev.value);
-        const currentVariant = parsed.variant;
-        const preservedVariant =
-          nextModel !== undefined && currentVariant !== undefined && nextModel.variants.includes(currentVariant)
-            ? currentVariant
-            : undefined;
-        onChange(joinModelSpec(ev.value, preservedVariant));
+      label: I18n.T("model.changeLabel", { role: roleLabel, model: fullLabel }),
+      help: fullLabel,
+      helpSide: "top",
+      onPress: view.Handler(() => {
+        context.openPicker({
+          title: I18n.T("model.dialogTitle", { role: roleLabel }),
+          anchorKey: `${keyPrefix}-model`,
+          align: alignEnd ? "end" : "start",
+          currentBase: parsed.base,
+          currentSpec: spec,
+          onPick: (value) => {
+            if (value === parsed.base) return;
+            if (value === INHERIT_PARENT) {
+              context.onNotice(undefined);
+              onChange(INHERIT_PARENT);
+              return;
+            }
+            const nextModel = catalog.byBase.get(value);
+            const currentVariant = parsed.variant;
+            const preservedVariant =
+              nextModel !== undefined && currentVariant !== undefined && nextModel.variants.includes(currentVariant)
+                ? currentVariant
+                : undefined;
+            const droppedVariant = currentVariant !== undefined && preservedVariant === undefined;
+            context.onNotice(droppedVariant ? currentVariant : undefined);
+            onChange(joinModelSpec(value, preservedVariant));
+          },
+        });
       }),
     }),
   );
@@ -357,25 +501,288 @@ function renderModelSpecControls(
         shrink: true,
         onChange: view.Handler((ev) => {
           if (typeof ev.value !== "string") return;
+          context.onNotice(undefined);
           onChange(joinModelSpec(parsed.base, ev.value === DEFAULT_VARIANT_VALUE ? undefined : ev.value));
         }),
       }),
     );
   }
 
-  return ui.row(
+  const controlsRow = ui.row(
     alignEnd ? MODEL_CONTROLS_END_STYLE : MODEL_CONTROLS_START_STYLE,
     { key: `${keyPrefix}-controls` },
     items,
+  );
+  if (context.notice === undefined) return controlsRow;
+
+  return ui.col(
+    {
+      gap: 4,
+      align: alignEnd ? "end" : "start",
+      shrink: true,
+      minW: 0,
+    },
+    { key: `${keyPrefix}-spec` },
+    [
+      controlsRow,
+      ui.text(I18n.T("variant.resetNotice", { variant: context.notice }), HINT_TEXT, {
+        key: `${keyPrefix}-notice`,
+        role: "status",
+        maxW: 360,
+      }),
+    ],
   );
 }
 
 export function registerPstackSettings(ctx: WindowContext, selection: ServerSelection, state: PstackState): void {
   const I18n = ctx.GetService("I18n");
   const Theme = ctx.GetService("Theme");
+  const Popover = ctx.GetService("Popover");
   let catalog: ModelCatalog | undefined;
   let disposed = false;
   let pageContribution: Contribution | undefined;
+  const variantNotices = new Map<string, Map<string, string>>();
+  let batchTarget: { readonly serverKey: string; readonly value: string } | undefined;
+  const pickerEditor = ctx.CreateEditor("");
+  const pickerSignal = ctx.CreateSignal();
+  let pickerSession: ModelPickerSession | undefined;
+  let pickerSessionSeq = 0;
+  let pickerQuery = "";
+  let pickerActive = 0;
+
+  function getVariantNotice(serverKey: string, keyPrefix: string): string | undefined {
+    return variantNotices.get(serverKey)?.get(keyPrefix);
+  }
+
+  function setVariantNotice(serverKey: string, keyPrefix: string, variant: string | undefined): void {
+    if (variant === undefined) {
+      variantNotices.get(serverKey)?.delete(keyPrefix);
+      return;
+    }
+    let perServer = variantNotices.get(serverKey);
+    if (perServer === undefined) {
+      perServer = new Map();
+      variantNotices.set(serverKey, perServer);
+    }
+    perServer.set(keyPrefix, variant);
+  }
+
+  function clearVariantNotices(serverKey: string): void {
+    variantNotices.delete(serverKey);
+  }
+
+  function isPickerOpen(): boolean {
+    return pickerSession !== undefined && Popover.IsOpen(MODEL_PICKER_POPOVER_ID);
+  }
+
+  function resetPickerActive(session: ModelPickerSession): void {
+    if (pickerQuery.trim() !== "") {
+      pickerActive = 0;
+      return;
+    }
+    const currentIndex = session.options.findIndex((option) => option.isCurrent);
+    pickerActive = currentIndex >= 0 ? currentIndex : 0;
+  }
+
+  function movePickerActive(delta: number): void {
+    if (pickerSession === undefined) return;
+    const filtered = filterPickerOptions(pickerSession.options, pickerQuery);
+    if (filtered.length === 0) return;
+    const current = Math.min(Math.max(pickerActive, 0), filtered.length - 1);
+    pickerActive = (current + delta + filtered.length) % filtered.length;
+    pickerSignal.Fire();
+  }
+
+  function closeModelPicker(): void {
+    if (pickerSession === undefined) return;
+    pickerSession = undefined;
+    pickerEditor.Blur();
+    Popover.Close();
+  }
+
+  function pickPickerValue(value: string): void {
+    const session = pickerSession;
+    if (session === undefined) return;
+    pickerSession = undefined;
+    pickerEditor.Blur();
+    Popover.Close();
+    if (disposed) return;
+    if (state.currentForm()?.serverKey !== session.serverKey) return;
+    session.onPick(value);
+  }
+
+  function choosePickerActive(): void {
+    const session = pickerSession;
+    if (session === undefined) return;
+    const filtered = filterPickerOptions(session.options, pickerQuery);
+    if (filtered.length === 0) return;
+    const chosen = filtered[Math.min(Math.max(pickerActive, 0), filtered.length - 1)];
+    if (chosen !== undefined) pickPickerValue(chosen.value);
+  }
+
+  function openModelPicker(serverKey: string, request: ModelPickerRequest): void {
+    if (catalog === undefined) return;
+    const options = buildModelPickerOptions(I18n, catalog, request.currentBase, request.currentSpec);
+    const session: ModelPickerSession = {
+      id: ++pickerSessionSeq,
+      serverKey,
+      title: request.title,
+      options,
+      onPick: request.onPick,
+    };
+    pickerEditor.SetText("");
+    pickerSession = session;
+    pickerQuery = "";
+    resetPickerActive(session);
+    Popover.Open({
+      id: MODEL_PICKER_POPOVER_ID,
+      anchorKey: request.anchorKey,
+      triggerKey: request.anchorKey,
+      side: "bottom",
+      align: request.align,
+      gap: 4,
+    });
+    pickerSignal.Fire();
+    pickerEditor.Focus();
+    task.defer(() => {
+      if (disposed || pickerSession !== session || !Popover.IsOpen(MODEL_PICKER_POPOVER_ID)) return;
+      if (!pickerEditor.Focused()) pickerEditor.Focus();
+    });
+  }
+
+  function modelControlContext(serverKey: string, keyPrefix: string): ModelControlContext {
+    return {
+      openPicker: (request) => openModelPicker(serverKey, request),
+      notice: getVariantNotice(serverKey, keyPrefix),
+      onNotice: (variant) => setVariantNotice(serverKey, keyPrefix, variant),
+    };
+  }
+
+  function renderModelPickerPanel(): UiNode | null {
+    const session = pickerSession;
+    if (session === undefined) return null;
+    const filtered = filterPickerOptions(session.options, pickerQuery);
+    const active = filtered.length === 0 ? 0 : Math.min(Math.max(pickerActive, 0), filtered.length - 1);
+    const totalHeight = filtered.length * PICKER_OPTION_ROW_HEIGHT;
+    const children: UiNode[] = [
+      ui.field({
+        key: "pstack-model-picker-search",
+        editor: pickerEditor,
+        w: "full",
+        shrink: false,
+        icon: "magnifying-glass",
+        clearable: pickerQuery !== "",
+        placeholder: I18n.T("model.searchPlaceholder"),
+        label: I18n.T("model.searchLabel"),
+        keys: ["ArrowDown", "ArrowUp", "Escape"],
+      }),
+    ];
+
+    if (filtered.length === 0) {
+      children.push(
+        ui.text(I18n.T("model.empty"), HINT_TEXT, {
+          key: "pstack-model-picker-empty",
+          role: "status",
+          px: 8,
+          py: 8,
+        }),
+      );
+    } else {
+      children.push(
+        ui.listbox(
+          {
+            key: "pstack-model-picker-list",
+            label: session.title,
+            w: "full",
+            shrink: true,
+            minH: 0,
+            maxH: PICKER_LIST_MAX_HEIGHT,
+          },
+          [
+            ui.virtualList({
+              key: "pstack-model-picker-rows",
+              w: "full",
+              h: Math.min(totalHeight, PICKER_LIST_MAX_HEIGHT),
+              shrink: true,
+              minH: 0,
+              count: filtered.length,
+              estimatedRowHeight: PICKER_OPTION_ROW_HEIGHT,
+              version: `${session.id}|${pickerQuery}|${active}`,
+              rowKey: (index) => `option-${filtered[index]?.value ?? String(index)}`,
+              scrollToIndex: active,
+              renderRow: (index) => {
+                const option = filtered[index];
+                if (option === undefined) return ui.box({ key: `pstack-model-picker-row-${index}` });
+                const current = option.isCurrent ? `, ${I18n.T("model.currentBadge")}` : "";
+                return ui.option(
+                  {
+                    key: `option-${option.value}`,
+                    selected: index === active,
+                    focusable: false,
+                    label: `${option.label}${current}`,
+                    w: "full",
+                    h: PICKER_OPTION_ROW_HEIGHT,
+                    px: 8,
+                    gap: 8,
+                    radius: 6,
+                    direction: "row",
+                    align: "center",
+                    hover: "surface-hover",
+                    hoverTransition: "instant",
+                    onPress: () => {
+                      pickPickerValue(option.value);
+                    },
+                  },
+                  [
+                    ui.text(option.label, PICKER_OPTION_LABEL, { key: `option-${option.value}-name`, grow: 1 }),
+                    option.isCurrent
+                      ? ui.icon("check", {
+                          key: `option-${option.value}-check`,
+                          size: 14,
+                          color: "icon-base",
+                          shrink: false,
+                        })
+                      : null,
+                  ],
+                );
+              },
+            }),
+          ],
+        ),
+      );
+    }
+
+    return ui.col(PICKER_PANEL_STYLE, { key: "pstack-model-picker-card" }, children);
+  }
+
+  ctx.AddPopover({
+    id: MODEL_PICKER_POPOVER_ID,
+    render: () => renderModelPickerPanel(),
+  });
+
+  pickerEditor.Changed.Connect((text) => {
+    if (!isPickerOpen() || pickerSession === undefined) return;
+    pickerQuery = text;
+    resetPickerActive(pickerSession);
+    pickerSignal.Fire();
+  });
+
+  pickerEditor.KeyPressed.Connect((key) => {
+    if (!isPickerOpen()) return;
+    if (key === "ArrowDown") {
+      movePickerActive(1);
+      return;
+    }
+    if (key === "ArrowUp") {
+      movePickerActive(-1);
+      return;
+    }
+    if (key === "Escape") closeModelPicker();
+  });
+
+  pickerEditor.Submitted.Connect(() => {
+    if (isPickerOpen()) choosePickerActive();
+  });
 
   function renderOverviewSection(
     view: View,
@@ -465,43 +872,180 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
     return ui.col(SECTION_COL_STYLE, { key: "pstack-overview-section" }, sectionItems);
   }
 
+  function commonSingleRoleBase(roles: RoleConfig): { base: string; spec: string } | undefined {
+    const firstSpec = roles[SINGLE_ROLE_KEYS[0]];
+    const base = splitModelSpec(firstSpec).base;
+    for (const role of SINGLE_ROLE_KEYS) {
+      if (splitModelSpec(roles[role]).base !== base) return undefined;
+    }
+    return { base, spec: firstSpec };
+  }
+
   function renderSingleRolesSection(
     view: View,
+    form: Readonly<ServerForm>,
+    current: SettingsView,
     activeRoles: RoleConfig,
     catalog: ModelCatalog,
     settingsVersion: string,
     busy: boolean,
   ): UiNode {
-    const rows = SINGLE_ROLE_KEYS.map((role) => {
-      const id = roleEntryId(role);
-      return view.Memo(id, `${settingsVersion}|${activeRoles[role]}`, () => {
-        const roleLabel = I18n.T(`role.${role}.title`);
-        return ui.settingsRow(
-          {
-            id,
-            title: roleLabel,
-            description: I18n.T(`role.${role}.description`),
-          },
-          renderModelSpecControls(
-            I18n,
-            view,
-            id,
-            roleLabel,
-            activeRoles[role],
-            catalog,
-            busy,
-            (spec) => state.updateSingleRole(role, spec),
-            true,
-          ),
-        );
-      });
-    });
+    const serverKey = form.serverKey;
+    if (form.draft === undefined) clearVariantNotices(serverKey);
+
+    const storedTarget = batchTarget?.serverKey === serverKey ? batchTarget.value : undefined;
+    const explicitTarget =
+      storedTarget !== undefined && (storedTarget === INHERIT_PARENT || catalog.byBase.has(storedTarget))
+        ? storedTarget
+        : undefined;
+    const common = commonSingleRoleBase(activeRoles);
+    const rawTarget = explicitTarget ?? common?.base;
+    const targetBase =
+      rawTarget !== undefined && (rawTarget === INHERIT_PARENT || catalog.byBase.has(rawTarget))
+        ? rawTarget
+        : undefined;
+    const targetSpec =
+      targetBase === undefined ? undefined : explicitTarget !== undefined ? explicitTarget : common?.spec;
+    const targetModel =
+      targetBase !== undefined && targetBase !== INHERIT_PARENT ? catalog.byBase.get(targetBase) : undefined;
+    const targetVariants = targetModel?.variants;
+    const preview =
+      targetBase === undefined
+        ? undefined
+        : previewSingleRoleModel(activeRoles, current.roles, targetBase, targetVariants);
+    const targetDisplayName =
+      targetBase === undefined
+        ? undefined
+        : targetBase === INHERIT_PARENT
+          ? I18n.T("model.inheritParent")
+          : targetModel !== undefined
+            ? targetModel.name.trim() || targetModel.modelID
+            : targetBase;
+    const targetFullLabel =
+      targetBase === undefined
+        ? undefined
+        : targetBase === INHERIT_PARENT
+          ? I18n.T("model.inheritParent")
+          : targetModel !== undefined
+            ? formatModelLabel(targetModel)
+            : targetBase;
+
+    const batchControls: UiNode[] = [
+      ui.row(CONTROLS_ROW_STYLE, { key: "pstack-bulk-controls" }, [
+        ui.button({
+          key: "pstack-bulk-model-picker",
+          text: targetDisplayName ?? I18n.T("model.placeholder"),
+          variant: "neutral",
+          disabled: busy,
+          minW: 180,
+          maxW: 280,
+          shrink: true,
+          label:
+            targetFullLabel !== undefined
+              ? I18n.T("batch.modelLabelCurrent", { model: targetFullLabel })
+              : I18n.T("batch.modelLabel"),
+          help: targetFullLabel,
+          helpSide: "top",
+          onPress: view.Handler(() => {
+            openModelPicker(serverKey, {
+              title: I18n.T("batch.dialogTitle"),
+              anchorKey: "pstack-bulk-model-picker",
+              align: "end",
+              currentBase: targetBase,
+              currentSpec: targetSpec,
+              onPick: (value) => {
+                batchTarget = { serverKey, value };
+                state.notifyUi();
+              },
+            });
+          }),
+        }),
+        ui.button({
+          key: "pstack-bulk-model-apply",
+          text: I18n.T("batch.apply", { count: SINGLE_ROLE_KEYS.length }),
+          variant: "neutral",
+          size: "small",
+          disabled: busy || preview === undefined || preview.changed === 0,
+          onPress: view.Handler(() => {
+            if (targetBase === undefined || preview === undefined || preview.changed === 0) return;
+            clearVariantNotices(serverKey);
+            state.applyModelToSingleRoles(targetBase, targetVariants);
+          }),
+        }),
+      ]),
+    ];
+
+    if (preview !== undefined && preview.changed > 0) {
+      batchControls.push(
+        ui.text(renderBulkPreview(I18n, preview), HINT_TEXT, {
+          key: "pstack-bulk-preview",
+          role: "status",
+          maxW: 420,
+        }),
+      );
+    }
+
+    if (state.hasBulkUndo()) {
+      batchControls.push(
+        ui.row(BATCH_STATUS_ROW_STYLE, { key: "pstack-bulk-undo-row" }, [
+          ui.text(I18n.T("batch.applied"), HINT_TEXT, { key: "pstack-bulk-applied", role: "status" }),
+          ui.button({
+            key: "pstack-bulk-undo",
+            text: I18n.T("batch.undo"),
+            variant: "ghost-muted",
+            size: "small",
+            disabled: busy,
+            onPress: view.Handler(() => {
+              clearVariantNotices(serverKey);
+              state.undoBulkApply();
+            }),
+          }),
+        ]),
+      );
+    }
+
+    const rows: (UiNode | null)[] = [
+      ui.settingsRow(
+        {
+          id: "pstack-bulk-model",
+          title: I18n.T("batch.title"),
+        },
+        ui.col(BATCH_CONTROLS_COL_STYLE, { key: "pstack-bulk-spec" }, batchControls),
+      ),
+      ...SINGLE_ROLE_KEYS.map((role) => {
+        const id = roleEntryId(role);
+        const notice = getVariantNotice(serverKey, id);
+        return view.Memo(id, `${settingsVersion}|${activeRoles[role]}|${notice ?? ""}`, () => {
+          const roleLabel = I18n.T(`role.${role}.title`);
+          return ui.settingsRow(
+            {
+              id,
+              title: roleLabel,
+              description: I18n.T(`role.${role}.description`),
+            },
+            renderModelSpecControls(
+              I18n,
+              view,
+              id,
+              roleLabel,
+              activeRoles[role],
+              catalog,
+              modelControlContext(serverKey, id),
+              busy,
+              (spec) => state.updateSingleRole(role, spec),
+              true,
+            ),
+          );
+        });
+      }),
+    ];
 
     return ui.settingsList({ key: "pstack-single-roles", title: I18n.T("singleRoles.section") }, rows);
   }
 
   function renderPanelRolesSection(
     view: View,
+    serverKey: string,
     activeRoles: RoleConfig,
     catalog: ModelCatalog,
     settingsVersion: string,
@@ -516,7 +1060,8 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
       const entryNodes = ui.each(
         entries,
         (_, index) => `${id}-entry-${index}`,
-        (spec, index) => `${settingsVersion}|${isPriorityOrdered && index === entries.length - 1}|${spec}`,
+        (spec, index) =>
+          `${settingsVersion}|${isPriorityOrdered && index === entries.length - 1}|${spec}|${getVariantNotice(serverKey, `${id}-entry-${index}`) ?? ""}`,
         (entrySpec, index) => {
           const entryPrefix = `${id}-entry-${index}`;
           const leftItems: UiNode[] = [];
@@ -538,6 +1083,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
               I18n.T("panel.entryLabel", { role: roleTitle, index: index + 1 }),
               entrySpec,
               catalog,
+              modelControlContext(serverKey, entryPrefix),
               busy,
               (spec) => state.updatePanelEntry(role, index, spec),
               false,
@@ -557,6 +1103,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
                 helpSide: "top",
                 disabled: index === 0 || busy,
                 onPress: view.Handler(() => {
+                  clearVariantNotices(serverKey);
                   state.movePanelEntry(role, index, -1);
                 }),
               }),
@@ -570,6 +1117,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
                 helpSide: "top",
                 disabled: index === entries.length - 1 || busy,
                 onPress: view.Handler(() => {
+                  clearVariantNotices(serverKey);
                   state.movePanelEntry(role, index, 1);
                 }),
               }),
@@ -586,6 +1134,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
               helpSide: "top",
               disabled: busy,
               onPress: view.Handler(() => {
+                clearVariantNotices(serverKey);
                 state.removePanelEntry(role, index);
               }),
             }),
@@ -613,6 +1162,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
             size: "small",
             disabled: busy,
             onPress: view.Handler(() => {
+              clearVariantNotices(serverKey);
               state.addPanelEntry(role, [...catalog.byBase.values()]);
             }),
           }),
@@ -739,7 +1289,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
 
     const current = form.settings;
     if (catalog?.source !== current.availableModels || catalog.localeId !== localeId) {
-      catalog = buildCatalog(I18n, current.availableModels, localeId);
+      catalog = buildCatalog(current.availableModels, localeId);
     }
     const activeRoles = form.draft?.roles ?? current.roles;
     const rolesDirty = hasRoleEdits(form.draft);
@@ -752,8 +1302,8 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
         `${settingsVersion}|${form.draft?.budget ?? current.budget}|${rolesDirty}|${form.pendingAction}`,
         () => renderOverviewSection(view, current, form, rolesDirty, busy),
       ),
-      renderSingleRolesSection(view, activeRoles, catalog, settingsVersion, busy),
-      renderPanelRolesSection(view, activeRoles, catalog, settingsVersion, busy),
+      renderSingleRolesSection(view, form, current, activeRoles, catalog, settingsVersion, busy),
+      renderPanelRolesSection(view, form.serverKey, activeRoles, catalog, settingsVersion, busy),
       view.Memo(
         "form-actions",
         JSON.stringify([
@@ -783,6 +1333,12 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
           title: I18n.T("budget.label"),
           description: I18n.T("budget.description"),
           keywords: "pstack reasoning budget xhigh high medium small large",
+        },
+        {
+          id: "pstack-bulk-model",
+          title: I18n.T("batch.title"),
+          description: I18n.T("batch.description"),
+          keywords: "pstack model batch unify single roles apply all",
         },
         ...ALL_ROLE_KEYS.map((role) => ({
           id: roleEntryId(role),
@@ -815,6 +1371,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
 
   ctx.Disposing.Connect(() => {
     disposed = true;
+    pickerSession = undefined;
     i18nConn.Disconnect();
     pageContribution = undefined;
   });

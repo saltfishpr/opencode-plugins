@@ -7,6 +7,7 @@ import {
 import type { MutationResult } from "../src/rpc";
 import { callPstackRpc, type RpcFailure, type RpcResult } from "./rpc-client";
 import {
+  applyModelToRoleSpec,
   INHERIT_PARENT,
   isBudget,
   LIST_ROLE_KEYS,
@@ -65,6 +66,9 @@ export interface PstackState {
   ensureLoaded(): void;
   setBudgetDraft(budget: Budget): void;
   updateSingleRole(key: SingleRoleKey, spec: string): void;
+  applyModelToSingleRoles(targetBase: string, targetVariants: readonly string[] | undefined): void;
+  hasBulkUndo(): boolean;
+  undoBulkApply(): void;
   updatePanelEntry(key: ListRoleKey, index: number, spec: string): void;
   addPanelEntry(key: ListRoleKey, availableModels: readonly AvailableModel[]): void;
   removePanelEntry(key: ListRoleKey, index: number): void;
@@ -156,6 +160,7 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
   const Toast = ctx.GetService("Toast");
   const drafts = new Map<string, Draft>();
   const actionErrors = new Map<string, ActionError>();
+  const bulkUndo = new Map<string, { readonly draft: Draft | undefined }>();
 
   const store = createServerSettingsStore<SettingsView, LoadError>(ctx, {
     selection,
@@ -179,6 +184,7 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
       const draft = drafts.get(serverKey);
       if (draft !== undefined && valuesEqual(draft, settings)) {
         drafts.delete(serverKey);
+        bulkUndo.delete(serverKey);
       }
     },
   });
@@ -191,6 +197,9 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     }
     for (const key of actionErrors.keys()) {
       if (!listed.has(key)) actionErrors.delete(key);
+    }
+    for (const key of bulkUndo.keys()) {
+      if (!listed.has(key)) bulkUndo.delete(key);
     }
   });
 
@@ -281,13 +290,17 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     return undefined;
   }
 
-  function editDraft(edit: (values: FormValues) => FormValues | undefined): void {
+  function editDraft(
+    edit: (values: FormValues) => FormValues | undefined,
+    options?: { readonly keepUndo?: boolean },
+  ): void {
     const snap = readyEditableSnapshot();
     if (!snap) return;
     const settings = snap.settings;
     const draft = drafts.get(snap.serverKey);
     const next = edit(draft ?? settings);
     if (!next) return;
+    if (!options?.keepUndo) bulkUndo.delete(snap.serverKey);
     const base = draft?.base ?? { budget: settings.budget, roles: settings.roles };
     if (valuesEqual(next, base) || valuesEqual(next, settings)) {
       drafts.delete(snap.serverKey);
@@ -309,6 +322,7 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     const snap = readyEditableSnapshot();
     if (!snap || !drafts.has(snap.serverKey)) return;
     drafts.delete(snap.serverKey);
+    bulkUndo.delete(snap.serverKey);
     actionErrors.delete(snap.serverKey);
     store.notify();
   }
@@ -339,9 +353,11 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
           case "conflict":
             actionErrors.set(serverKey, { key: "changed" });
             drafts.delete(serverKey);
+            bulkUndo.delete(serverKey);
             break;
           case "ok":
             drafts.delete(serverKey);
+            bulkUndo.delete(serverKey);
             if (selection.selectedKey() === serverKey && selection.isReady(serverKey)) {
               Toast.Success(successToast());
             }
@@ -413,6 +429,49 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     ensureLoaded: () => store.ensureLoaded(),
     setBudgetDraft: (budget) => editDraft(({ roles }) => ({ budget, roles })),
     updateSingleRole: (key, spec) => editDraft(({ budget, roles }) => ({ budget, roles: { ...roles, [key]: spec } })),
+    applyModelToSingleRoles: (targetBase, targetVariants) => {
+      const snap = readyEditableSnapshot();
+      if (!snap) return;
+      const before = drafts.get(snap.serverKey);
+      const beforeValues: FormValues = before ?? { budget: snap.settings.budget, roles: snap.settings.roles };
+      let changed = false;
+      editDraft(
+        ({ budget, roles }) => {
+          const nextRoles = { ...roles };
+          for (const key of SINGLE_ROLE_KEYS) {
+            const nextSpec = applyModelToRoleSpec(roles[key], targetBase, targetVariants);
+            if (nextSpec === roles[key]) continue;
+            nextRoles[key] = nextSpec;
+            changed = true;
+          }
+          return changed ? { budget, roles: nextRoles } : undefined;
+        },
+        { keepUndo: true },
+      );
+      if (!changed) return;
+      const after = drafts.get(snap.serverKey);
+      const afterValues: FormValues = after ?? { budget: snap.settings.budget, roles: snap.settings.roles };
+      if (valuesEqual(beforeValues, afterValues)) return;
+      bulkUndo.set(snap.serverKey, { draft: before });
+    },
+    hasBulkUndo: () => {
+      const snap = store.snapshot();
+      return snap.status === "ready" && bulkUndo.has(snap.serverKey);
+    },
+    undoBulkApply: () => {
+      const snap = readyEditableSnapshot();
+      if (!snap) return;
+      const entry = bulkUndo.get(snap.serverKey);
+      if (entry === undefined) return;
+      bulkUndo.delete(snap.serverKey);
+      if (entry.draft === undefined) {
+        drafts.delete(snap.serverKey);
+      } else {
+        drafts.set(snap.serverKey, entry.draft);
+      }
+      actionErrors.delete(snap.serverKey);
+      store.notify();
+    },
     updatePanelEntry: (key, index, spec) =>
       editPanel(key, (entries) => {
         if (entries[index] === undefined) return;

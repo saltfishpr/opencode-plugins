@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@opencode/plugin": "catalog:",
+    "@saltfishpr/opencode-mailbox": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -31,6 +31,7 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
     "@opencode/plugin": "catalog:",
+    "@saltfishpr/opencode-mailbox": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

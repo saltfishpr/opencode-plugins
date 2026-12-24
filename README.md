@@ -15,6 +15,7 @@
 | [`@saltfishpr/opencode-openui`](./packages/opencode-openui)                         | 在回复中查看图表、编辑表单和表格，按当前值试算；通过卡片按钮插入消息草稿或确认打开外链                                                              | Desktop       |
 | [`@saltfishpr/opencode-deepseek-websearch`](./packages/opencode-deepseek-websearch) | 为 DeepSeek 对话注入官方联网工具，并为其他模型提供 `websearch` 服务                                                                                 | CLI / Desktop |
 | [`@saltfishpr/opencode-pstack`](./packages/opencode-pstack)                         | 将 Cursor `pstack` 与 `cursor-team-kit` 原生移植为 OpenCode 插件，内置 78 个 Skill、多模型委派与 Desktop 配置页（私有包，暂未发布 npm，仅源码安装） | CLI / Desktop |
+| [`@saltfishpr/opencode-mailbox`](./packages/opencode-mailbox)                       | 为原生 subagent 和 ACP task 提供委派时可选的 Agent 邮箱，支持 SQLite 持久化、本地 HTTP MCP 端点和会话隔离                                           | CLI / Desktop |
 
 各插件的功能细节、配置项与常见问题见对应包的 README。
 

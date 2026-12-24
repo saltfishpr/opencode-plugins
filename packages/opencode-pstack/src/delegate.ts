@@ -1,6 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Plugin } from "@opencode/plugin";
+import { MailboxRpc, type MailboxReservation } from "@saltfishpr/opencode-mailbox/rpc";
 
 import {
   formatModelSpec,
@@ -31,6 +32,7 @@ export interface DelegateInput {
   readonly files?: readonly string[];
   readonly background?: boolean;
   readonly title?: string;
+  readonly mailbox?: boolean;
 }
 
 export interface DelegateCallContext {
@@ -46,6 +48,7 @@ export interface DelegateResult {
   readonly agent: string;
   readonly model: string;
   readonly worktreeDirectory?: string;
+  readonly mailbox?: { readonly address: string; readonly parentAddress: string };
   readonly status: "running" | "completed" | "failed" | "interrupted";
   readonly output?: string;
   readonly warning?: string;
@@ -115,47 +118,86 @@ export class DelegateManager {
     const baseDir = worktreeDirectory ?? existingSession?.location.directory ?? this.ctx.location.directory;
     const files = this.buildFileAttachments(input.files, baseDir);
 
+    let mailboxReservation: MailboxReservation | undefined;
+    if (input.mailbox === true) {
+      try {
+        mailboxReservation = await this.ctx.rpc(MailboxRpc).reserveDelegation({
+          parentSessionID: callCtx.sessionID,
+          parentAgent: callCtx.agent,
+          kind: "native",
+          ...(input.title !== undefined && input.title.trim().length > 0
+            ? { alias: input.title.trim(), title: input.title.trim() }
+            : { alias: targetAgent }),
+        });
+      } catch (error) {
+        throw new Error(`opencode-mailbox is unavailable: ${formatRpcError(error)}`);
+      }
+    }
+
     let childSessionID: string;
     let effectiveAgent = targetAgent;
     let effectiveModelLabel = resolvedModel.label;
 
-    if (isResume && existingSession !== undefined) {
-      childSessionID = existingSession.id;
-      if (resolvedModel.ref !== undefined) {
-        await this.ctx.session.switchModel({ sessionID: childSessionID, model: resolvedModel.ref });
-        effectiveModelLabel = formatModelRef(resolvedModel.ref);
-      } else if (existingSession.model !== undefined) {
-        effectiveModelLabel = formatModelRef(existingSession.model);
+    try {
+      if (isResume && existingSession !== undefined) {
+        childSessionID = existingSession.id;
+        if (resolvedModel.ref !== undefined) {
+          await this.ctx.session.switchModel({ sessionID: childSessionID, model: resolvedModel.ref });
+          effectiveModelLabel = formatModelRef(resolvedModel.ref);
+        } else if (existingSession.model !== undefined) {
+          effectiveModelLabel = formatModelRef(existingSession.model);
+        }
+        if (mailboxReservation !== undefined) {
+          await this.activateMailbox(mailboxReservation, childSessionID, effectiveAgent, input.title);
+          await this.ctx.session.instructions.entry.put({
+            sessionID: childSessionID,
+            key: "opencode-mailbox",
+            value: mailboxReservation.constantBlock,
+          });
+        }
+        await this.ctx.session.prompt({
+          sessionID: childSessionID,
+          text: input.prompt,
+          ...(files !== undefined ? { files } : {}),
+        });
+      } else {
+        const permissions =
+          input.readonly === true ? [{ action: "edit", resource: "*", effect: "deny" as const }] : undefined;
+
+        const created = await this.ctx.session.create({
+          parentID: callCtx.sessionID,
+          agent: targetAgent,
+          ...(resolvedModel.ref !== undefined ? { model: resolvedModel.ref } : {}),
+          ...(worktreeDirectory !== undefined ? { location: { directory: worktreeDirectory } } : {}),
+          ...(permissions !== undefined ? { permissions } : {}),
+          ...(input.title !== undefined && input.title.trim().length > 0 ? { title: input.title.trim() } : {}),
+        });
+
+        childSessionID = created.id;
+        effectiveAgent = created.agent ?? targetAgent;
+        if (created.model !== undefined) {
+          effectiveModelLabel = formatModelRef(created.model);
+        }
+        if (mailboxReservation !== undefined) {
+          await this.activateMailbox(mailboxReservation, childSessionID, effectiveAgent, input.title);
+          await this.ctx.session.instructions.entry.put({
+            sessionID: childSessionID,
+            key: "opencode-mailbox",
+            value: mailboxReservation.constantBlock,
+          });
+        }
+
+        await this.ctx.session.prompt({
+          sessionID: childSessionID,
+          text: input.prompt,
+          ...(files !== undefined ? { files } : {}),
+        });
       }
-      await this.ctx.session.prompt({
-        sessionID: childSessionID,
-        text: input.prompt,
-        ...(files !== undefined ? { files } : {}),
-      });
-    } else {
-      const permissions =
-        input.readonly === true ? [{ action: "edit", resource: "*", effect: "deny" as const }] : undefined;
-
-      const created = await this.ctx.session.create({
-        parentID: callCtx.sessionID,
-        agent: targetAgent,
-        ...(resolvedModel.ref !== undefined ? { model: resolvedModel.ref } : {}),
-        ...(worktreeDirectory !== undefined ? { location: { directory: worktreeDirectory } } : {}),
-        ...(permissions !== undefined ? { permissions } : {}),
-        ...(input.title !== undefined && input.title.trim().length > 0 ? { title: input.title.trim() } : {}),
-      });
-
-      childSessionID = created.id;
-      effectiveAgent = created.agent ?? targetAgent;
-      if (created.model !== undefined) {
-        effectiveModelLabel = formatModelRef(created.model);
+    } catch (error) {
+      if (mailboxReservation !== undefined) {
+        await this.releaseMailbox(mailboxReservation.reservationId);
       }
-
-      await this.ctx.session.prompt({
-        sessionID: childSessionID,
-        text: input.prompt,
-        ...(files !== undefined ? { files } : {}),
-      });
+      throw error;
     }
 
     const background = input.background ?? true;
@@ -174,6 +216,14 @@ export class DelegateManager {
         agent: effectiveAgent,
         model: effectiveModelLabel,
         ...(worktreeDirectory !== undefined ? { worktreeDirectory } : {}),
+        ...(mailboxReservation !== undefined
+          ? {
+              mailbox: {
+                address: mailboxReservation.address,
+                parentAddress: mailboxReservation.parentAddress,
+              },
+            }
+          : {}),
         status: "running",
         ...(resolvedModel.warning !== undefined ? { warning: resolvedModel.warning } : {}),
       };
@@ -189,6 +239,14 @@ export class DelegateManager {
       agent: effectiveAgent,
       model: effectiveModelLabel,
       ...(worktreeDirectory !== undefined ? { worktreeDirectory } : {}),
+      ...(mailboxReservation !== undefined
+        ? {
+            mailbox: {
+              address: mailboxReservation.address,
+              parentAddress: mailboxReservation.parentAddress,
+            },
+          }
+        : {}),
       status: completion.status,
       output: completion.output,
       ...(resolvedModel.warning !== undefined ? { warning: resolvedModel.warning } : {}),
@@ -426,6 +484,31 @@ export class DelegateManager {
     })();
   }
 
+  private async activateMailbox(
+    reservation: MailboxReservation,
+    nativeSessionID: string,
+    agent: string,
+    title: string | undefined,
+  ): Promise<void> {
+    try {
+      await this.ctx.rpc(MailboxRpc).activateDelegation({
+        reservationId: reservation.reservationId,
+        nativeSessionID,
+        agent,
+        ...(title !== undefined ? { title } : {}),
+      });
+    } catch (error) {
+      throw new Error(`Could not activate mailbox ${reservation.address}: ${formatRpcError(error)}`);
+    }
+  }
+
+  private async releaseMailbox(reservationId: string): Promise<void> {
+    await this.ctx
+      .rpc(MailboxRpc)
+      .releaseDelegation({ reservationId })
+      .catch(() => {});
+  }
+
   private async readCompletion(sessionID: string): Promise<{
     readonly status: "completed" | "failed" | "interrupted";
     readonly output: string;
@@ -496,4 +579,12 @@ function truncateText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const omitted = text.length - maxChars;
   return `${text.slice(0, maxChars)}\n\n[truncated ${omitted} characters]`;
+}
+
+function formatRpcError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    return String((error as { message: unknown }).message);
+  }
+  return String(error);
 }

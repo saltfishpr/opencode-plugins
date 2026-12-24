@@ -1,0 +1,38 @@
+{
+  "name": "@saltfishpr/opencode-mailbox",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Standalone OpenCode plugin providing optional agent mailboxes for native subagents and ACP tasks.",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/saltfishpr/opencode-plugins.git",
+    "directory": "packages/opencode-mailbox"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts"
+  },
+  "files": [
+    "src",
+    "skills",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@opencode/plugin": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

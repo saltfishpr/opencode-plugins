@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { McpServer } from "@agentclientprotocol/sdk";
 import type { Plugin } from "@opencode/plugin";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
+import { MailboxRpc, type MailboxReservation } from "@saltfishpr/opencode-mailbox/rpc";
 
 import {
   AcpAuthRequiredError,
@@ -51,6 +53,7 @@ export interface DelegateInput {
   readonly title?: string;
   readonly model?: string;
   readonly thinking_level?: string;
+  readonly mailbox?: boolean;
 }
 
 export interface DelegateToolContext {
@@ -97,6 +100,9 @@ interface RuntimeTask {
   sessionDeleted: boolean;
   pendingSteer: PendingSteer | null;
   turnSeq: number;
+  mailboxReservation?: MailboxReservation;
+  mailboxPromptInjected?: boolean;
+  mailboxActivatedSessionId?: string;
 }
 
 type RpcEvents = RpcRegistration<typeof AcpRpc>["events"];
@@ -468,6 +474,9 @@ export class TaskManager {
           `ACP task "${taskId}" is currently stopping. Wait for it to finish stopping before sending a follow-up.`,
         );
       }
+      if (input.mailbox === true && existingTask?.mailboxReservation === undefined) {
+        throw new Error("Mailbox can only be enabled when starting a new ACP task.");
+      }
 
       const requestedAgent = input.agent?.trim();
       if (requestedAgent && requestedAgent !== record.agentId) {
@@ -608,6 +617,22 @@ export class TaskManager {
     }
 
     const taskId = generateTaskId();
+    const title = input.title?.trim() || deriveTaskTitle(prompt);
+    let mailboxReservation: MailboxReservation | undefined;
+    if (input.mailbox === true) {
+      try {
+        mailboxReservation = await this.deps.ctx.rpc(MailboxRpc).reserveDelegation({
+          parentSessionID: toolCtx.sessionID,
+          parentAgent: toolCtx.agent,
+          kind: "acp",
+          alias: input.title?.trim() || agentConfig.id,
+          title,
+        });
+      } catch (error) {
+        throw new Error(`opencode-mailbox is unavailable: ${formatError(error)}`);
+      }
+    }
+
     const record: StoredTaskRecord = {
       id: taskId,
       opencodeSessionId: toolCtx.sessionID,
@@ -615,7 +640,7 @@ export class TaskManager {
       agentId: agentConfig.id,
       agentName: agentConfig.name,
       acpSessionId: null,
-      title: input.title?.trim() || deriveTaskTitle(prompt),
+      title,
       model: input.model?.trim() || null,
       thinkingLevel: input.thinking_level?.trim() || null,
       status: "running",
@@ -635,10 +660,21 @@ export class TaskManager {
       sessionDeleted: false,
       pendingSteer: null,
       turnSeq: 0,
+      ...(mailboxReservation !== undefined ? { mailboxReservation } : {}),
     };
     this.runtimeTasks.set(taskId, task);
 
-    await this.deps.store.put(record);
+    try {
+      await this.deps.store.put(record);
+    } catch (error) {
+      if (mailboxReservation !== undefined) {
+        await this.deps.ctx
+          .rpc(MailboxRpc)
+          .releaseDelegation({ reservationId: mailboxReservation.reservationId })
+          .catch(() => {});
+      }
+      throw error;
+    }
     this.emitTaskUpdated(task);
     void this.writeSessionInstructionEntry(toolCtx.sessionID);
 
@@ -888,7 +924,8 @@ export class TaskManager {
               } else {
                 startTurnNumber = session.getTimeline().currentTurn + 1;
                 promptDispatched = true;
-                const response = await session.prompt(currentInput.prompt, { signal: turnAbort.signal });
+                const promptText = this.promptWithMailbox(task, currentInput.prompt);
+                const response = await session.prompt(promptText, { signal: turnAbort.signal });
                 task.timelinePublisher?.flush();
 
                 if (task.stopReason !== "none" || turnAbort.signal.aborted || response.stopReason === "cancelled") {
@@ -1018,7 +1055,7 @@ export class TaskManager {
             return { timeline: snapshot };
           }
 
-          const restored = await this.restoreSession(client, agentConfig, acpSessionId);
+          const restored = await this.restoreSession(task, client, agentConfig, acpSessionId);
           restoredSession = restored.session;
           this.attachSession(task, restored.session, restored.loadedHistory, true);
           const snapshot = toTimelineSnapshot(
@@ -1051,7 +1088,11 @@ export class TaskManager {
     }
 
     const client = await this.deps.pool.acquireClient(agentConfig);
-    const session = await client.newSession({ cwd: this.deps.ctx.location.directory });
+    const session = await client.newSession({
+      cwd: this.deps.ctx.location.directory,
+      ...(this.mailboxMcpServers(task) !== undefined ? { mcpServers: this.mailboxMcpServers(task) } : {}),
+    });
+    await this.activateMailboxForSession(task, session.sessionId, agentConfig);
     task.record = {
       ...task.record,
       acpSessionId: session.sessionId,
@@ -1075,7 +1116,45 @@ export class TaskManager {
     return session;
   }
 
+  private mailboxMcpServers(task: RuntimeTask): McpServer[] | undefined {
+    const access = task.mailboxReservation?.acp;
+    if (access === undefined) return undefined;
+    return [
+      {
+        type: "http",
+        name: "opencode-mailbox",
+        url: access.url,
+        headers: access.headers.map((header) => ({ name: header.name, value: header.value })),
+      } as McpServer,
+    ];
+  }
+
+  private async activateMailboxForSession(
+    task: RuntimeTask,
+    acpSessionId: string,
+    agentConfig: AgentConfig,
+  ): Promise<void> {
+    const reservation = task.mailboxReservation;
+    if (reservation === undefined || task.mailboxActivatedSessionId === acpSessionId) return;
+    await this.deps.ctx.rpc(MailboxRpc).activateDelegation({
+      reservationId: reservation.reservationId,
+      acpTaskID: task.record.id,
+      acpSessionID: acpSessionId,
+      agent: agentConfig.id,
+      title: task.record.title,
+    });
+    task.mailboxActivatedSessionId = acpSessionId;
+  }
+
+  private promptWithMailbox(task: RuntimeTask, prompt: string): string {
+    const reservation = task.mailboxReservation;
+    if (reservation === undefined || task.mailboxPromptInjected === true) return prompt;
+    task.mailboxPromptInjected = true;
+    return `${reservation.constantBlock}\n\n${prompt}`;
+  }
+
   private async restoreSession(
+    task: RuntimeTask,
     client: AcpClient,
     agentConfig: AgentConfig,
     acpSessionId: string,
@@ -1083,11 +1162,17 @@ export class TaskManager {
     const cwd = this.deps.ctx.location.directory;
     const canLoad = Boolean(client.agentCapabilities?.loadSession);
     const canResume = Boolean(client.agentCapabilities?.sessionCapabilities?.resume);
+    const mcpServers = this.mailboxMcpServers(task);
 
     // Prefer loadSession so full history is hydrated in memory before prompting; fall back to resumeSession.
     if (canLoad) {
       try {
-        const session = await client.loadSession({ sessionId: acpSessionId, cwd });
+        const session = await client.loadSession({
+          sessionId: acpSessionId,
+          cwd,
+          ...(mcpServers !== undefined ? { mcpServers } : {}),
+        });
+        await this.activateMailboxForSession(task, session.sessionId, agentConfig);
         return { session, loadedHistory: true };
       } catch (error) {
         if (!canResume || !isFallbackableLoadError(error)) {
@@ -1101,7 +1186,12 @@ export class TaskManager {
     }
 
     if (canResume) {
-      const session = await client.resumeSession({ sessionId: acpSessionId, cwd });
+      const session = await client.resumeSession({
+        sessionId: acpSessionId,
+        cwd,
+        ...(mcpServers !== undefined ? { mcpServers } : {}),
+      });
+      await this.activateMailboxForSession(task, session.sessionId, agentConfig);
       return { session, loadedHistory: false };
     }
 

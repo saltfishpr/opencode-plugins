@@ -1,0 +1,14 @@
+{
+  "name": "@saltfishpr/opencode-plugins-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check:browser": "opencode-drive check ./browser.drive.ts",
+    "e2e:browser": "opencode-drive run ./browser.drive.ts",
+    "e2e:browser:replay": "opencode-drive run ./browser.drive.ts --export replay,video"
+  },
+  "dependencies": {
+    "effect": "4.0.1",
+    "opencode-drive": "3.1.0"
+  }
+}

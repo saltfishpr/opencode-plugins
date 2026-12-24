@@ -73,13 +73,76 @@ export default Plugin.define({
     const state = getState();
     state.refs += 1;
     const disposables: Registration[] = [];
+    let toolTransform: Registration | undefined;
+    let promptHook: Registration | undefined;
     let rpc: RpcRegistration<typeof BrowserRpc> | undefined;
     let stopEvents: (() => Promise<void>) | undefined;
+    let disposed = false;
+    let rewrapPromise: Promise<void> | undefined;
+    let deferredRewrapTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const registerToolTransform = async (): Promise<Registration> =>
+      ctx.tool.transform((editor) => {
+        state.service.resetOriginalTools(ctx);
+        for (const tool of editor.list()) {
+          if (!state.service.captureOriginalTool(ctx, tool.id, tool, tool.execute)) {
+            continue;
+          }
+          const capturedId = tool.id;
+          editor.update(capturedId, (draft) => {
+            draft.execute = (input, toolCtx) => state.service.executeForNative(ctx, capturedId, input, toolCtx);
+          });
+        }
+      });
+
+    const registerPromptHook = async (): Promise<Registration> =>
+      ctx.session.hook("prompt", async (event) => {
+        await state.service.syncChildPromptPermissions(ctx, String(event.sessionID));
+      });
+
+    // Built-in `opencode.browser` may register its tool transform and prompt hook after
+    // local plugins in some OpenCode versions. When that happens, re-registering both at
+    // the tail ensures our transform wraps `browser_*` in-place and our prompt hook runs
+    // after `opencode.browser`'s child-grant revocation.
+    const ensureWrappedAfterBrowser = async (): Promise<void> => {
+      if (disposed) return;
+      const loc = state.service.getLocation(ctx);
+      if (loc !== undefined && loc.originalTools.size > 0) return;
+      if (rewrapPromise !== undefined) return rewrapPromise;
+      rewrapPromise = (async () => {
+        const listed = await ctx.tool.list().catch(() => []);
+        if (disposed) return;
+        const hasHostBrowser = listed.some((t) => t.id.startsWith("browser_") && t.options?.permission === "browser");
+        if (!hasHostBrowser) return;
+
+        const prevTransform = toolTransform;
+        toolTransform = undefined;
+        await prevTransform?.dispose().catch(() => {});
+        if (disposed) return;
+        toolTransform = await registerToolTransform();
+
+        const prevPrompt = promptHook;
+        promptHook = undefined;
+        await prevPrompt?.dispose().catch(() => {});
+        if (disposed) return;
+        promptHook = await registerPromptHook();
+      })().finally(() => {
+        rewrapPromise = undefined;
+      });
+      return rewrapPromise;
+    };
 
     const cleanup = async () => {
+      disposed = true;
+      if (deferredRewrapTimer !== undefined) {
+        clearTimeout(deferredRewrapTimer);
+        deferredRewrapTimer = undefined;
+      }
       state.registrations.delete(ctx);
       await stopEvents?.().catch(() => {});
       await rpc?.dispose().catch(() => {});
+      await promptHook?.dispose().catch(() => {});
+      await toolTransform?.dispose().catch(() => {});
       for (const reg of disposables.reverse()) {
         await reg.dispose().catch(() => {});
       }
@@ -92,26 +155,18 @@ export default Plugin.define({
     };
 
     try {
-      state.service.registerLocation(ctx);
+      state.service.registerLocation(ctx, ensureWrappedAfterBrowser);
 
-      const toolTransform = await ctx.tool.transform((editor) => {
-        state.service.resetOriginalTools(ctx);
-        for (const tool of editor.list()) {
-          if (!state.service.captureOriginalTool(ctx, tool.id, tool, tool.execute)) {
-            continue;
-          }
-          const capturedId = tool.id;
-          editor.update(capturedId, (draft) => {
-            draft.execute = (input, toolCtx) => state.service.executeForNative(ctx, capturedId, input, toolCtx);
-          });
-        }
-      });
-      disposables.push(toolTransform);
+      toolTransform = await registerToolTransform();
+      promptHook = await registerPromptHook();
 
-      const promptHook = await ctx.session.hook("prompt", async (event) => {
-        await state.service.syncChildPromptPermissions(ctx, String(event.sessionID));
-      });
-      disposables.push(promptHook);
+      if ((state.service.getLocation(ctx)?.originalTools.size ?? 0) === 0) {
+        deferredRewrapTimer = setTimeout(() => {
+          deferredRewrapTimer = undefined;
+          void ensureWrappedAfterBrowser().catch(() => {});
+        }, 0);
+        deferredRewrapTimer.unref?.();
+      }
 
       const forkHook = await ctx.session.hook("fork", async (event) => {
         await state.service.clearForkedNotification(ctx, String(event.sessionID));

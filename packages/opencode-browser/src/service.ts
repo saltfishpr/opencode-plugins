@@ -77,6 +77,7 @@ export interface LocationState {
   readonly originalTools: Map<string, OriginalBrowserTool>;
   readonly inFlightExports: Map<string, InFlightExport>;
   activeTraceOwner?: ActiveTraceOwner;
+  ensureWrapped?: () => Promise<void>;
 }
 
 export interface SessionLineage {
@@ -552,15 +553,18 @@ export class BrowserService implements BrowserMcpService {
     this.notifier = notifier;
   }
 
-  registerLocation(ctx: Plugin.Context): LocationState {
+  registerLocation(ctx: Plugin.Context, ensureWrapped?: () => Promise<void>): LocationState {
     let loc = this.locations.get(ctx);
     if (loc === undefined) {
       loc = {
         ctx,
         originalTools: new Map(),
         inFlightExports: new Map(),
+        ...(ensureWrapped !== undefined ? { ensureWrapped } : {}),
       };
       this.locations.set(ctx, loc);
+    } else if (ensureWrapped !== undefined) {
+      loc.ensureWrapped = ensureWrapped;
     }
     return loc;
   }
@@ -685,8 +689,13 @@ export class BrowserService implements BrowserMcpService {
       return false;
     }
     const loc = this.locations.get(ctx);
+    if (loc !== undefined && loc.originalTools.size === 0 && loc.ensureWrapped !== undefined) {
+      await loc.ensureWrapped();
+    }
     const origTabsList = loc?.originalTools.get("browser_tabs_list");
-    if (origTabsList === undefined) return false;
+    if (origTabsList === undefined) {
+      return false;
+    }
 
     const syntheticCtx = this.buildSyntheticRootContext(rootSession);
     try {
@@ -702,6 +711,11 @@ export class BrowserService implements BrowserMcpService {
   }
 
   async syncChildPromptPermissions(ctx: Plugin.Context, sessionID: string): Promise<void> {
+    const loc = this.locations.get(ctx);
+    if (loc !== undefined && loc.originalTools.size === 0 && loc.ensureWrapped !== undefined) {
+      await loc.ensureWrapped();
+    }
+
     const session = await ctx.session.get({ sessionID }).catch(() => undefined);
     if (session === undefined || session.parentID === undefined) return;
 

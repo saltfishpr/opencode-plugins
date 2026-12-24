@@ -1,6 +1,8 @@
 # AGENTS.md
 
-开发、构建与校验命令见根目录 [README.md](./README.md#开发)。
+## 仓库文档规范
+
+@docs/documentation-guide.md
 
 ## OpenCode 官方文档
 
@@ -12,6 +14,7 @@
 - TUI 插件：<https://opencode.ai/docs/build/plugins/cli/>
 - GUI 插件：<https://opencode.ai/docs/build/plugins/gui/>
 - RPC：<https://opencode.ai/docs/build/plugins/rpc/>
+- 官方仓库：<https://github.com/anomalyco/opencode>，必要时浅 clone 到临时目录方便本地检索。
 
 ## Desktop GUI（Psychoscript）约定
 
@@ -25,18 +28,3 @@ Desktop 插件运行在 OpenCode Desktop v2.6.6+ 的 Rust/Rune 宿主与 Psychos
 - **国际化**：文案放在 `gui/locales/{en,zh}.json`，通过 `ctx.GetService("I18n").T(...)` 读取；带计数的复数键英文写 `.one`/`.other`，中文至少写 `.other`。
 - **共享能力**：按服务器生效的设置页复用 `shared/gui` 的选服组件与 store；服务端 RPC 沿用现有插件的 `gui/rpc-client.ts` + `src/rpc.ts` 模式。
 - **隔离联调**：用 `scripts/desktop-test.mjs` 启动隔离实例；`--plugin-dir` 属于宿主 Dev tier 会自动授予全部权限，验证 `capabilities` 是否生效必须走包安装路径。
-
-## OpenCode Desktop 官方源码位置（v2.6.6）
-
-官方仓库：<https://github.com/anomalyco/opencode>，必要时浅 clone 对应版本 tag 到临时目录方便本地检索。
-
-| 模块 / 场景          | 仓库路径                                                         | 说明                                                            |
-| -------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
-| Desktop Workspace    | `packages/desktop`                                               | 原生 Rust/Rune 桌面端工作区                                     |
-| Desktop 主程序       | `packages/desktop/apps/desktop`                                  | 桌面端入口、`RUNE_DIRS_ROOT`、`--plugin-dir`/`--plugin-hot` CLI |
-| 插件契约与文档       | `packages/desktop/crates/opencode-plugin-spec`                   | `contract.json` 及 `docs/writing-a-plugin.md`、`docs/api.md`    |
-| 插件运行时与打包限制 | `packages/desktop/crates/opencode-plugin-runtime/src/sources.rs` | Manifest 校验、目录扫描、symlink 约束与 2 MiB / 16 MiB 上限     |
-| 宿主插件桥接与插槽   | `packages/desktop/apps/desktop/src/plugin_host`                  | Service 实现、Slot 挂载与热重载                                 |
-| 官方 UI 组件库       | `packages/desktop/crates/opencode-ui`                            | 宿主基础组件、主题语义 Token 与布局样式                         |
-| 官方内置 GUI 插件    | `packages/desktop/plugins`                                       | `context`、`details`、`browser`、`ssh`、`wsl` 等官方范例        |
-| 类型声明与 Schema    | `packages/desktop/plugins/opencode.d.ts`、`plugin.schema.json`   | 同步发布于 `@opencode/plugin/gui-experimental/`                 |

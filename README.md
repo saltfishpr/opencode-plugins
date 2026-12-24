@@ -77,7 +77,7 @@ Windows 上通过目录联接（junction）链接插件，不需要开发者模�
 
 ## 开发
 
-本仓库是 pnpm monorepo。公开插件通过 Changesets 独立发布到 npm（`@saltfishpr/*`）；`opencode-pstack` 为私有包，仅从源码安装。新增或修改插件 README 请参考 [docs/package-readme-template.md](./docs/package-readme-template.md)。
+本仓库是 pnpm monorepo。公开插件通过 Changesets 独立发布到 npm（`@saltfishpr/*`）；`opencode-pstack` 为私有包，仅从源码安装。文档规范见 [docs/documentation-guide.md](./docs/documentation-guide.md)。
 
 前置条件：
 

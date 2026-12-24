@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { Plugin } from "@opencode/plugin";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
+import { BrowserRpc, type BrowserHttpMcpConfig } from "@saltfishpr/opencode-browser/rpc";
 import { MailboxRpc, type MailboxReservation } from "@saltfishpr/opencode-mailbox/rpc";
 
 import {
@@ -84,6 +85,12 @@ interface LoadTimelineResult {
   readonly error?: string;
 }
 
+interface BrowserDelegationReservation {
+  readonly reservationId: string;
+  readonly mcp: BrowserHttpMcpConfig;
+  activatedSessionId?: string;
+}
+
 interface RuntimeTask {
   record: StoredTaskRecord;
   epoch: string;
@@ -103,6 +110,7 @@ interface RuntimeTask {
   mailboxReservation?: MailboxReservation;
   mailboxPromptInjected?: boolean;
   mailboxActivatedSessionId?: string;
+  browserReservation?: BrowserDelegationReservation;
 }
 
 type RpcEvents = RpcRegistration<typeof AcpRpc>["events"];
@@ -124,7 +132,23 @@ function deriveTaskTitle(prompt: string): string {
 }
 
 function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message;
+  }
+  return String(error);
+}
+
+function isRpcUnavailableError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const record = error as Record<string, unknown>;
+  if (record.type === "rpc.unavailable") {
+    return true;
+  }
+  if (typeof record.cause === "object" && record.cause !== null) {
+    return isRpcUnavailableError(record.cause);
+  }
+  return false;
 }
 
 function toUsageSummary(usage: UsageSnapshot | null): UsageSummary | null {
@@ -1057,7 +1081,7 @@ export class TaskManager {
 
           const restored = await this.restoreSession(task, client, agentConfig, acpSessionId);
           restoredSession = restored.session;
-          this.attachSession(task, restored.session, restored.loadedHistory, true);
+          this.attachSession(task, restored.session, restored.loadedHistory, true, restored.browserReservation);
           const snapshot = toTimelineSnapshot(
             task.record.id,
             task.epoch,
@@ -1088,17 +1112,32 @@ export class TaskManager {
     }
 
     const client = await this.deps.pool.acquireClient(agentConfig);
-    const session = await client.newSession({
-      cwd: this.deps.ctx.location.directory,
-      ...(this.mailboxMcpServers(task) !== undefined ? { mcpServers: this.mailboxMcpServers(task) } : {}),
-    });
-    await this.activateMailboxForSession(task, session.sessionId, agentConfig);
+    this.releaseTaskBrowserReservation(task);
+    const browserReservation = await this.reserveBrowserForSession(task, client, agentConfig);
+    let session: AcpSession;
+    try {
+      const mcpServers = this.buildMcpServers(task, browserReservation);
+      session = await client.newSession({
+        cwd: this.deps.ctx.location.directory,
+        ...(mcpServers !== undefined ? { mcpServers } : {}),
+      });
+      await this.activateMailboxForSession(task, session.sessionId, agentConfig);
+    } catch (error) {
+      this.releaseBrowserReservation(browserReservation);
+      throw error;
+    }
+    const attachedBrowserReservation = await this.finalizeBrowserReservation(
+      task,
+      browserReservation,
+      session.sessionId,
+      agentConfig,
+    );
     task.record = {
       ...task.record,
       acpSessionId: session.sessionId,
       updatedAt: Date.now(),
     };
-    this.attachSession(task, session, false, false);
+    this.attachSession(task, session, false, false, attachedBrowserReservation);
 
     if (!this.isSessionDeleted(task)) {
       await this.deps.store.put(task.record).catch((error: unknown) => {
@@ -1153,49 +1192,211 @@ export class TaskManager {
     return `${reservation.constantBlock}\n\n${prompt}`;
   }
 
+  private buildMcpServers(
+    task: RuntimeTask,
+    browserReservation: BrowserDelegationReservation | undefined,
+  ): McpServer[] | undefined {
+    const servers: McpServer[] = [];
+    const mailboxServers = this.mailboxMcpServers(task);
+    if (mailboxServers !== undefined) {
+      servers.push(...mailboxServers);
+    }
+    if (browserReservation !== undefined) {
+      servers.push({
+        type: browserReservation.mcp.type,
+        name: browserReservation.mcp.name,
+        url: browserReservation.mcp.url,
+        headers: browserReservation.mcp.headers.map((header) => ({ name: header.name, value: header.value })),
+      } as McpServer);
+    }
+    return servers.length > 0 ? servers : undefined;
+  }
+
+  private async reserveBrowserForSession(
+    task: RuntimeTask,
+    client: AcpClient,
+    agentConfig: AgentConfig,
+  ): Promise<BrowserDelegationReservation | undefined> {
+    if (client.agentCapabilities?.mcpCapabilities?.http !== true) {
+      return undefined;
+    }
+
+    try {
+      const result = await this.deps.ctx.rpc(BrowserRpc).reserveDelegation({
+        parentSessionID: task.record.opencodeSessionId,
+        taskId: task.record.id,
+        agent: agentConfig.id,
+        title: task.record.title,
+      });
+      if (!result.available) {
+        return undefined;
+      }
+      const reservation: BrowserDelegationReservation = {
+        reservationId: result.reservationId,
+        mcp: result.mcp,
+      };
+      if (this.isTaskDetached(task)) {
+        this.releaseBrowserReservation(reservation);
+        return undefined;
+      }
+      return reservation;
+    } catch (error) {
+      if (isRpcUnavailableError(error)) {
+        return undefined;
+      }
+      logWarn(
+        `acp:${agentConfig.id}`,
+        `could not reserve browser MCP for task "${task.record.id}": ${formatError(error)}`,
+      );
+      return undefined;
+    }
+  }
+
+  private async finalizeBrowserReservation(
+    task: RuntimeTask,
+    reservation: BrowserDelegationReservation | undefined,
+    acpSessionId: string,
+    agentConfig: AgentConfig,
+  ): Promise<BrowserDelegationReservation | undefined> {
+    if (reservation === undefined) {
+      return undefined;
+    }
+    if (this.isTaskDetached(task)) {
+      this.releaseBrowserReservation(reservation);
+      return undefined;
+    }
+    await this.activateBrowserForSession(task, reservation, acpSessionId, agentConfig);
+    if (this.isTaskDetached(task)) {
+      this.releaseBrowserReservation(reservation);
+      return undefined;
+    }
+    return reservation;
+  }
+
+  private async activateBrowserForSession(
+    task: RuntimeTask,
+    reservation: BrowserDelegationReservation,
+    acpSessionId: string,
+    agentConfig: AgentConfig,
+  ): Promise<void> {
+    if (reservation.activatedSessionId === acpSessionId) {
+      return;
+    }
+    try {
+      await this.deps.ctx.rpc(BrowserRpc).activateDelegation({
+        reservationId: reservation.reservationId,
+        acpSessionID: acpSessionId,
+        agent: agentConfig.id,
+        title: task.record.title,
+      });
+      reservation.activatedSessionId = acpSessionId;
+    } catch (error) {
+      logWarn(
+        `acp:${agentConfig.id}`,
+        `could not activate browser MCP for task "${task.record.id}": ${formatError(error)}`,
+      );
+    }
+  }
+
+  private releaseBrowserReservation(reservation: BrowserDelegationReservation | undefined): void {
+    if (reservation === undefined) {
+      return;
+    }
+    void this.deps.ctx
+      .rpc(BrowserRpc)
+      .releaseDelegation({ reservationId: reservation.reservationId })
+      .catch((error: unknown) => {
+        if (isRpcUnavailableError(error)) {
+          return;
+        }
+        logDebug("acp", `could not release browser reservation "${reservation.reservationId}": ${formatError(error)}`);
+      });
+  }
+
+  private releaseTaskBrowserReservation(task: RuntimeTask): void {
+    const reservation = task.browserReservation;
+    if (reservation === undefined) {
+      return;
+    }
+    task.browserReservation = undefined;
+    this.releaseBrowserReservation(reservation);
+  }
+
   private async restoreSession(
     task: RuntimeTask,
     client: AcpClient,
     agentConfig: AgentConfig,
     acpSessionId: string,
-  ): Promise<{ readonly session: AcpSession; readonly loadedHistory: boolean }> {
+  ): Promise<{
+    readonly session: AcpSession;
+    readonly loadedHistory: boolean;
+    readonly browserReservation?: BrowserDelegationReservation;
+  }> {
     const cwd = this.deps.ctx.location.directory;
     const canLoad = Boolean(client.agentCapabilities?.loadSession);
     const canResume = Boolean(client.agentCapabilities?.sessionCapabilities?.resume);
-    const mcpServers = this.mailboxMcpServers(task);
 
-    // Prefer loadSession so full history is hydrated in memory before prompting; fall back to resumeSession.
-    if (canLoad) {
-      try {
-        const session = await client.loadSession({
+    if (!canLoad && !canResume) {
+      throw new Error(
+        `ACP agent "${agentConfig.name}" does not support loading or resuming session "${acpSessionId}".`,
+      );
+    }
+
+    this.releaseTaskBrowserReservation(task);
+    const browserReservation = await this.reserveBrowserForSession(task, client, agentConfig);
+    const mcpServers = this.buildMcpServers(task, browserReservation);
+
+    try {
+      // Prefer loadSession so full history is hydrated in memory before prompting; fall back to resumeSession.
+      if (canLoad) {
+        try {
+          const session = await client.loadSession({
+            sessionId: acpSessionId,
+            cwd,
+            ...(mcpServers !== undefined ? { mcpServers } : {}),
+          });
+          await this.activateMailboxForSession(task, session.sessionId, agentConfig);
+          const attachedBrowserReservation = await this.finalizeBrowserReservation(
+            task,
+            browserReservation,
+            session.sessionId,
+            agentConfig,
+          );
+          return { session, loadedHistory: true, browserReservation: attachedBrowserReservation };
+        } catch (error) {
+          if (!canResume || !isFallbackableLoadError(error)) {
+            throw error;
+          }
+          logWarn(
+            `acp:${agentConfig.id}`,
+            `loadSession failed for "${acpSessionId}", falling back to resumeSession: ${formatError(error)}`,
+          );
+        }
+      }
+
+      if (canResume) {
+        const session = await client.resumeSession({
           sessionId: acpSessionId,
           cwd,
           ...(mcpServers !== undefined ? { mcpServers } : {}),
         });
         await this.activateMailboxForSession(task, session.sessionId, agentConfig);
-        return { session, loadedHistory: true };
-      } catch (error) {
-        if (!canResume || !isFallbackableLoadError(error)) {
-          throw error;
-        }
-        logWarn(
-          `acp:${agentConfig.id}`,
-          `loadSession failed for "${acpSessionId}", falling back to resumeSession: ${formatError(error)}`,
+        const attachedBrowserReservation = await this.finalizeBrowserReservation(
+          task,
+          browserReservation,
+          session.sessionId,
+          agentConfig,
         );
+        return { session, loadedHistory: false, browserReservation: attachedBrowserReservation };
       }
-    }
 
-    if (canResume) {
-      const session = await client.resumeSession({
-        sessionId: acpSessionId,
-        cwd,
-        ...(mcpServers !== undefined ? { mcpServers } : {}),
-      });
-      await this.activateMailboxForSession(task, session.sessionId, agentConfig);
-      return { session, loadedHistory: false };
+      throw new Error(
+        `ACP agent "${agentConfig.name}" does not support loading or resuming session "${acpSessionId}".`,
+      );
+    } catch (error) {
+      this.releaseBrowserReservation(browserReservation);
+      throw error;
     }
-
-    throw new Error(`ACP agent "${agentConfig.name}" does not support loading or resuming session "${acpSessionId}".`);
   }
 
   private async applySessionOptions(
@@ -1277,11 +1478,28 @@ export class TaskManager {
         };
       }
 
-      const session = await client.loadSession({
-        sessionId: acpSessionId,
-        cwd: this.deps.ctx.location.directory,
-      });
-      this.attachSession(task, session, true, true);
+      this.releaseTaskBrowserReservation(task);
+      const browserReservation = await this.reserveBrowserForSession(task, client, agentConfig);
+      let session: AcpSession;
+      try {
+        const mcpServers = this.buildMcpServers(task, browserReservation);
+        session = await client.loadSession({
+          sessionId: acpSessionId,
+          cwd: this.deps.ctx.location.directory,
+          ...(mcpServers !== undefined ? { mcpServers } : {}),
+        });
+        await this.activateMailboxForSession(task, session.sessionId, agentConfig);
+      } catch (error) {
+        this.releaseBrowserReservation(browserReservation);
+        throw error;
+      }
+      const attachedBrowserReservation = await this.finalizeBrowserReservation(
+        task,
+        browserReservation,
+        session.sessionId,
+        agentConfig,
+      );
+      this.attachSession(task, session, true, true, attachedBrowserReservation);
       const snapshot = toTimelineSnapshot(task.record.id, task.epoch, session.getTimeline(), true);
       task.timelineCache = snapshot;
       return { timeline: snapshot };
@@ -1295,8 +1513,12 @@ export class TaskManager {
     session: AcpSession,
     loadedFromAgent: boolean,
     forceRotateEpoch: boolean,
+    browserReservation?: BrowserDelegationReservation,
   ): void {
     if (task.activeSession === session) {
+      if (browserReservation !== undefined && browserReservation !== task.browserReservation) {
+        this.releaseBrowserReservation(browserReservation);
+      }
       return;
     }
 
@@ -1309,6 +1531,11 @@ export class TaskManager {
     const epoch = shouldRotateEpoch ? randomUUID() : task.epoch;
     task.epoch = epoch;
     task.activeSession = session;
+    if (this.isTaskDetached(task)) {
+      this.releaseBrowserReservation(browserReservation);
+    } else {
+      task.browserReservation = browserReservation;
+    }
 
     task.unregisterPermission = this.deps.pool.registerPermissionHandler(session.sessionId, (request, hostCtx) => {
       const callTurnSeq = task.turnSeq;
@@ -1376,6 +1603,7 @@ export class TaskManager {
   private detachSession(task: RuntimeTask, options: { readonly closeRemote: boolean }): void {
     const session = task.activeSession;
     task.activeSession = undefined;
+    this.releaseTaskBrowserReservation(task);
     task.unregisterUsage?.();
     task.unregisterUsage = undefined;
     task.timelinePublisher?.dispose();
@@ -1535,6 +1763,10 @@ export class TaskManager {
 
   private isSessionDeleted(task: RuntimeTask): boolean {
     return task.sessionDeleted || this.deletedSessions.has(task.record.opencodeSessionId);
+  }
+
+  private isTaskDetached(task: RuntimeTask): boolean {
+    return this.disposed || this.isSessionDeleted(task) || this.runtimeTasks.get(task.record.id) !== task;
   }
 
   private shouldAbort(task: RuntimeTask, signal: AbortSignal): boolean {

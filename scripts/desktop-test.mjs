@@ -126,7 +126,7 @@ Options:
   --port <port>      Isolated local server port (default: ${DEFAULT_PORT} or a free port)
   --server <url>     Connect Desktop to an explicit server URL instead of local sidecar
   --dry-run          Prepare profile and print launch plan without building or launching
-  --list             List discovered Psychoscript GUI plugins (exports["./gui-experimental"] -> plugin.toml)
+  --list             List discovered GUI and server-only plugins
   --stop             Stop the isolated Desktop instance and isolated service
   --status           Show isolated profile, Desktop PID, and service status
   --logs             Follow the isolated Desktop log
@@ -151,8 +151,8 @@ function guiExportPath(pkg) {
 }
 
 /**
- * Discovers workspace packages whose `exports["./gui-experimental"]` points to a Psychoscript
- * `plugin.toml` manifest (e.g. `./gui/plugin.toml`).
+ * Discovers workspace server plugins and Psychoscript GUI plugins whose
+ * `exports["./gui-experimental"]` points to a `plugin.toml` manifest.
  */
 function discoverPlugins() {
   const packagesDir = join(REPO, "packages");
@@ -166,19 +166,20 @@ function discoverPlugins() {
     if (!existsSync(manifestPath)) continue;
 
     const pkg = JSON.parse(readFileSync(manifestPath, "utf8"));
-    const guiExport = guiExportPath(pkg);
-    if (guiExport === undefined || !guiExport.endsWith("plugin.toml")) continue;
-
-    const guiDir = resolve(dir, dirname(guiExport));
+    const rawGuiExport = guiExportPath(pkg);
+    const guiExport = rawGuiExport?.endsWith("plugin.toml") ? rawGuiExport : undefined;
     const hasServerEntry = typeof pkg.exports === "object" && pkg.exports !== null && pkg.exports["."] !== undefined;
+    if (guiExport === undefined && !hasServerEntry) continue;
 
     plugins.push({
       label: entry.name,
       name: pkg.name,
       dir,
       guiExport,
-      guiDir,
+      guiDir: guiExport === undefined ? undefined : resolve(dir, dirname(guiExport)),
       hasServerEntry,
+      hasBuild: typeof pkg.scripts?.build === "string",
+      hasDev: typeof pkg.scripts?.dev === "string",
     });
   }
 
@@ -188,11 +189,11 @@ function discoverPlugins() {
 function listPlugins() {
   const plugins = discoverPlugins();
   if (plugins.length === 0) {
-    console.log('No Psychoscript GUI plugins found (exports["./gui-experimental"] pointing to plugin.toml).');
+    console.log("No workspace plugins found.");
     return;
   }
   for (const plugin of plugins) {
-    console.log(`${plugin.label}\t${plugin.name}\t${plugin.guiExport}`);
+    console.log(`${plugin.label}\t${plugin.name}\t${plugin.guiExport ?? "(server only)"}`);
   }
 }
 
@@ -204,7 +205,7 @@ function resolvePlugins(plugins, raw) {
 
   return values.map((value) => {
     const plugin = plugins.find((item) => item.label === value || item.name === value);
-    if (plugin === undefined) throw new Error(`Unknown GUI plugin: ${value}`);
+    if (plugin === undefined) throw new Error(`Unknown plugin: ${value}`);
     return plugin;
   });
 }
@@ -237,10 +238,10 @@ function resolveDesktopBin() {
 async function startInstance() {
   const plugins = discoverPlugins();
   if (plugins.length === 0) {
-    throw new Error('No package under packages/ exports "./gui-experimental" pointing to plugin.toml');
+    throw new Error("No workspace plugins found under packages/");
   }
   if (options.plugins === undefined) {
-    throw new Error("Pass --plugins <name,...> (or all); run --list to see available GUI plugins");
+    throw new Error("Pass --plugins <name,...> (or all); run --list to see available plugins");
   }
 
   const selected = resolvePlugins(plugins, options.plugins);
@@ -261,7 +262,11 @@ async function startInstance() {
   prepareProfile(selected, port);
 
   const canonicalRoot = realpathSync(root);
-  const pluginDir = selected.length === 1 ? canonicalIfExists(selected[0].guiDir) : join(canonicalRoot, "plugins");
+  const guiPlugins = selected.filter((plugin) => plugin.guiDir !== undefined);
+  const pluginDir =
+    selected.length === 1 && guiPlugins.length === 1
+      ? canonicalIfExists(guiPlugins[0].guiDir)
+      : join(canonicalRoot, "plugins");
   const args = desktopArgs(pluginDir);
 
   console.log(`\nRUNE_DIRS_ROOT: ${canonicalRoot}`);
@@ -294,7 +299,8 @@ async function startInstance() {
 
   if (options.watch) {
     const watchers = watch(selected);
-    const syncWatchers = selected.length > 1 ? watchPluginSync(selected, join(canonicalRoot, "plugins")) : [];
+    const syncWatchers =
+      guiPlugins.length > 1 && selected.length > 1 ? watchPluginSync(guiPlugins, join(canonicalRoot, "plugins")) : [];
     const cleanup = () => {
       for (const watcher of watchers) watcher.kill("SIGTERM");
       for (const syncWatcher of syncWatchers) syncWatcher.close();
@@ -302,9 +308,15 @@ async function startInstance() {
     process.once("SIGINT", cleanup);
     process.once("SIGTERM", cleanup);
     console.log("\nWatching for changes (Ctrl+C stops the watchers; Desktop keeps running).");
+    // Server-only plugins have no pnpm dev watcher; the isolated server watches their source files.
+    const keepAlive = setInterval(() => {}, 2 ** 30);
     await new Promise((done) => {
-      process.once("SIGINT", done);
-      process.once("SIGTERM", done);
+      const finish = () => {
+        clearInterval(keepAlive);
+        done();
+      };
+      process.once("SIGINT", finish);
+      process.once("SIGTERM", finish);
     });
   } else {
     console.log(`\nDesktop is running (log: ${desktopLogFile()}). Use --stop to quit it.`);
@@ -363,21 +375,22 @@ function prepareProfile(plugins, port) {
  * because FSEvents canonical paths must start with the watched folder in `opencode-plugin-runtime/src/hot.rs`).
  */
 function preparePluginDir(selected, canonicalRoot) {
-  for (const plugin of selected) {
+  const guiPlugins = selected.filter((plugin) => plugin.guiDir !== undefined);
+  for (const plugin of guiPlugins) {
     const manifest = join(plugin.guiDir, "plugin.toml");
     if (!existsSync(manifest)) {
       throw new Error(`Missing built plugin manifest: ${manifest}`);
     }
   }
 
-  if (selected.length === 1) {
-    return realpathSync(selected[0].guiDir);
+  if (selected.length === 1 && guiPlugins.length === 1) {
+    return realpathSync(guiPlugins[0].guiDir);
   }
 
   const stageRoot = join(canonicalRoot, "plugins");
   rmSync(stageRoot, { recursive: true, force: true });
   mkdirSync(stageRoot, { recursive: true });
-  for (const plugin of selected) {
+  for (const plugin of guiPlugins) {
     cpSync(plugin.guiDir, join(stageRoot, plugin.label), { recursive: true });
   }
   return stageRoot;
@@ -438,6 +451,7 @@ function watchPluginSync(selected, stageRoot) {
 
 function build(plugins) {
   for (const plugin of plugins) {
+    if (!plugin.hasBuild) continue;
     console.log(`Building ${plugin.label}…`);
     try {
       execFileSync("pnpm", ["--filter", plugin.name, "build"], {
@@ -453,20 +467,22 @@ function build(plugins) {
 }
 
 function watch(plugins) {
-  return plugins.map((plugin) => {
-    console.log(`Watching ${plugin.label}…`);
-    const child = spawn("pnpm", ["--filter", plugin.name, "dev"], {
-      cwd: REPO,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: toolEnv(),
+  return plugins
+    .filter((plugin) => plugin.hasDev)
+    .map((plugin) => {
+      console.log(`Watching ${plugin.label}…`);
+      const child = spawn("pnpm", ["--filter", plugin.name, "dev"], {
+        cwd: REPO,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: toolEnv(),
+      });
+      pipeLines(child.stdout, plugin.label);
+      pipeLines(child.stderr, plugin.label);
+      child.once("exit", (code) => {
+        if (code !== 0 && code !== null) console.log(`[${plugin.label}] watcher exited with ${code}`);
+      });
+      return child;
     });
-    pipeLines(child.stdout, plugin.label);
-    pipeLines(child.stderr, plugin.label);
-    child.once("exit", (code) => {
-      if (code !== 0 && code !== null) console.log(`[${plugin.label}] watcher exited with ${code}`);
-    });
-    return child;
-  });
 }
 
 function pipeLines(stream, label) {

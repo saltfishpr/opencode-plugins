@@ -1,0 +1,37 @@
+{
+  "name": "@saltfishpr/opencode-browser",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Expose Desktop Browser capabilities to native subagents and ACP tasks with per-sibling tab isolation and silent parent notifications.",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/saltfishpr/opencode-plugins.git",
+    "directory": "packages/opencode-browser"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@opencode/plugin": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

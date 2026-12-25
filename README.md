@@ -20,13 +20,58 @@
 
 ## 安装
 
+### 一键安装
+
+默认从 npm 安装全部已发布插件；需要尚未发布的包或私有包 `opencode-pstack` 时，加 `--from git` 从源码安装。支持在命令末尾追加插件名只装部分插件（可省略 `@saltfishpr/` 前缀）。
+
+macOS / Linux（[`install.sh`](./scripts/install.sh)）：
+
+```bash
+# 从 npm 安装全部已发布插件
+curl -fsSL https://raw.githubusercontent.com/saltfishpr/opencode-plugins/master/scripts/install.sh | bash
+
+# 只安装指定插件
+curl -fsSL https://raw.githubusercontent.com/saltfishpr/opencode-plugins/master/scripts/install.sh | bash -s -- opencode-tokenspeed opencode-acp
+
+# 从 Git 源码安装全部插件
+curl -fsSL https://raw.githubusercontent.com/saltfishpr/opencode-plugins/master/scripts/install.sh | bash -s -- --from git
+```
+
+Windows PowerShell 7（[`install.ps1`](./scripts/install.ps1)）：
+
+```powershell
+# 从 npm 安装全部已发布插件
+irm https://raw.githubusercontent.com/saltfishpr/opencode-plugins/master/scripts/install.ps1 | iex
+
+# 只安装指定插件
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/saltfishpr/opencode-plugins/master/scripts/install.ps1))) opencode-tokenspeed opencode-acp
+
+# 从 Git 源码安装全部插件
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/saltfishpr/opencode-plugins/master/scripts/install.ps1))) -From git
+```
+
+Git 模式需要 Git、Node.js `>= 22.12.0` 和 pnpm 11（可用 Corepack）；重复执行会强制更新脚本管理的源码目录，不要在其中保留本地修改。
+
+常用参数：
+
+| 参数（sh / pwsh）          | 说明                                         | 默认值   |
+| -------------------------- | -------------------------------------------- | -------- |
+| `--from` / `-From`         | 安装来源（`npm` 或 `git`）                   | `npm`    |
+| `--list` / `-List`         | 列出默认安装的已发布插件                     | -        |
+| `--tag` / `-Tag`           | npm 标签或版本号                             | `latest` |
+| `--opencode` / `-Opencode` | `opencode` CLI 路径（也可用 `OPENCODE_BIN`） | 自动探测 |
+| `--repo` / `-Repo`         | Git 仓库地址                                 | 本仓库   |
+| `--ref` / `-Ref`           | Git 分支、标签或提交                         | `master` |
+
+传入 `--repo` 或 `--ref` 时会自动使用 git 模式；完整选项见 `--help`。自定义 OpenCode 配置目录可设置 `OPENCODE_CONFIG_DIR`。
+
 ### 安装单个插件
 
 ```bash
 opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 ```
 
-也可以直接在全局配置 `~/.config/opencode/opencode.json(c)` 的 `plugins` 中添加包名：
+也可以直接写入 `~/.config/opencode/opencode.json(c)`（固定版本时把 `@latest` 换成版本号）：
 
 ```json
 {
@@ -34,44 +79,7 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 }
 ```
 
-- Desktop 2.6.6+ 可从当前连接的本机或远端服务器加载已安装的 GUI 插件；需要跨项目使用时安装到全局配置，仅针对活动项目使用时也可写入项目配置。
-- 需要在远端服务器上运行时（如 ACP agent），也要在对应服务器上安装。
-- 固定版本时把 `@latest` 换成精确版本号。
-
-### 一键安装全部插件（从 Git 源码）
-
-[`install-plugins.sh`](./scripts/install-plugins.sh)（macOS / Linux）和 [`install-plugins.ps1`](./scripts/install-plugins.ps1)（Windows）会把仓库克隆到 OpenCode 配置目录，安装依赖并构建，然后把 `packages/` 下的每个插件链接到全局插件目录。重复执行会拉取指定分支的最新代码并重新构建。
-
-需要 Git、Node.js `>=22.12.0` 与 pnpm 11（可用 Corepack）。脚本管理的源码目录会被强制更新到远程内容，不要在其中保存本地修改；已存在的同名插件目录会先备份到 `<插件目录上级>/plugin-backups/` 再替换为链接。
-
-先克隆仓库并进入目录，然后运行脚本：
-
-```bash
-git clone https://github.com/saltfishpr/opencode-plugins.git
-cd opencode-plugins
-./scripts/install-plugins.sh
-```
-
-Windows 使用 PowerShell 7：
-
-```powershell
-pwsh -ExecutionPolicy Bypass -File .\scripts\install-plugins.ps1
-```
-
-Windows 上通过目录联接（junction）链接插件，不需要开发者模式或管理员权限。PowerShell 版本使用 `-Repo`、`-Ref`、`-Dir`、`-PluginDir` 对应下表中的参数。
-
-常用参数：
-
-| 参数                      | 说明                  | 默认值                                               |
-| ------------------------- | --------------------- | ---------------------------------------------------- |
-| `-r, --repo <url>`        | 仓库地址              | `https://github.com/saltfishpr/opencode-plugins.git` |
-| `-b, --ref <ref>`         | 分支、标签或提交      | `master`                                             |
-| `-d, --dir <path>`        | 源码目录              | `~/.config/opencode/plugin-sources/opencode-plugins` |
-| `-p, --plugin-dir <path>` | OpenCode 全局插件目录 | `~/.config/opencode/plugins`                         |
-
-对应的环境变量为 `OPENCODE_PLUGINS_REPO`、`OPENCODE_PLUGINS_REF`、`OPENCODE_PLUGINS_SOURCE`、`OPENCODE_PLUGIN_DIR`，以及 `OPENCODE_CONFIG_DIR`。
-
-安装完成后，如果 OpenCode 正在运行，请重启服务，或在 **Settings › Extensions › Plugins** 中重新加载。
+安装完成后，如 OpenCode 正在运行，请重启服务或在 **Settings › Extensions › Plugins** 中重新加载。Desktop 2.6.6+ 可从本机或远端服务器加载已安装的 GUI 插件；需要在远端服务器上运行的插件（如 ACP Agent）也要安装到对应服务器上。
 
 ## 开发
 

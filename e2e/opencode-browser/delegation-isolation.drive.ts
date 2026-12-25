@@ -1,47 +1,11 @@
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { Effect, Stream } from "effect";
 import { gui, Llm, llm, OpenCodeDriver } from "opencode-drive";
 
-function findRepoRoot(): string {
-  if (process.env.OPENCODE_PLUGINS_REPO) {
-    return resolve(process.env.OPENCODE_PLUGINS_REPO);
-  }
-  const cwd = process.cwd();
-  if (existsSync(resolve(cwd, "packages/opencode-browser/package.json"))) {
-    return cwd;
-  }
-  const parent = resolve(cwd, "..");
-  if (existsSync(resolve(parent, "packages/opencode-browser/package.json"))) {
-    return parent;
-  }
-  throw new Error(`Could not locate opencode-plugins repository root from cwd=${cwd}`);
-}
-
-const REPO_ROOT = findRepoRoot();
-const DESKTOP_BIN = process.env.OPENCODE_DESKTOP_BIN ?? "/Applications/OpenCode.app/Contents/MacOS/OpenCode";
-const CLI_BIN = process.env.OPENCODE_CLI_BIN ?? "/Applications/OpenCode.app/Contents/Resources/opencode-cli";
-
-/**
- * Creates a minimal local plugin wrapper exporting only `.` (without `./gui-experimental`)
- * so headless Rune Desktop does not block boot on an interactive third-party GUI capability modal.
- */
-function makeServerOnlyShim(name: string, realEntryPath: string): string {
-  const dir = join(tmpdir(), "opencode-browser-e2e-shims", name);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "package.json"),
-    `${JSON.stringify({ name: `e2e-shim-${name}`, version: "0.0.0", type: "module", exports: { ".": "./index.ts" } }, null, 2)}\n`,
-  );
-  writeFileSync(
-    join(dir, "index.ts"),
-    `export { default } from ${JSON.stringify(pathToFileURL(realEntryPath).href)};\n`,
-  );
-  return dir;
-}
+import { assert, CLI_BIN, DESKTOP_BIN, makeServerOnlyShim, REPO_ROOT } from "../helpers.js";
 
 const BROWSER_PLUGIN = resolve(REPO_ROOT, "packages/opencode-browser");
 const PSTACK_PLUGIN = makeServerOnlyShim(
@@ -49,7 +13,7 @@ const PSTACK_PLUGIN = makeServerOnlyShim(
   resolve(REPO_ROOT, "packages/opencode-pstack/src/index.ts"),
 );
 const ACP_PLUGIN = makeServerOnlyShim("opencode-acp", resolve(REPO_ROOT, "packages/opencode-acp/src/index.ts"));
-const MOCK_ACP_AGENT = resolve(REPO_ROOT, "e2e/mock-acp-agent.mjs");
+const MOCK_ACP_AGENT = resolve(REPO_ROOT, "e2e/opencode-browser/mock-acp-agent.mjs");
 
 function parseLeadingJsonObject(text: string): Record<string, unknown> | undefined {
   const start = text.indexOf("{");
@@ -79,12 +43,6 @@ function parseLeadingJsonObject(text: string): Record<string, unknown> | undefin
     }
   }
   return undefined;
-}
-
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition) {
-    throw new Error(`E2E assertion failed: ${message}`);
-  }
 }
 
 function startFixtureServer() {
@@ -366,7 +324,7 @@ return {
               acpReport = JSON.parse(acpMatch[1]!.replaceAll('\\"', '"'));
               if (typeof acpReport?.acpTabID === "string") acpTabID = acpReport.acpTabID;
             } catch {
-              // Parsed cleanly via session messages below as fallback
+              // Fallback parses the report from session messages below.
             }
           }
 
@@ -428,7 +386,7 @@ return {
             return Stream.make(Llm.text("TURN1_WAIT_FOR_ACP"));
           }
 
-          // Turn 2: triggered ONLY when ACP finishes its task (NOT when tabs were opened!)
+          // Turn 2 starts only after ACP finishes, not when tabs are opened.
           if (rootStep === 5) {
             rootTurnCount += 1;
             return Stream.make(
@@ -613,13 +571,13 @@ return { tabs: listed.tabs.map((t) => ({ id: t.id, url: t.url, title: t.title })
           "ACP agent must be blocked from operating native Subagent A's tab",
         );
 
-        // Verify Requirement 2 (Parent visibility: Root sees ALL 3 tabs!)
+        // Root sees all subagent tabs.
         assert(
           rootVisibleTabs.includes(tabA) && rootVisibleTabs.includes(tabB2) && rootVisibleTabs.includes(acpTabID),
           `Root must see all subagent tabs (${tabA}, ${tabB2}, ${acpTabID}), saw: ${JSON.stringify(rootVisibleTabs)}`,
         );
 
-        // Verify Requirement 3 (Silent parent notification via instruction entry, zero extra turns)
+        // Root receives the subagent-tabs notice without an extra turn.
         const instructions = yield* opencode.session.instructions.entry.list({ sessionID: asSessionID(rootSessionID) });
         const noticeEntry = instructions.find((e) => e.key === "opencode-browser.subagent-tabs");
         assert(

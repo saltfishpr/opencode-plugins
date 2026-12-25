@@ -30,3 +30,10 @@ Desktop GUI 运行在 Rust/Rune 宿主与 Psychoscript CommonJS 运行时（非 
 - **共享组件**：按服务器生效的设置页复用 `shared/gui` 的选服组件与 store。
 - **跨包 RPC**：插件间运行时调用只通过 `@saltfishpr/opencode-*/rpc` 导出的 plugin RPC 定义，不导入其他插件的内部模块；可选插件不可用时按 RPC 不可用降级。
 - **生成产物**：`gui/init.js` 由 `scripts/build-gui.mjs` 从 `gui/init.ts` 生成，`gui/plugin.toml` 的版本随构建从 `package.json` 同步；不要手改生成产物或单独修改版本。
+
+## 实机测试（opencode-drive）
+
+`e2e/` 独立于 pnpm workspace，用 Bun 运行 `opencode-drive`（避免与根仓库 Effect 版本冲突）。
+
+- 纯逻辑留在各包单测；只有依赖真实宿主或 GUI 渲染的核心链路才在 `e2e/<plugin>/<scenario>.drive.ts` 保留常驻用例。临时验收跑一次性脚本，多插件 GUI 冒烟合并挂载。
+- 测试 Desktop GUI 插件用 `e2e/helpers.ts` 的 `makeServerOnlyShim` 和 `guiWithPlugins`（避开三方权限弹窗）；`opencode-drive run` 会打包到临时目录执行，路径用 `REPO_ROOT`，不用 `import.meta.dir`。

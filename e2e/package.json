@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check:browser": "opencode-drive check ./browser.drive.ts",
-    "e2e:browser": "opencode-drive run ./browser.drive.ts",
-    "e2e:browser:replay": "opencode-drive run ./browser.drive.ts --export replay,video"
+    "check": "bun ./run.ts check",
+    "run": "bun ./run.ts run",
+    "replay": "bun ./run.ts replay"
   },
   "dependencies": {
     "effect": "4.0.1",

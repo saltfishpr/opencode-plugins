@@ -1,5 +1,13 @@
 # @saltfishpr/opencode-navigation-rail
 
+## 0.2.1
+
+### Patch Changes
+
+- e02e001: Hide the navigation rail while the inline Settings page is open, matching its behavior for modal dialogs.
+- 5a6e43a: Fix the lingering long hover tick after the pointer leaves the navigation rail by right-anchoring ticks with `justify` instead of conditionally adding a spacer child.
+- e9422b8: Upgrade to OpenCode SDK 2.6.6 and plugin contract 1.22 (Desktop >= 2.6.6), narrow GUI RPC capabilities to `server-rpc`, reuse built-in icons, add typed RPC/event generics, update project-session branch caches from `vcs.branch.updated`, and replace hand-drawn UI elements with native host controls and route APIs.
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @saltfishpr/opencode-deepseek-websearch
 
+## 0.1.4
+
+### Patch Changes
+
+- e9422b8: Upgrade to OpenCode SDK 2.6.6 and plugin contract 1.22 (Desktop >= 2.6.6), narrow GUI RPC capabilities to `server-rpc`, reuse built-in icons, add typed RPC/event generics, update project-session branch caches from `vcs.branch.updated`, and replace hand-drawn UI elements with native host controls and route APIs.
+
 ## 0.1.3
 
 ### Patch Changes

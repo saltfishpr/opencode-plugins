@@ -1,6 +1,6 @@
 {
   "name": "@saltfishpr/opencode-mailbox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Standalone OpenCode plugin providing optional agent mailboxes for native subagents and ACP tasks.",
   "license": "MIT",

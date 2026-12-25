@@ -1,5 +1,12 @@
 # @saltfishpr/opencode-project-sessions
 
+## 0.2.1
+
+### Patch Changes
+
+- baf3d7a: Keep project worktrees when permanently deleting a project; only delete the project's sessions and leave the project directory, worktrees, Git branches, and project metadata untouched.
+- e9422b8: Upgrade to OpenCode SDK 2.6.6 and plugin contract 1.22 (Desktop >= 2.6.6), narrow GUI RPC capabilities to `server-rpc`, reuse built-in icons, add typed RPC/event generics, update project-session branch caches from `vcs.branch.updated`, and replace hand-drawn UI elements with native host controls and route APIs.
+
 ## 0.2.0
 
 ### Minor Changes

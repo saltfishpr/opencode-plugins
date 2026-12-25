@@ -1,7 +1,7 @@
 import { Error as ToolError, type Info as ToolInfo } from "@opencode/plugin/promise/tool";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { setupPluginHarness } from "./helpers.js";
+import { setupPluginHarness } from "./plugin-harness.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 

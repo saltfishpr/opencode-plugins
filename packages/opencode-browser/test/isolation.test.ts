@@ -5,7 +5,7 @@ import { Error as ToolError } from "@opencode/plugin/promise/tool";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { BrowserReserveOutput } from "../src/rpc.js";
-import { setupPluginHarness } from "./helpers.js";
+import { setupPluginHarness } from "./plugin-harness.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 const tempDirs: string[] = [];

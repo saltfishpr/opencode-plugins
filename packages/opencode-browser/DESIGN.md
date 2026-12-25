@@ -86,7 +86,7 @@ flowchart TB
 | `src/service.ts`  | 核心业务层：管理各 Location 的原始浏览器工具映射、会话谱系解析、根会话附着检测、标签页隔离与过滤、文件权限校验、导出放行、截图并发限流与 trace 冲突保护。 |
 | `src/store.ts`    | 两层状态管理：基于 `ctx.storage` 持久化标签页归属记录（含按根会话懒加载与实时对账），基于内存维护 ACP Bearer token 哈希表。                               |
 | `src/notifier.ts` | 父会话及祖先会话静默通知：按会话串行化写入 `opencode-browser.subagent-tabs` 全量累计快照，空态自动移除，分叉时清理。                                      |
-| `src/mcp.ts`      | 面向外部 ACP agent 的懒启动本地 HTTP JSON-RPC 2.0 MCP 服务，负责鉴权、跨源拦截、请求体限制、多模态图片块转换与断连取消传播。                              |
+| `src/mcp.ts`      | 面向外部 ACP agent 的本地 HTTP MCP 服务，负责鉴权、跨源拦截、请求体限制、浏览器使用指南适配、多模态图片块转换与断连取消传播。                             |
 | `src/schema.ts`   | 从宿主共享的 `effect` 运行时加载 `Schema`，将 Effect 4.1 Schema 规范化为标准 MCP JSON Schema，并对 ACP 入参做解码校验。                                   |
 | `src/rpc.ts`      | 导出 `./rpc` 协议定义 `BrowserRpc`，供 `@saltfishpr/opencode-acp` 按需调用。                                                                              |
 
@@ -146,8 +146,9 @@ sequenceDiagram
 - 预留采用两阶段状态机：`pending` 状态下允许 `initialize`、`ping` 和 `tools/list`，调用 `tools/call` 返回 `browser_not_ready`；`activateDelegation` 切为 `active` 后才放行工具调用；`releaseDelegation` 立即吊销 token。
 - 身份仅由 Bearer token 对应的 `acp:<taskId>` 决定，忽略外部进程传入的任何 `_meta`。任务重启后恢复会话时，重新预留会签发新 token 但复用相同的 `taskId`，从而延续此前打开标签页的归属权。
 
-工具清单与结果转换：
+初始化说明、工具清单与结果转换：
 
+- 每次 `initialize` 时，`BrowserService` 通过 token 所属 Location 的 `ctx.skill.list()` 读取 `browser` skill。MCP 层把 Code Mode 的工具发现方式改为 `tools/list`，把工具引用改为 MCP 名称（如 `tools.browser.tabs.open` 改为 `tabs_open`），将正文附在 `initialize` 响应的 `instructions` 中。skill 缺失、正文为空或读取失败时只返回原有的简短安全说明。是否将 `instructions` 传给模型取决于 ACP 客户端。
 - `tools/list` 从对应 Location 的原始 `opencode.browser` 工具动态生成，去掉 `browser_` 前缀（共 41 个工具）。Schema 通过宿主共享的 `effect` 模块转换：执行 `toJsonSchemaDocument`、展平可合并的 `allOf`、内联本地 `$ref`、清理已全部内联的 `$defs`、移除 `Schema.StructWithRest` 产生的 `propertyNames`，并为空结构体补齐 `properties: {}`。
 - 仅对 14 个纯读工具设置 `annotations: { readOnlyHint: true }`：`tabs_list`、`frames`、`snapshot`、`find`、`console`、`network_list`、`network_get`、`files_list`、`trace_analyze`、`cpu_analyze`、`heap_summary`、`heap_query`、`heap_object`、`heap_compare`。
 - `tools/call` 先用原始 Effect Schema 解码入参，执行后同时返回 `structuredContent` 与 `content`，并将 `ToolResult.content` 中的 `image/*` data URI 转为标准 MCP `{ type: "image", data, mimeType }` 块。

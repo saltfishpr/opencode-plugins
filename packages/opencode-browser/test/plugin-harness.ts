@@ -38,6 +38,7 @@ export interface MockHarnessOptions {
   readonly sharedStorage?: Map<string, unknown>;
   readonly initialSessions?: readonly MockSession[];
   readonly initialTabs?: readonly MockBrowserTab[];
+  readonly skills?: ReadonlyArray<{ id: string; content: string }>;
   readonly connected?: boolean;
   readonly extraTools?: ReadonlyArray<ToolInfo & { readonly id: string }>;
   readonly onScreenshot?: (input: Record<string, unknown>, toolCtx: ToolContext) => Promise<ToolResult>;
@@ -309,6 +310,7 @@ export async function setupPluginHarness(options: MockHarnessOptions = {}) {
       project: { id: "proj_1", directory: projectDirectory },
     },
     storage,
+    skill: { list: async () => ({ data: options.skills ?? [] }) },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => {
         const s = sessions.get(sessionID);

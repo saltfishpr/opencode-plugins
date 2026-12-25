@@ -842,6 +842,20 @@ export class BrowserService implements BrowserMcpService {
     return this.store.lookupToken(token)?.state ?? null;
   }
 
+  async getBrowserSkill(token: string): Promise<string | undefined> {
+    const entry = this.store.lookupToken(token);
+    if (entry === null) return undefined;
+    const loc = this.locations.get(entry.delegation.locationCtx);
+    if (loc === undefined) return undefined;
+
+    try {
+      const { data } = await loc.ctx.skill.list();
+      return data.find((skill) => skill.id === "browser")?.content.trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async listMcpTools(token: string): Promise<readonly McpToolDescriptor[]> {
     const entry = this.store.lookupToken(token);
     if (entry === null) {

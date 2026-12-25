@@ -17,6 +17,7 @@ export interface McpToolDescriptor {
 
 export interface BrowserMcpService {
   tokenState(token: string): AcpReservationState | null;
+  getBrowserSkill(token: string): Promise<string | undefined>;
   listMcpTools(token: string): Promise<readonly McpToolDescriptor[]>;
   executeForAcp(token: string, mcpToolName: string, rawArgs: unknown, signal: AbortSignal): Promise<ToolResult>;
 }
@@ -33,6 +34,41 @@ export class UnknownBrowserMcpToolError extends Error {
     this.name = "UnknownBrowserMcpToolError";
     this.toolName = toolName;
   }
+}
+
+export function formatServerInstructions(skillContent?: string): string {
+  const body = skillContent?.trim();
+  if (!body) return SERVER_INSTRUCTIONS;
+
+  const toolNames = new Map<string, string>();
+  const adapted = body
+    .replace(/from code mode as `?tools\.browser\.\*`?/gi, "through this MCP server")
+    .replace(/`?tools\.browser\.\*`?/g, "the browser MCP tools")
+    .replace(/search\(\s*\{\s*namespace:\s*["']browser["']\s*\}\s*\)/g, "tools/list")
+    .replace(/code mode has no timers\.\s*/gi, "")
+    .replace(/;\s*code mode has no timers;/gi, ";")
+    .replace(/in one code-mode call/gi, "in sequence")
+    .replaceAll(
+      "shows itself: the browser opens if it is closed and the new tab is selected. Pass `focus: false` only when the user asked for the tab to stay in the background.",
+      "shows itself: the browser opens if it is closed and the new tab opens in the background by default. Pass `focus: true` when the user wants the tab selected.",
+    )
+    .replaceAll(
+      "and becomes the selected tab: pass focus: false only when the user asked for it to stay in the background.",
+      "and its new tab stays in the background by default: pass focus: true when the user wants the tab selected.",
+    )
+    .replace(/\btools\.browser\.(\w+(?:\.\w+)*)/g, (_, path: string) => {
+      const name = path.replaceAll(".", "_");
+      toolNames.set(path, name);
+      return name;
+    })
+    // The host also uses shorthand such as `tabs.open` in recipes. Leave unrelated paths like `tab.id` alone.
+    .replace(/\b(?:browser\.)?(\w+(?:\.\w+)+)\b/g, (ref, path: string) => toolNames.get(path) ?? ref);
+
+  return [
+    SERVER_INSTRUCTIONS,
+    "For ACP, read the examples as individual MCP tool calls. Tabs open in the background by default. Local previews are limited to workspace HTML files, and uploads must stay inside the workspace.",
+    adapted,
+  ].join("\n\n");
 }
 
 function jsonResponse(res: ServerResponse, status: number, value: unknown): void {
@@ -134,7 +170,7 @@ async function handleRpc(
       protocolVersion,
       capabilities: { tools: {} },
       serverInfo: { name: "opencode-browser", version: "0.1.0" },
-      instructions: SERVER_INSTRUCTIONS,
+      instructions: formatServerInstructions(await service.getBrowserSkill(token)),
     });
   }
   if (method === "ping") {

@@ -1,5 +1,17 @@
 # @saltfishpr/opencode-acp
 
+## 0.3.1
+
+### Patch Changes
+
+- 4c26f52: Keep password-masked environment variable value inputs from sharing pooled host editors with launch arguments and environment variable names, so reopening the agent edit dialog no longer renders those plain fields as masked dots.
+- 945e8d4: Simplify the ACP task timeline by removing the red failure card for failed tool calls and rendering command tools with a single-line header and a native-style expandable Shell card with command and output copy buttons.
+- e9422b8: Upgrade to OpenCode SDK 2.6.6 and plugin contract 1.22 (Desktop >= 2.6.6), narrow GUI RPC capabilities to `server-rpc`, reuse built-in icons, add typed RPC/event generics, update project-session branch caches from `vcs.branch.updated`, and replace hand-drawn UI elements with native host controls and route APIs.
+- Updated dependencies [179c1a1]
+- Updated dependencies [179c1a1]
+  - @saltfishpr/opencode-browser@0.2.0
+  - @saltfishpr/opencode-mailbox@0.2.0
+
 ## 0.3.0
 
 ### Minor Changes

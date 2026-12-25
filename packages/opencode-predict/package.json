@@ -1,6 +1,6 @@
 {
   "name": "@saltfishpr/opencode-predict",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Predict the user's next message in the OpenCode Desktop composer.",
   "license": "MIT",

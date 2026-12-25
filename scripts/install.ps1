@@ -156,7 +156,7 @@ function Split-PluginArgs {
       }
     }
   }
-  return ,$result
+  return $result
 }
 
 function Resolve-OpencodeBin {

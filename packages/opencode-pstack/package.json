@@ -1,10 +1,13 @@
 {
   "name": "@saltfishpr/opencode-pstack",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Native OpenCode plugin for pstack and cursor-team-kit: 78 engineering workflow and principle skills, Poteto and team-kit agents, cross-provider multi-model delegation, and Desktop settings.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/saltfishpr/opencode-plugins.git",

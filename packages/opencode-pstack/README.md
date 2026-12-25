@@ -12,12 +12,12 @@
 
 ## 安装
 
-> 当前 `@saltfishpr/opencode-pstack` 为仓库内私有插件（`private: true`），暂未发布到 npm，请通过源码构建并在本地安装。
-
 前置条件：
 
 - OpenCode：最低 2.5.0（CLI / TUI 可运行核心 Server 能力）；Desktop `Settings › pstack` 配置页需 OpenCode Desktop `>= 2.6.6`。
-- 源码构建需要 Git、Node.js `>=22.12.0` 与 pnpm 11（可用 Corepack）。
+- 源码安装需要 Git、Node.js `>=22.12.0` 与 pnpm 11（可用 Corepack）。
+
+当前尚未发布到 npm，需从源码安装：
 
 若尚未克隆仓库，先执行 `git clone https://github.com/saltfishpr/opencode-plugins.git && cd opencode-plugins`，再构建本插件：
 

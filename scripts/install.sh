@@ -96,7 +96,7 @@ git 模式选项:
   $SCRIPT_NAME                                    # 从 npm 安装全部已发布插件
   $SCRIPT_NAME opencode-tokenspeed opencode-acp   # 从 npm 安装指定插件
   $SCRIPT_NAME --tag 0.2.0 opencode-tokenspeed    # 从 npm 安装指定版本
-  $SCRIPT_NAME --from git                         # 从 Git 源码安装全部插件（含私有/未发版）
+  $SCRIPT_NAME --from git                         # 从 Git 源码安装全部插件（含尚未发版的插件）
   $SCRIPT_NAME --ref master opencode-pstack       # 自动使用 git 模式安装指定分支的指定插件
 
 git 模式的所有插件共享同一个托管源码目录，会被强制更新到远程内容，请不要在其中
@@ -112,7 +112,7 @@ list_plugins() {
     echo "  $SCOPE/$pkg"
   done
   echo
-  echo "未发布到 npm 的包或私有包（如 opencode-pstack）请使用 --from git 安装。"
+  echo "未发布到 npm 的包请使用 --from git 安装。"
   echo "使用 --from git 时默认安装仓库 packages/ 下的全部插件。"
 }
 
@@ -206,10 +206,6 @@ normalize_npm_spec() {
       ;;
   esac
 
-  if [ "$full_name" = "$SCOPE/opencode-pstack" ]; then
-    die "opencode-pstack 为私有包，未发布到 npm，请使用 --from git 从源码安装"
-  fi
-
   if [ -z "$version_part" ]; then
     version_part="$NPM_TAG"
   fi
@@ -273,7 +269,7 @@ install_from_npm() {
   echo
   echo "完成: 已通过 $opencode_bin 安装 $total 个插件。"
   if [ "$explicit" -eq 0 ]; then
-    echo "提示: 未发布到 npm 的包及私有包（如 opencode-pstack）可通过 --from git 从源码安装。"
+    echo "提示: 未发布到 npm 的包可通过 --from git 从源码安装。"
   fi
   if [ "${#conflicts[@]}" -gt 0 ]; then
     echo

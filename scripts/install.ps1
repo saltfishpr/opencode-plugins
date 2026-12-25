@@ -104,7 +104,7 @@ git 模式选项:
   .\$scriptName                                   # 从 npm 安装全部已发布插件
   .\$scriptName opencode-tokenspeed opencode-acp  # 从 npm 安装指定插件
   .\$scriptName -Tag 0.2.0 opencode-tokenspeed    # 从 npm 安装指定版本
-  .\$scriptName -From git                         # 从 Git 源码安装全部插件（含私有/未发版）
+  .\$scriptName -From git                         # 从 Git 源码安装全部插件（含尚未发版的插件）
   .\$scriptName -Ref master opencode-pstack       # 自动使用 git 模式安装指定分支的指定插件
 
 git 模式的所有插件共享同一个托管源码目录，会被强制更新到远程内容，请不要在其中
@@ -119,7 +119,7 @@ function Show-PluginList {
     Write-Host "  $Scope/$pkg"
   }
   Write-Host ''
-  Write-Host '未发布到 npm 的包或私有包（如 opencode-pstack）请使用 -From git 安装。'
+  Write-Host '未发布到 npm 的包请使用 -From git 安装。'
   Write-Host '使用 -From git 时默认安装仓库 packages/ 下的全部插件。'
 }
 
@@ -256,10 +256,6 @@ function Resolve-NpmSpec {
     $fullName = "$Scope/$pkgName"
   }
 
-  if ($fullName -ceq "$Scope/opencode-pstack") {
-    throw 'opencode-pstack 为私有包，未发布到 npm，请使用 -From git 从源码安装'
-  }
-
   if ([string]::IsNullOrEmpty($versionPart)) {
     $versionPart = $DefaultTag
   }
@@ -327,7 +323,7 @@ function Install-FromNpm {
   Write-Host ''
   Write-Host "完成: 已通过 $opencodeBin 安装 $total 个插件。"
   if (-not $explicit) {
-    Write-Host '提示: 未发布到 npm 的包及私有包（如 opencode-pstack）可通过 -From git 从源码安装。'
+    Write-Host '提示: 未发布到 npm 的包可通过 -From git 从源码安装。'
   }
   if ($conflicts.Count -gt 0) {
     Write-Host ''

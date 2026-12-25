@@ -4,25 +4,25 @@
 
 ## 插件列表
 
-| 包名                                                                                | 功能                                                                                                                                       | 端            |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
-| [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把任务异步委派给外部 ACP Agent，在 Desktop 查看实时任务时间线并处理权限审批                                                                | Desktop       |
-| [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话右侧悬浮轮次导航轨，支持悬停预览与点击快速跳转                                                                                         | Desktop       |
-| [`@saltfishpr/opencode-predict`](./packages/opencode-predict)                       | 根据最近的对话在输入框中提示下一条消息，按 `Tab` 填入草稿                                                                                  | Desktop       |
-| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话，支持隐藏、恢复和永久删除项目                                                           | Desktop       |
-| [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                                                                                | Desktop       |
-| [`@saltfishpr/opencode-tokenspeed`](./packages/opencode-tokenspeed)                 | 实时显示 LLM 输出速度与首 token 延迟（TTFT）                                                                                               | Desktop / TUI |
-| [`@saltfishpr/opencode-openui`](./packages/opencode-openui)                         | 在回复中查看图表、编辑表单和表格，按当前值试算；通过卡片按钮插入消息草稿或确认打开外链                                                     | Desktop       |
-| [`@saltfishpr/opencode-deepseek-websearch`](./packages/opencode-deepseek-websearch) | 为 DeepSeek 对话注入官方联网工具，并为其他模型提供 `websearch` 服务                                                                        | CLI / Desktop |
-| [`@saltfishpr/opencode-pstack`](./packages/opencode-pstack)                         | 把 Cursor 的 `pstack` 与 `cursor-team-kit` 工作流移植为 OpenCode 插件，支持多模型委派与 Desktop 配置页（私有包，暂未发布 npm，仅源码安装） | CLI / Desktop |
-| [`@saltfishpr/opencode-mailbox`](./packages/opencode-mailbox)                       | 为原生 subagent 和 ACP 任务提供委派时可选的 Agent 邮箱，支持本地持久化与本地 HTTP MCP 端点                                                 | CLI / Desktop |
-| [`@saltfishpr/opencode-browser`](./packages/opencode-browser)                       | 让原生子会话和 ACP 任务操作各自打开的 Desktop Browser 标签，新标签通知不会唤醒父会话                                                       | Desktop       |
+| 包名                                                                                | 功能                                                                                                   | 端            |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------- |
+| [`@saltfishpr/opencode-acp`](./packages/opencode-acp)                               | 把任务异步委派给外部 ACP Agent，在 Desktop 查看实时任务时间线并处理权限审批                            | Desktop       |
+| [`@saltfishpr/opencode-navigation-rail`](./packages/opencode-navigation-rail)       | 会话右侧悬浮轮次导航轨，支持悬停预览与点击快速跳转                                                     | Desktop       |
+| [`@saltfishpr/opencode-predict`](./packages/opencode-predict)                       | 根据最近的对话在输入框中提示下一条消息，按 `Tab` 填入草稿                                              | Desktop       |
+| [`@saltfishpr/opencode-project-sessions`](./packages/opencode-project-sessions)     | 按项目分组浏览、搜索和切换本机与远程服务器上的会话，支持隐藏、恢复和永久删除项目                       | Desktop       |
+| [`@saltfishpr/opencode-quota-monitor`](./packages/opencode-quota-monitor)           | 在 Performance Meter 旁显示 provider 订阅剩余额度或账户余额                                            | Desktop       |
+| [`@saltfishpr/opencode-tokenspeed`](./packages/opencode-tokenspeed)                 | 实时显示 LLM 输出速度与首 token 延迟（TTFT）                                                           | Desktop / TUI |
+| [`@saltfishpr/opencode-openui`](./packages/opencode-openui)                         | 在回复中查看图表、编辑表单和表格，按当前值试算；通过卡片按钮插入消息草稿或确认打开外链                 | Desktop       |
+| [`@saltfishpr/opencode-deepseek-websearch`](./packages/opencode-deepseek-websearch) | 为 DeepSeek 对话注入官方联网工具，并为其他模型提供 `websearch` 服务                                    | CLI / Desktop |
+| [`@saltfishpr/opencode-pstack`](./packages/opencode-pstack)                         | 把 Cursor 的 `pstack` 与 `cursor-team-kit` 工作流移植为 OpenCode 插件，支持多模型委派与 Desktop 配置页 | CLI / Desktop |
+| [`@saltfishpr/opencode-mailbox`](./packages/opencode-mailbox)                       | 为原生 subagent 和 ACP 任务提供委派时可选的 Agent 邮箱，支持本地持久化与本地 HTTP MCP 端点             | CLI / Desktop |
+| [`@saltfishpr/opencode-browser`](./packages/opencode-browser)                       | 让原生子会话和 ACP 任务操作各自打开的 Desktop Browser 标签，新标签通知不会唤醒父会话                   | Desktop       |
 
 ## 安装
 
 ### 一键安装
 
-默认从 npm 安装全部已发布插件；需要尚未发布的包或私有包 `opencode-pstack` 时，加 `--from git` 从源码安装。支持在命令末尾追加插件名只装部分插件（可省略 `@saltfishpr/` 前缀）。
+默认从 npm 安装全部已发布插件；需要尚未发布的包时，加 `--from git` 从源码安装。支持在命令末尾追加插件名只装部分插件（可省略 `@saltfishpr/` 前缀）。
 
 macOS / Linux（[`install.sh`](./scripts/install.sh)）：
 
@@ -83,7 +83,7 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 
 ## 开发
 
-本仓库是 pnpm monorepo。公开插件通过 Changesets 独立发布到 npm（`@saltfishpr/*`）；`opencode-pstack` 为私有包，仅从源码安装。文档规范见 [docs/documentation-guide.md](./docs/documentation-guide.md)。
+本仓库是 pnpm monorepo。公开插件通过 Changesets 独立发布到 npm（`@saltfishpr/*`）；`@saltfishpr/opencode-shared-gui` 为内部共享包，不单独发布。文档规范见 [docs/documentation-guide.md](./docs/documentation-guide.md)。
 
 前置条件：
 

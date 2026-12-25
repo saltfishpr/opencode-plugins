@@ -2,7 +2,7 @@
 
 ## 背景与目标
 
-上游 pstack 和 `cursor-team-kit` 的工作流使用 Cursor 的工具名、模型名和会话记录路径。这个私有包随仓库提供，不发布到 npm。加载到 OpenCode Server 后，工作流使用目标服务器的模型、权限和会话，不需要运行 Cursor。
+上游 pstack 和 `cursor-team-kit` 的工作流使用 Cursor 的工具名、模型名和会话记录路径。加载到 OpenCode Server 后，工作流使用目标服务器的模型、权限和会话，不需要运行 Cursor。
 
 1. 用户可以在原有会话里按需调用工作流，也可以让 Poteto 模式持续生效。没有使用 pstack 的会话不附加 pstack 的运行时提示词。
 2. 父会话可以按角色把任务交给不同 Provider 的子会话，在前台等待或在后台接收结果。如果目标服务器未加载 `opencode-mailbox`，pstack 忽略 `mailbox: true`，返回警告并继续无邮箱委派。

@@ -5,7 +5,7 @@
 上游 pstack 和 `cursor-team-kit` 的工作流使用 Cursor 的工具名、模型名和会话记录路径。这个私有包随仓库提供，不发布到 npm。加载到 OpenCode Server 后，工作流使用目标服务器的模型、权限和会话，不需要运行 Cursor。
 
 1. 用户可以在原有会话里按需调用工作流，也可以让 Poteto 模式持续生效。没有使用 pstack 的会话不附加 pstack 的运行时提示词。
-2. 父会话可以按角色把任务交给不同 Provider 的子会话，在前台等待或在后台接收结果。普通委派不依赖邮箱；显式要求邮箱时，如果目标服务器未加载 `opencode-mailbox`，委派报错，不会改为无邮箱运行。
+2. 父会话可以按角色把任务交给不同 Provider 的子会话，在前台等待或在后台接收结果。如果目标服务器未加载 `opencode-mailbox`，pstack 忽略 `mailbox: true`，返回警告并继续无邮箱委派。
 3. CLI 和 TUI 会话可以使用 Server 上的工作流和配置工具。Desktop 另提供按服务器生效的设置页；如果所选服务器没有加载 pstack，页面显示服务不可用，不会把配置写到另一台服务器。
 
 ## 宿主约束与前置事实
@@ -103,7 +103,7 @@ sequenceDiagram
   end
 ```
 
-预留失败会阻止任务 prompt 发出。预留后启动失败时，pstack 尝试释放预留并报告错误；mailbox 只释放仍处于 `pending` 的地址。已经激活的地址、创建的会话及 worktree 不随这次失败一并回滚。
+只有预留时的 `rpc.unavailable` 会让委派改为无邮箱运行。其他预留错误或激活失败都会阻止任务 prompt 发出。预留后启动失败时，pstack 尝试释放预留并报告错误；mailbox 只释放仍处于 `pending` 的地址。已经激活的地址、创建的会话及 worktree 不随这次失败一并回滚。
 
 ### 会话记录的可见范围
 

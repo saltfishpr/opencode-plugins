@@ -119,6 +119,7 @@ export class DelegateManager {
     const files = this.buildFileAttachments(input.files, baseDir);
 
     let mailboxReservation: MailboxReservation | undefined;
+    let warning = resolvedModel.warning;
     if (input.mailbox === true) {
       try {
         mailboxReservation = await this.ctx.rpc(MailboxRpc).reserveDelegation({
@@ -130,7 +131,12 @@ export class DelegateManager {
             : { alias: targetAgent }),
         });
       } catch (error) {
-        throw new Error(`opencode-mailbox is unavailable: ${formatRpcError(error)}`);
+        if (!isRpcUnavailableError(error)) {
+          throw new Error(`opencode-mailbox is unavailable: ${formatRpcError(error)}`);
+        }
+        const mailboxWarning = "opencode-mailbox is not loaded; delegated without mailbox.";
+        logWarn(mailboxWarning);
+        warning = warning === undefined ? mailboxWarning : `${warning} ${mailboxWarning}`;
       }
     }
 
@@ -225,7 +231,7 @@ export class DelegateManager {
             }
           : {}),
         status: "running",
-        ...(resolvedModel.warning !== undefined ? { warning: resolvedModel.warning } : {}),
+        ...(warning !== undefined ? { warning } : {}),
       };
     }
 
@@ -249,7 +255,7 @@ export class DelegateManager {
         : {}),
       status: completion.status,
       output: completion.output,
-      ...(resolvedModel.warning !== undefined ? { warning: resolvedModel.warning } : {}),
+      ...(warning !== undefined ? { warning } : {}),
     };
   }
 
@@ -579,6 +585,12 @@ function truncateText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const omitted = text.length - maxChars;
   return `${text.slice(0, maxChars)}\n\n[truncated ${omitted} characters]`;
+}
+
+function isRpcUnavailableError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const record = error as Record<string, unknown>;
+  return record.type === "rpc.unavailable" || isRpcUnavailableError(record.cause);
 }
 
 function formatRpcError(error: unknown): string {

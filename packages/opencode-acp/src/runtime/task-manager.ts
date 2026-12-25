@@ -68,6 +68,7 @@ export interface DelegateResult {
   readonly task: TaskSummary;
   readonly isFollowUp: boolean;
   readonly steered: boolean;
+  readonly warning?: string;
 }
 
 type StopReasonKind = "none" | "manual" | "moved" | "session_deleted" | "disposed";
@@ -498,9 +499,6 @@ export class TaskManager {
           `ACP task "${taskId}" is currently stopping. Wait for it to finish stopping before sending a follow-up.`,
         );
       }
-      if (input.mailbox === true && existingTask?.mailboxReservation === undefined) {
-        throw new Error("Mailbox can only be enabled when starting a new ACP task.");
-      }
 
       const requestedAgent = input.agent?.trim();
       if (requestedAgent && requestedAgent !== record.agentId) {
@@ -528,6 +526,10 @@ export class TaskManager {
 
       // Re-read after awaiting store/getAgent: a concurrent delegate, hard stop, or turn completion may have raced in.
       const currentTask = this.runtimeTasks.get(taskId);
+      const warning =
+        input.mailbox === true && currentTask?.mailboxReservation === undefined
+          ? "Mailbox cannot be enabled on an existing ACP task; ignored."
+          : undefined;
       const currentRecord = currentTask?.record ?? record;
       if (currentTask?.running && currentTask.stopReason !== "none") {
         throw new Error(
@@ -577,6 +579,7 @@ export class TaskManager {
           task: toTaskSummary(currentTask.record, 0),
           isFollowUp: true,
           steered: true,
+          ...(warning !== undefined ? { warning } : {}),
         };
       }
 
@@ -624,6 +627,7 @@ export class TaskManager {
         task: toTaskSummary(task.record, 0),
         isFollowUp: true,
         steered: false,
+        ...(warning !== undefined ? { warning } : {}),
       };
     }
 
@@ -643,6 +647,7 @@ export class TaskManager {
     const taskId = generateTaskId();
     const title = input.title?.trim() || deriveTaskTitle(prompt);
     let mailboxReservation: MailboxReservation | undefined;
+    let warning: string | undefined;
     if (input.mailbox === true) {
       try {
         mailboxReservation = await this.deps.ctx.rpc(MailboxRpc).reserveDelegation({
@@ -653,7 +658,11 @@ export class TaskManager {
           title,
         });
       } catch (error) {
-        throw new Error(`opencode-mailbox is unavailable: ${formatError(error)}`);
+        if (!isRpcUnavailableError(error)) {
+          throw new Error(`opencode-mailbox is unavailable: ${formatError(error)}`);
+        }
+        warning = "opencode-mailbox is not loaded; delegated without mailbox.";
+        logWarn("acp", warning);
       }
     }
 
@@ -708,6 +717,7 @@ export class TaskManager {
       task: toTaskSummary(record, 0),
       isFollowUp: false,
       steered: false,
+      ...(warning !== undefined ? { warning } : {}),
     };
   }
 

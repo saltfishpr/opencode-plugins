@@ -270,6 +270,7 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
                   title: result.task.title,
                   follow_up: result.isFollowUp,
                   steered: result.steered,
+                  warning: result.warning,
                   message,
                 },
                 null,

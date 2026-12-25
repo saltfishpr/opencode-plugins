@@ -22,7 +22,7 @@
 
 ### 一键安装
 
-默认从 npm 安装全部已发布插件；需要尚未发布的包时，加 `--from git` 从源码安装。支持在命令末尾追加插件名只装部分插件（可省略 `@saltfishpr/` 前缀）。
+默认从 npm 安装全部插件；需要从源码或指定分支安装时，加 `--from git`。支持在命令末尾追加插件名只装部分插件（可省略 `@saltfishpr/` 前缀）。
 
 macOS / Linux（[`install.sh`](./scripts/install.sh)）：
 

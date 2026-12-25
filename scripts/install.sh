@@ -9,8 +9,13 @@ SCOPE="@saltfishpr"
 
 NPM_PLUGINS=(
   "opencode-acp"
+  "opencode-browser"
   "opencode-deepseek-websearch"
+  "opencode-mailbox"
   "opencode-navigation-rail"
+  "opencode-openui"
+  "opencode-predict"
+  "opencode-pstack"
   "opencode-project-sessions"
   "opencode-quota-monitor"
   "opencode-tokenspeed"

@@ -16,22 +16,9 @@
 
 - OpenCode Desktop：v2.6.6+，且根会话已附着 Desktop Browser。
 - 使用外部 ACP Agent 接入时，同时安装 `@saltfishpr/opencode-acp`。
-- 源码安装需要 Git、Node.js `>=22.12.0` 与 pnpm 11（可用 Corepack）。
-
-当前尚未发布到 npm，需从源码安装：
 
 ```bash
-git clone https://github.com/saltfishpr/opencode-plugins.git
-cd opencode-plugins
-pnpm install
-```
-
-在 `~/.config/opencode/opencode.json(c)` 的 `plugins` 中加入本包目录的绝对路径：
-
-```json
-{
-  "plugins": ["/path/to/opencode-plugins/packages/opencode-browser"]
-}
+opencode plugin add @saltfishpr/opencode-browser@latest
 ```
 
 ## 快速上手

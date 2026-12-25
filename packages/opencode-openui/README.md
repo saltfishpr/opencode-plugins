@@ -15,22 +15,9 @@ OpenCode OpenUI 把助手回复中的 `openui` 代码块渲染成 OpenCode Deskt
 
 - OpenCode Desktop `>= 2.6.7`。
 - 当前连接的 OpenCode server 已启用同一版本的插件。
-- 源码安装需要 Git、Node.js `>=22.12.0` 与 pnpm 11（可用 Corepack）。
-
-当前尚未发布到 npm，需从源码安装：
 
 ```bash
-git clone https://github.com/saltfishpr/opencode-plugins.git
-cd opencode-plugins
-pnpm install
-```
-
-在 `~/.config/opencode/opencode.json(c)` 的 `plugins` 中加入本包目录的绝对路径：
-
-```json
-{
-  "plugins": ["/path/to/opencode-plugins/packages/opencode-openui"]
-}
+opencode plugin add @saltfishpr/opencode-openui@latest
 ```
 
 此版本使用 v2 求值协议；出现协议不兼容提示时，需要同时升级 Desktop 插件和服务端插件。已有的 v1 卡片输入无需手动迁移，插件会在核对卡片位置、源码和输入后原路径升级。损坏的记录不会直接覆盖，可在卡片上确认恢复默认值。

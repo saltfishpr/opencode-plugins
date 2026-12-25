@@ -13,22 +13,9 @@ OpenCode Predict 根据最近的对话，在 OpenCode Desktop 输入框中提示
 前置条件：
 
 - OpenCode Desktop `>= 2.6.6`。
-- 源码安装需要 Git、Node.js `>=22.12.0` 与 pnpm 11（可用 Corepack）。
-
-当前尚未发布到 npm，需从源码安装：
 
 ```bash
-git clone https://github.com/saltfishpr/opencode-plugins.git
-cd opencode-plugins
-pnpm install
-```
-
-在 `~/.config/opencode/opencode.json(c)` 的 `plugins` 中加入本包目录的绝对路径：
-
-```json
-{
-  "plugins": ["/path/to/opencode-plugins/packages/opencode-predict"]
-}
+opencode plugin add @saltfishpr/opencode-predict@latest
 ```
 
 ## 快速上手
@@ -48,7 +35,7 @@ pnpm install
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "/path/to/opencode-plugins/packages/opencode-predict",
+      "package": "@saltfishpr/opencode-predict@latest",
       "options": { "enabled": false }
     }
   ]

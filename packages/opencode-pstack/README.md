@@ -15,23 +15,9 @@
 前置条件：
 
 - OpenCode：最低 2.5.0（CLI / TUI 可运行核心 Server 能力）；Desktop `Settings › pstack` 配置页需 OpenCode Desktop `>= 2.6.6`。
-- 源码安装需要 Git、Node.js `>=22.12.0` 与 pnpm 11（可用 Corepack）。
-
-当前尚未发布到 npm，需从源码安装：
-
-若尚未克隆仓库，先执行 `git clone https://github.com/saltfishpr/opencode-plugins.git && cd opencode-plugins`，再构建本插件：
 
 ```bash
-pnpm install
-pnpm --filter @saltfishpr/opencode-pstack build
-```
-
-在全局配置 `~/.config/opencode/opencode.json(c)` 的 `plugins` 中添加本地包目录的绝对路径：
-
-```json
-{
-  "plugins": ["/path/to/opencode-plugins/packages/opencode-pstack"]
-}
+opencode plugin add @saltfishpr/opencode-pstack@latest
 ```
 
 ## 快速上手
@@ -68,7 +54,7 @@ pnpm --filter @saltfishpr/opencode-pstack build
 {
   "plugins": [
     {
-      "package": "/path/to/opencode-plugins/packages/opencode-pstack",
+      "package": "@saltfishpr/opencode-pstack@latest",
       "options": {
         "budget": "large",
         "roles": {

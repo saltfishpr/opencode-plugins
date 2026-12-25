@@ -37,8 +37,13 @@ $DefaultTag = 'latest'
 
 $NpmPlugins = @(
   'opencode-acp'
+  'opencode-browser'
   'opencode-deepseek-websearch'
+  'opencode-mailbox'
   'opencode-navigation-rail'
+  'opencode-openui'
+  'opencode-predict'
+  'opencode-pstack'
   'opencode-project-sessions'
   'opencode-quota-monitor'
   'opencode-tokenspeed'

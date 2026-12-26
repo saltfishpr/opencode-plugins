@@ -1,5 +1,21 @@
 # @saltfishpr/opencode-acp
 
+## 0.4.0
+
+### Minor Changes
+
+- 6bd9df4: Show images referenced by ACP tool calls in the task timeline. Agent-specific behavior now lives in a pluggable adapter registry, and the built-in `agy` adapter projects read-file placeholders and offloaded image links into standard image content blocks, replaces placeholder text, and normalizes read tool locations and titles. Standard ACP agents keep the unmodified protocol timeline, while RPC and GUI image rendering stay unchanged.
+
+### Patch Changes
+
+- f6a72db: Keep ACP task context out of session system instructions. Task list updates are now appended as per-step synthetic context messages, so task lifecycle changes no longer rewrite session instructions or invalidate the prompt prefix cache. Legacy `acp-tasks` instruction entries are cleaned up, compaction handling uses the compaction hook plus session context so the immediate post-compaction step re-emits the snapshot, session moves clear task context state so the next step rescans the shared task index, forked sessions receive a durable idempotent synthetic clearing notice, and task results are delivered as idempotent synthetic messages.
+- 928540d: Breaking: redesign `MailboxRpc` and `MailboxStore`. The store now persists generic trees, mailboxes, bindings, credentials, contacts, messages, and audit events without ACP or native-specific fields. RPC methods are split into `reserveSession`, `activateSession`, `reserveMcp`, `activateMcp`, and `releaseMailbox` with structured error codes, and MCP reservations return a standard HTTP MCP configuration without exposing a bare token. Native resume reuses active mailboxes safely, forked sessions remove inherited mailbox instructions, and pending reservations are released on ACP failure or cancellation. Existing `mailbox.sqlite` schemas are discarded and recreated without migration.
+- 928540d: Keep dynamic session context updates from invalidating the prompt prefix cache. Pstack now writes its runtime and model context through session instruction entries and agent instructions instead of modifying `system` on every request. ACP keeps `acp_delegate` tool descriptions static and only prunes ACP tools for confirmed subagent sessions. DeepSeek removes `websearch` and injects its native tools consistently across primary, compaction, and generate requests so auxiliary requests can reuse the same prompt prefix.
+- Updated dependencies [8879cfc]
+- Updated dependencies [928540d]
+  - @saltfishpr/opencode-browser@0.2.1
+  - @saltfishpr/opencode-mailbox@0.3.0
+
 ## 0.3.1
 
 ### Patch Changes

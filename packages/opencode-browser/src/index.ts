@@ -97,7 +97,9 @@ export default Plugin.define({
 
     const registerPromptHook = async (): Promise<Registration> =>
       ctx.session.hook("prompt", async (event) => {
-        await state.service.syncChildPromptPermissions(ctx, String(event.sessionID));
+        const sessionID = String(event.sessionID);
+        await state.service.cleanupLegacyNotification(ctx, sessionID).catch(() => {});
+        await state.service.syncChildPromptPermissions(ctx, sessionID);
       });
 
     // Built-in `opencode.browser` may register its tool transform and prompt hook after
@@ -173,6 +175,11 @@ export default Plugin.define({
       });
       disposables.push(forkHook);
 
+      const stepHook = await ctx.session.hook("experimental.step", (event) => {
+        state.service.appendSubagentTabNotifications(String(event.sessionID), event.messages);
+      });
+      disposables.push(stepHook);
+
       const executeBeforeHook = await ctx.tool.hook("execute.before", async (event) => {
         if (!/^rune_browser_/.test(event.tool)) return;
         const session = await ctx.session.get({ sessionID: String(event.sessionID) }).catch(() => undefined);
@@ -228,6 +235,6 @@ export default Plugin.define({
 export { BrowserRpc } from "./rpc.js";
 export { BrowserService } from "./service.js";
 export { BrowserStore, type StoredTabRecord, type AcpDelegation, type AcpReservationState } from "./store.js";
-export { BrowserNotifier, SUBAGENT_TABS_INSTRUCTION_KEY } from "./notifier.js";
+export { BrowserNotifier } from "./notifier.js";
 export { READ_ONLY_TOOLS, effectSchemaToMcpJsonSchema, decodeToolInput } from "./schema.js";
 export { startBrowserMcpServer, formatMcpToolResult, UnknownBrowserMcpToolError } from "./mcp.js";

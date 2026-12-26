@@ -1,21 +1,36 @@
+import { createHash } from "node:crypto";
 import type { Plugin } from "@opencode/plugin";
 
-import type { BrowserStore, StorageContext, StoredTabRecord } from "./store.js";
+import type { StoredTabRecord } from "./store.js";
 
-/** Instruction entry key stored on ancestor sessions (matches `/^[a-z0-9][a-z0-9._-]*$/u`). */
-export const SUBAGENT_TABS_INSTRUCTION_KEY = "opencode-browser.subagent-tabs";
+/** Legacy instruction entry key stored by previous versions; only removed now. */
+export const LEGACY_SUBAGENT_TABS_INSTRUCTION_KEY = "opencode-browser.subagent-tabs";
 
 const MAX_URL_CHARS = 512;
 const MAX_TITLE_CHARS = 120;
 const MAX_OWNER_LABEL_CHARS = 120;
-// Well below OpenCode's 256 KiB instruction_entry limit.
-const MAX_NOTIFICATION_BYTES = 64 * 1024;
+
+const NOTIFICATION_SOURCE = "opencode-browser";
+const NOTIFICATION_TYPE = "subagent-tab-opened";
 
 const NOTIFICATION_HEADER =
-  "Subagent browser tabs currently open in this session tree (informational only; each subagent operates its own tabs independently—do not take over or drive these tabs unless the user asks):";
+  "A subagent created a new browser tab in this session tree (informational only for the main agent; do not take over or drive subagent tabs unless the user asks):";
 
-export type NotifierContext = StorageContext & {
+export type NotifierContext = {
   readonly session: Pick<Plugin.Context["session"], "instructions">;
+};
+
+export interface StepMessage {
+  text: string;
+  description?: string;
+  metadata?: Record<string, unknown>;
+}
+
+type PendingNotice = {
+  readonly id: string;
+  readonly text: string;
+  readonly description: string;
+  readonly metadata: Record<string, unknown>;
 };
 
 function sanitizeSingleLine(value: string, maxChars: number): string {
@@ -33,104 +48,94 @@ function formatOpenedTime(timestampMs: number): string {
   return `${date.toISOString().slice(11, 19)}Z`;
 }
 
-export function formatSubagentTabsSnapshot(tabs: readonly StoredTabRecord[]): string {
-  const sorted = [...tabs].sort((a, b) => a.openedAt - b.openedAt || a.tabID.localeCompare(b.tabID));
-  const lines: string[] = [NOTIFICATION_HEADER, ""];
-  let currentBytes = Buffer.byteLength(lines.join("\n"), "utf8");
+export function subagentTabNotificationId(ancestorSessionID: string, tabID: string): string {
+  const digest = createHash("sha256").update(`${ancestorSessionID}\u0000${tabID}`).digest("hex").slice(0, 32);
+  return `msg_browser_subagent_tab_${digest}`;
+}
 
-  for (let index = 0; index < sorted.length; index += 1) {
-    const tab = sorted[index]!;
-    const label = sanitizeSingleLine(tab.ownerLabel, MAX_OWNER_LABEL_CHARS);
-    const url = sanitizeSingleLine(tab.url || "about:blank", MAX_URL_CHARS);
-    const title = sanitizeSingleLine(tab.title, MAX_TITLE_CHARS);
-    const opened = formatOpenedTime(tab.openedAt);
-    const line = `- [${tab.kind}] ${label} -> ${tab.tabID} | ${url} | ${JSON.stringify(title)} (opened ${opened})`;
-    const addedBytes = Buffer.byteLength(`\n${line}`, "utf8");
-    const remaining = sorted.length - index;
-    const overflowReserve = 64;
-    if (currentBytes + addedBytes + overflowReserve > MAX_NOTIFICATION_BYTES) {
-      lines.push(`- ... and ${remaining} more subagent tab(s).`);
-      break;
-    }
-    lines.push(line);
-    currentBytes += addedBytes;
-  }
-
-  return lines.join("\n");
+function buildPendingNotice(tab: StoredTabRecord, ancestorSessionID: string): PendingNotice {
+  const ownerLabel = sanitizeSingleLine(tab.ownerLabel || tab.ownerId, MAX_OWNER_LABEL_CHARS);
+  const url = sanitizeSingleLine(tab.url || "about:blank", MAX_URL_CHARS);
+  const title = sanitizeSingleLine(tab.title, MAX_TITLE_CHARS);
+  const opened = formatOpenedTime(tab.openedAt);
+  const id = subagentTabNotificationId(ancestorSessionID, tab.tabID);
+  const text = [
+    NOTIFICATION_HEADER,
+    `- [${tab.kind}] ${ownerLabel} (${tab.ownerId}) -> ${tab.tabID} | ${url} | ${JSON.stringify(title)} (opened ${opened})`,
+  ].join("\n");
+  return {
+    id,
+    text,
+    description: `Subagent opened browser tab ${tab.tabID}`,
+    metadata: {
+      source: NOTIFICATION_SOURCE,
+      type: NOTIFICATION_TYPE,
+      id,
+      tabID: tab.tabID,
+      ownerId: tab.ownerId,
+      ownerLabel,
+      ownerKind: tab.kind,
+      ancestorSessionID,
+      url,
+      title,
+      openedAt: tab.openedAt,
+    },
+  };
 }
 
 export class BrowserNotifier {
-  private readonly queues = new Map<string, Promise<void>>();
+  private readonly pending = new Map<string, Map<string, PendingNotice>>();
+  private readonly delivered = new Map<string, Set<string>>();
+  private readonly legacyCleaned = new Set<string>();
 
-  private enqueue(sessionID: string, task: () => Promise<void>): Promise<void> {
-    const previous = this.queues.get(sessionID) ?? Promise.resolve();
-    const next = previous
-      .catch(() => {})
-      .then(task)
-      .catch(() => {})
-      .finally(() => {
-        if (this.queues.get(sessionID) === next) {
-          this.queues.delete(sessionID);
-        }
-      });
-    this.queues.set(sessionID, next);
-    return next;
+  notifySubagentTabOpened(tab: StoredTabRecord): void {
+    const ancestors = Array.from(new Set(tab.ancestorSessionIds.filter((id) => id.length > 0)));
+    for (const ancestorSessionID of ancestors) {
+      const notice = buildPendingNotice(tab, ancestorSessionID);
+      if (this.delivered.get(ancestorSessionID)?.has(notice.id) === true) continue;
+      let queue = this.pending.get(ancestorSessionID);
+      if (queue === undefined) {
+        queue = new Map();
+        this.pending.set(ancestorSessionID, queue);
+      }
+      if (queue.has(notice.id)) continue;
+      queue.set(notice.id, notice);
+    }
   }
 
-  async syncAncestorNotifications(
-    ctx: NotifierContext,
-    store: BrowserStore,
-    rootSessionID: string,
-    affectedAncestorSessionIds: readonly string[],
-  ): Promise<void> {
-    const uniqueAncestors = Array.from(new Set(affectedAncestorSessionIds.filter((id) => id.length > 0)));
-    if (uniqueAncestors.length === 0) return;
-
-    await Promise.all(
-      uniqueAncestors.map((ancestorSessionID) =>
-        this.enqueue(ancestorSessionID, async () => {
-          const allTabs = await store.listForRoot(ctx, rootSessionID);
-          const descendantTabs = allTabs.filter((tab) => tab.ancestorSessionIds.includes(ancestorSessionID));
-          if (descendantTabs.length === 0) {
-            await ctx.session.instructions.entry.remove({
-              sessionID: ancestorSessionID,
-              key: SUBAGENT_TABS_INSTRUCTION_KEY,
-            });
-            return;
-          }
-          const value = formatSubagentTabsSnapshot(descendantTabs);
-          await ctx.session.instructions.entry.put({
-            sessionID: ancestorSessionID,
-            key: SUBAGENT_TABS_INSTRUCTION_KEY,
-            value,
-          });
-        }),
-      ),
-    );
+  appendStepMessages(sessionID: string, messages: StepMessage[]): void {
+    const queue = this.pending.get(sessionID);
+    if (queue === undefined || queue.size === 0) return;
+    this.pending.delete(sessionID);
+    let delivered = this.delivered.get(sessionID);
+    if (delivered === undefined) {
+      delivered = new Set();
+      this.delivered.set(sessionID, delivered);
+    }
+    for (const notice of queue.values()) {
+      delivered.add(notice.id);
+      messages.push({ text: notice.text, description: notice.description, metadata: notice.metadata });
+    }
   }
 
-  async clearForkedNotification(ctx: NotifierContext, sessionID: string): Promise<void> {
-    if (sessionID.length === 0) return;
-    await this.enqueue(sessionID, async () => {
+  async cleanupLegacyInstruction(ctx: NotifierContext, sessionID: string): Promise<void> {
+    if (sessionID.length === 0 || this.legacyCleaned.has(sessionID)) return;
+    this.legacyCleaned.add(sessionID);
+    try {
       await ctx.session.instructions.entry.remove({
         sessionID,
-        key: SUBAGENT_TABS_INSTRUCTION_KEY,
+        key: LEGACY_SUBAGENT_TABS_INSTRUCTION_KEY,
       });
-    });
+    } catch (error) {
+      this.legacyCleaned.delete(sessionID);
+      throw error;
+    }
   }
-}
 
-const defaultNotifier = new BrowserNotifier();
-
-export function syncAncestorNotifications(
-  ctx: NotifierContext,
-  store: BrowserStore,
-  rootSessionID: string,
-  affectedAncestorSessionIds: readonly string[],
-): Promise<void> {
-  return defaultNotifier.syncAncestorNotifications(ctx, store, rootSessionID, affectedAncestorSessionIds);
-}
-
-export function clearForkedNotification(ctx: NotifierContext, sessionID: string): Promise<void> {
-  return defaultNotifier.clearForkedNotification(ctx, sessionID);
+  async clearSessionNotification(ctx: NotifierContext, sessionID: string): Promise<void> {
+    if (sessionID.length === 0) return;
+    this.pending.delete(sessionID);
+    this.delivered.delete(sessionID);
+    await this.cleanupLegacyInstruction(ctx, sessionID).catch(() => {});
+  }
 }

@@ -136,6 +136,13 @@ export async function setupPluginHarness(options: MockHarnessOptions = {}) {
 
   const promptHooks: Array<(event: { sessionID: string }) => Promise<void> | void> = [];
   const forkHooks: Array<(event: { sessionID: string }) => Promise<void> | void> = [];
+  const stepHooks: Array<
+    (event: {
+      sessionID: string;
+      first: boolean;
+      messages: Array<{ text: string; description?: string; metadata?: Record<string, unknown> }>;
+    }) => Promise<void> | void
+  > = [];
   const executeBeforeHooks: Array<(event: { tool: string; sessionID: string }) => Promise<void> | void> = [];
   const permissionEvalHooks: Array<(event: PermissionEvaluation) => Promise<void> | void> = [];
   let transformCallback: ((editor: ToolEditor) => void) | undefined;
@@ -330,6 +337,7 @@ export async function setupPluginHarness(options: MockHarnessOptions = {}) {
       hook: async (name: string, fn: never) => {
         if (name === "prompt") promptHooks.push(fn);
         if (name === "fork") forkHooks.push(fn);
+        if (name === "experimental.step") stepHooks.push(fn);
         return { dispose: async () => {} };
       },
       instructions: {
@@ -347,6 +355,11 @@ export async function setupPluginHarness(options: MockHarnessOptions = {}) {
           remove: async (input: { sessionID: string; key: string }) => {
             instructions.get(input.sessionID)?.delete(input.key);
             instructionCalls.push({ op: "remove", ...input });
+          },
+          list: async (input: { sessionID: string }) => {
+            const map = instructions.get(input.sessionID);
+            if (!map) return [];
+            return Array.from(map.entries()).map(([key, value]) => ({ key, value }));
           },
         },
       },
@@ -457,6 +470,11 @@ export async function setupPluginHarness(options: MockHarnessOptions = {}) {
     },
     runForkHooks: async (sessionID: string) => {
       for (const hook of forkHooks) await hook({ sessionID });
+    },
+    runStepHooks: async (sessionID: string, first = true) => {
+      const messages: Array<{ text: string; description?: string; metadata?: Record<string, unknown> }> = [];
+      for (const hook of stepHooks) await hook({ sessionID, first, messages });
+      return messages;
     },
     runExecuteBeforeHooks: async (tool: string, sessionID: string) => {
       for (const hook of executeBeforeHooks) await hook({ tool, sessionID });

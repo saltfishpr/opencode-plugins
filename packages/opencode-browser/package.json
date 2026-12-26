@@ -2,7 +2,7 @@
   "name": "@saltfishpr/opencode-browser",
   "version": "0.2.0",
   "type": "module",
-  "description": "Expose Desktop Browser capabilities to native subagents and ACP tasks with per-sibling tab isolation and silent parent notifications.",
+  "description": "Expose Desktop Browser capabilities to native subagents and ACP tasks with per-sibling tab isolation and one-time subagent tab notifications.",
   "license": "MIT",
   "publishConfig": {
     "access": "public",

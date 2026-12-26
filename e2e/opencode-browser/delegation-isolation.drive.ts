@@ -312,8 +312,8 @@ return {
             }
           }
 
-          // Capture if Root sees the silent notification instruction entry on subsequent steps
-          if (messagesText.includes("opencode-browser.subagent-tabs")) {
+          // Capture if Root sees the one-time subagent tab notice on subsequent steps
+          if (messagesText.includes("do not take over or drive subagent tabs")) {
             rootSawSubagentTabsNotice = true;
           }
 
@@ -577,21 +577,32 @@ return { tabs: listed.tabs.map((t) => ({ id: t.id, url: t.url, title: t.title })
           `Root must see all subagent tabs (${tabA}, ${tabB2}, ${acpTabID}), saw: ${JSON.stringify(rootVisibleTabs)}`,
         );
 
-        // Root receives the subagent-tabs notice without an extra turn.
-        const instructions = yield* opencode.session.instructions.entry.list({ sessionID: asSessionID(rootSessionID) });
-        const noticeEntry = instructions.find((e) => e.key === "opencode-browser.subagent-tabs");
+        // Root receives one-time notices for new subagent tabs on its next natural step without an extra turn.
+        const rootMessages = yield* opencode.session.context({ sessionID: asSessionID(rootSessionID) });
+        const noticeTexts = (rootMessages as ReadonlyArray<Record<string, unknown>>)
+          .filter(
+            (message) =>
+              message.type === "synthetic" &&
+              typeof message.text === "string" &&
+              message.text.includes("do not take over or drive subagent tabs"),
+          )
+          .map((message) => String(message.text));
+        const noticeText = noticeTexts.join("\n");
         assert(
-          noticeEntry !== undefined,
-          `Missing opencode-browser.subagent-tabs on root: ${JSON.stringify(instructions)}`,
+          noticeTexts.length > 0 &&
+            noticeText.includes(tabA) &&
+            noticeText.includes(tabB2) &&
+            noticeText.includes(acpTabID),
+          `Root notices missing new subagent tabs (${tabA}, ${tabB2}, ${acpTabID}): ${JSON.stringify(noticeTexts)}`,
         );
-        const noticeText = String(noticeEntry.value ?? "");
+        const instructions = yield* opencode.session.instructions.entry.list({ sessionID: asSessionID(rootSessionID) });
         assert(
-          noticeText.includes(tabA) && noticeText.includes(tabB2) && noticeText.includes(acpTabID),
-          `Root notice missing open subagent tabs: ${noticeText}`,
+          !instructions.some((entry) => entry.key === "opencode-browser.subagent-tabs"),
+          `Legacy opencode-browser.subagent-tabs entry should be removed: ${JSON.stringify(instructions)}`,
         );
         assert(
           rootSawSubagentTabsNotice,
-          "Root LLM context should include opencode-browser.subagent-tabs on subsequent step",
+          "Root LLM context should include the one-time subagent tab notice on a subsequent step",
         );
         assert(rootTurnCount === 2, `Expected exactly 2 root turns (no wake on tab open), got ${rootTurnCount}`);
 

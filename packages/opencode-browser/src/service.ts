@@ -19,7 +19,7 @@ import {
   type BrowserMcpService,
   type McpToolDescriptor,
 } from "./mcp.js";
-import { BrowserNotifier } from "./notifier.js";
+import { BrowserNotifier, type StepMessage } from "./notifier.js";
 import type { BrowserReserveOutput } from "./rpc.js";
 import { decodeToolInput, effectSchemaToMcpJsonSchema, READ_ONLY_TOOLS } from "./schema.js";
 import { BrowserStore, type AcpReservationState, type StoredTabRecord } from "./store.js";
@@ -743,14 +743,26 @@ export class BrowserService implements BrowserMcpService {
     });
   }
 
+  notifySubagentTabOpened(tab: StoredTabRecord): void {
+    this.notifier.notifySubagentTabOpened(tab);
+  }
+
+  appendSubagentTabNotifications(sessionID: string, messages: StepMessage[]): void {
+    this.notifier.appendStepMessages(sessionID, messages);
+  }
+
+  cleanupLegacyNotification(ctx: Plugin.Context, sessionID: string): Promise<void> {
+    return this.notifier.cleanupLegacyInstruction(ctx, sessionID);
+  }
+
   async clearForkedNotification(ctx: Plugin.Context, sessionID: string): Promise<void> {
-    await this.notifier.clearForkedNotification(ctx, sessionID);
+    await this.notifier.clearSessionNotification(ctx, sessionID);
   }
 
   async handleSessionDeleted(ctx: Plugin.Context, sessionID: string): Promise<void> {
     this.store.releaseForRoot(sessionID);
     await this.store.clearRoot(ctx, sessionID).catch(() => {});
-    await this.notifier.clearForkedNotification(ctx, sessionID).catch(() => {});
+    await this.notifier.clearSessionNotification(ctx, sessionID).catch(() => {});
     const loc = this.locations.get(ctx);
     if (
       loc?.activeTraceOwner !== undefined &&
@@ -1059,8 +1071,6 @@ export class BrowserService implements BrowserMcpService {
         ) {
           loc.activeTraceOwner = undefined;
         }
-        const affectedAncestors = removed.flatMap((r) => r.ancestorSessionIds);
-        await this.notifier.syncAncestorNotifications(loc.ctx, this.store, caller.rootSessionID, affectedAncestors);
       }
       return this.filterBrowserState(loc, caller, result);
     }
@@ -1125,12 +1135,7 @@ export class BrowserService implements BrowserMcpService {
             updatedAt: Date.now(),
           };
           await this.store.put(loc.ctx, updatedRecord);
-          await this.notifier.syncAncestorNotifications(
-            loc.ctx,
-            this.store,
-            caller.rootSessionID,
-            caller.ancestorSessionIds,
-          );
+          this.notifySubagentTabOpened(updatedRecord);
           return navResult;
         } catch (error) {
           if (origTabsClose !== undefined) {
@@ -1145,12 +1150,7 @@ export class BrowserService implements BrowserMcpService {
         }
       }
 
-      await this.notifier.syncAncestorNotifications(
-        loc.ctx,
-        this.store,
-        caller.rootSessionID,
-        caller.ancestorSessionIds,
-      );
+      this.notifySubagentTabOpened(record);
       return blankResult;
     }
 
@@ -1172,24 +1172,13 @@ export class BrowserService implements BrowserMcpService {
         loc.activeTraceOwner = undefined;
       }
 
-      const affectedAncestors = new Set<string>(stored.ancestorSessionIds);
       if (isRecord(result.output) && Array.isArray(result.output.tabs)) {
         const liveIds = new Set<string>();
         for (const tab of result.output.tabs) {
           if (isRecord(tab) && typeof tab.id === "string") liveIds.add(tab.id);
         }
-        const alsoRemoved = await this.store.reconcileWithLiveTabs(loc.ctx, caller.rootSessionID, liveIds);
-        for (const item of alsoRemoved) {
-          for (const ancestorID of item.ancestorSessionIds) affectedAncestors.add(ancestorID);
-        }
+        await this.store.reconcileWithLiveTabs(loc.ctx, caller.rootSessionID, liveIds);
       }
-
-      await this.notifier.syncAncestorNotifications(
-        loc.ctx,
-        this.store,
-        caller.rootSessionID,
-        Array.from(affectedAncestors),
-      );
       return this.filterBrowserState(loc, caller, result);
     }
 
@@ -1276,12 +1265,6 @@ export class BrowserService implements BrowserMcpService {
             title: nextTitle,
             updatedAt: Date.now(),
           });
-          await this.notifier.syncAncestorNotifications(
-            loc.ctx,
-            this.store,
-            caller.rootSessionID,
-            stored.ancestorSessionIds,
-          );
         }
       }
 

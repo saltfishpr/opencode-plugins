@@ -8,25 +8,25 @@ OpenCode Desktop v2.6.6+ 通过内置服务端插件 `opencode.browser` 和客�
 
 1. 将根会话已附着的完整 41 项 Desktop Browser 能力开放给原生 subagent（内置 `subagent` 与 `pstack_delegate`）和外部 ACP agent（`acp_delegate`），其中原生 subagent 直接复用 `browser` 命名空间与内置 `browser` skill，同时屏蔽 `rune_browser_*`。
 2. 保证并发子会话之间按标签页隔离操作权：兄弟子会话打开同一 URL 时各自获得独立标签页，不能查看或操作对方的标签页；父会话与根会话保持对所有子会话标签页的可见性和操作权。
-3. 子会话打开、导航或关闭标签页时，向父会话及更上层祖先同步状态，且不触发额外的模型调用轮次。
+3. 子会话成功新建标签页时，向父会话及更上层祖先一次性提示该标签页由子 Agent 创建，且不唤醒空闲会话或触发额外模型调用轮次；后续导航、关闭与标签页对账不再更新提示。
 
 生效条件是根会话已附着 Desktop Browser 且安装了本插件，不引入额外配置开关。根会话未附着浏览器时，插件保持静默，不向子会话授予浏览器权限。
 
 ## 宿主约束与前置事实
 
-本设计依赖 OpenCode v2.6.6 的以下既有行为；后续升级宿主版本时，需要优先复核这些前提：
+本设计依赖 OpenCode v2.6.6+ 的以下既有行为；通知相关行为已在 v2.6.7 复核，后续升级宿主版本时需要优先复核这些前提：
 
-| 主题                  | OpenCode v2.6.6 行为                                                                                                                                                                                                         | 对设计的影响                                                                                                                                              |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 桌面端插件限制        | 第三方 GUI 插件调用 `BrowserService` 在附加 `experimental.browser` 或远端服务器时会被拒绝，且锁定为当前前台会话。                                                                                                            | 本插件必须是纯服务端插件，通过代理服务端 `opencode.browser` 工具复用根会话的桌面连接，兼容本地与远端服务器。                                              |
-| 工具命名空间与重载    | `Tool.commit` 按工具 ID 覆盖写；每次 `tools.reload()` 会从头重放所有 `ctx.tool.transform`。                                                                                                                                  | 原地包装 `browser_*` 工具，并在每次 `tool.transform` 回调中重建未包装的原始工具映射，避免二次包装。                                                       |
-| 子会话授权回收顺序    | `opencode.browser` 的 `prompt` hook 撤销子会话继承的 browser 授权，`permission.evaluate` 在 `browser` 放行前复查显式 `deny`；OpenCode v2.6.7 中该内置插件可能晚于本地插件注册。                                              | 插件在发现宿主浏览器工具后重新注册 `tool.transform` 与 `prompt` hook，确保包装原始工具并在撤销之后补回授权，同时保留对显式 `browser: deny` agent 的拦截。 |
-| 遗留 `rune_browser_*` | 桌面端在 `rune` client MCP 上注册了 12 个 `rune_browser_*` 工具，并附带 `rune_open_file`、`rune_open_diff`、`rune_open_terminal`、`rune_settings_*`、`rune_knobs_*` 等非浏览器工具。                                         | 权限规则必须限定为 `rune_browser_*` 拒绝，不能屏蔽整个 `rune` 命名空间。                                                                                  |
-| 同 URL 标签页复用     | 宿主 `tabs.open({ url })` 会复用同会话下空闲且规范化 URL 相同的标签页；空白页 `tabs.open({})` 跳过复用；`tabs.open` 默认 `focus: true`。                                                                                     | 子会话打开页面拆分为空白页 `tabs.open({ focus: false })` 加 `navigate({ tabID, url })`，绕过复用且不抢占焦点。                                            |
-| `tabs.close` 返回值   | `browser_tabs_list` 和 `browser_tabs_close` 都会返回根会话全量 `Browser.State`。                                                                                                                                             | 两个接口都必须按归属过滤 `tabs`、隐藏非可见的 `focusedTabID`，并剥离可能含全量摘要的 `content`。                                                          |
-| 截图与文件导出        | Desktop `fileID` 绑定在 `(host_id, file_id)` 上；截图解码全局并发上限为 2；`trace.start` 全局单占；导出文件写入 `<cache>/browser-exports/<sha256(rootSessionID)>/`，会触发根会话的 `external_directory` 和 `edit` 权限断言。 | `tabID` 隔离即可连带隔离 `fileID`；代理层对截图限流 2 并发、对 trace 做占用追踪，并在 `permission.evaluate` 中定向放行导出目录写入。                      |
-| 非唤醒通知机制        | `session.synthetic({ resume: false })` 写入 `SessionInbox`，父会话在忙碌收尾（`BetweenTurns`）时仍会被消费并多触发一次模型调用；`session.instructions.entry.put` 直接写 `instruction_entry` 表，不经过 `SessionInbox`。      | 父会话通知必须走 `session.instructions.entry.put`，并在每次写入时提交全量累计快照。                                                                       |
-| Effect Schema 传递    | `ctx.tool.list()` / `ToolEditor` 暴露的 `input` 是 Effect 4.1 `Schema`（含 `Schema.StructWithRest`），不是 JSON Schema；直接调用 `.execute()` 会跳过 `Tool.runtime.decode`。                                                 | ACP MCP 侧需加载宿主共享的 `effect` 实例，将 Effect Schema 规范化为标准 JSON Schema，并在调用前显式解码校验入参。                                         |
+| 主题                  | OpenCode v2.6.6 行为                                                                                                                                                                                                                                                                                                     | 对设计的影响                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 桌面端插件限制        | 第三方 GUI 插件调用 `BrowserService` 在附加 `experimental.browser` 或远端服务器时会被拒绝，且锁定为当前前台会话。                                                                                                                                                                                                        | 本插件必须是纯服务端插件，通过代理服务端 `opencode.browser` 工具复用根会话的桌面连接，兼容本地与远端服务器。                                              |
+| 工具命名空间与重载    | `Tool.commit` 按工具 ID 覆盖写；每次 `tools.reload()` 会从头重放所有 `ctx.tool.transform`。                                                                                                                                                                                                                              | 原地包装 `browser_*` 工具，并在每次 `tool.transform` 回调中重建未包装的原始工具映射，避免二次包装。                                                       |
+| 子会话授权回收顺序    | `opencode.browser` 的 `prompt` hook 撤销子会话继承的 browser 授权，`permission.evaluate` 在 `browser` 放行前复查显式 `deny`；OpenCode v2.6.7 中该内置插件可能晚于本地插件注册。                                                                                                                                          | 插件在发现宿主浏览器工具后重新注册 `tool.transform` 与 `prompt` hook，确保包装原始工具并在撤销之后补回授权，同时保留对显式 `browser: deny` agent 的拦截。 |
+| 遗留 `rune_browser_*` | 桌面端在 `rune` client MCP 上注册了 12 个 `rune_browser_*` 工具，并附带 `rune_open_file`、`rune_open_diff`、`rune_open_terminal`、`rune_settings_*`、`rune_knobs_*` 等非浏览器工具。                                                                                                                                     | 权限规则必须限定为 `rune_browser_*` 拒绝，不能屏蔽整个 `rune` 命名空间。                                                                                  |
+| 同 URL 标签页复用     | 宿主 `tabs.open({ url })` 会复用同会话下空闲且规范化 URL 相同的标签页；空白页 `tabs.open({})` 跳过复用；`tabs.open` 默认 `focus: true`。                                                                                                                                                                                 | 子会话打开页面拆分为空白页 `tabs.open({ focus: false })` 加 `navigate({ tabID, url })`，绕过复用且不抢占焦点。                                            |
+| `tabs.close` 返回值   | `browser_tabs_list` 和 `browser_tabs_close` 都会返回根会话全量 `Browser.State`。                                                                                                                                                                                                                                         | 两个接口都必须按归属过滤 `tabs`、隐藏非可见的 `focusedTabID`，并剥离可能含全量摘要的 `content`。                                                          |
+| 截图与文件导出        | Desktop `fileID` 绑定在 `(host_id, file_id)` 上；截图解码全局并发上限为 2；`trace.start` 全局单占；导出文件写入 `<cache>/browser-exports/<sha256(rootSessionID)>/`，会触发根会话的 `external_directory` 和 `edit` 权限断言。                                                                                             | `tabID` 隔离即可连带隔离 `fileID`；代理层对截图限流 2 并发、对 trace 做占用追踪，并在 `permission.evaluate` 中定向放行导出目录写入。                      |
+| 一次性通知机制        | OpenCode v2.6.7 中，`session.synthetic({ resume: false })` 只跳过 doorbell 与 poke，仍向 `SessionInbox` 写入 steer；忙碌会话在 `BetweenTurns` 仍会 promote 并多执行一步模型调用。`session.hook("experimental.step")` 的 `event.messages` 直接写入历史并在下一步作为用户消息发送，跳过 inbox，不唤醒会话也不计作 prompt。 | 子 Agent 新建标签页的一次性提示通过 `experimental.step` 在祖先会话下一步注入，不使用 `session.synthetic`，也不再写 `instructions.entry` 快照。            |
+| Effect Schema 传递    | `ctx.tool.list()` / `ToolEditor` 暴露的 `input` 是 Effect 4.1 `Schema`（含 `Schema.StructWithRest`），不是 JSON Schema；直接调用 `.execute()` 会跳过 `Tool.runtime.decode`。                                                                                                                                             | ACP MCP 侧需加载宿主共享的 `effect` 实例，将 Effect Schema 规范化为标准 JSON Schema，并在调用前显式解码校验入参。                                         |
 
 ## 总体架构
 
@@ -59,7 +59,7 @@ flowchart TB
     Service["BrowserService\n(隔离校验 / 转发 / 并发控制)"]
     PermHook["permission.hook(evaluate)"]
     Store[("ctx.storage (tab 归属)\n+ 内存 ACP Token")]
-    Notifier["BrowserNotifier\n(instructions.entry.put)"]
+    Notifier["BrowserNotifier\n(experimental.step 队列)"]
     RpcDef["BrowserRpc\n(reserve / activate / release)"]
 
     Wrapper -- "根会话透传" --> BuiltIn
@@ -74,7 +74,7 @@ flowchart TB
   end
 
   AcpAgent -- "POST /mcp + Task Bearer" --> Mcp
-  Notifier -- "零唤醒写入" --> Root
+  Notifier -- "下一步一次性注入" --> Root
   PromptHook -. "session.update deny" .-> RuneMCP
 ```
 
@@ -85,7 +85,7 @@ flowchart TB
 | `src/index.ts`    | 插件入口与进程级引用计数单例（`Symbol.for("opencode-browser/server-state/v1")`），挂载全部 hook、事件订阅与 `BrowserRpc`，负责 Location 卸载与释放。      |
 | `src/service.ts`  | 核心业务层：管理各 Location 的原始浏览器工具映射、会话谱系解析、根会话附着检测、标签页隔离与过滤、文件权限校验、导出放行、截图并发限流与 trace 冲突保护。 |
 | `src/store.ts`    | 两层状态管理：基于 `ctx.storage` 持久化标签页归属记录（含按根会话懒加载与实时对账），基于内存维护 ACP Bearer token 哈希表。                               |
-| `src/notifier.ts` | 父会话及祖先会话静默通知：按会话串行化写入 `opencode-browser.subagent-tabs` 全量累计快照，空态自动移除，分叉时清理。                                      |
+| `src/notifier.ts` | 子 Agent 新建标签页通知：按祖先会话排队 `experimental.step` 一次性消息，消息 ID 由祖先会话与 `tabID` 幂等派生，分叉与删除时清理待发队列及旧指令条目。     |
 | `src/mcp.ts`      | 面向外部 ACP agent 的本地 HTTP MCP 服务，负责鉴权、跨源拦截、请求体限制、浏览器使用指南适配、多模态图片块转换与断连取消传播。                             |
 | `src/schema.ts`   | 从宿主共享的 `effect` 运行时加载 `Schema`，将 Effect 4.1 Schema 规范化为标准 MCP JSON Schema，并对 ACP 入参做解码校验。                                   |
 | `src/rpc.ts`      | 导出 `./rpc` 协议定义 `BrowserRpc`，供 `@saltfishpr/opencode-acp` 按需调用。                                                                              |
@@ -173,7 +173,7 @@ sequenceDiagram
   alt 导航成功
     Host-->>Service: Tab (tab_AAA)
     Service->>Store: 更新 url 与 title
-    Service->>Parent: instructions.entry.put 刷新快照
+    Service->>Parent: 排队一次性 experimental.step 提示
     Service-->>SubA: Tab (tab_AAA)
   else 导航失败或取消
     Service->>Host: 使用未取消的合成上下文尽力关闭 tab_AAA
@@ -196,10 +196,10 @@ sequenceDiagram
 归属判定与各工具约束：
 
 - 归属规则 `canAccess(caller, tab)` 在满足 `tab.ownerId === caller.ownerId` 或 `tab.ancestorOwnerIds.includes(caller.ownerId)` 时放行。这保证兄弟之间互相隔离，同时嵌套委派 `Root → P → C` 中 `P` 和 `Root` 都能访问 `C` 打开的标签页。
-- `tabs_list` 调用根会话原始 `tabs_list` 后，先将桌面端已不存在的标签页从 `ctx.storage` 中清理并同步刷新祖先通知，再过滤出 `canAccess` 为真的列表；若 `focusedTabID` 不在可见列表内则置为 `null`，并移除未过滤的 `result.content`。
-- `tabs_close` 校验归属后执行关闭、删除存储记录、释放该页可能持有的 trace 占用并刷新祖先通知，返回前按与 `tabs_list` 相同的规则过滤 `Browser.State`。
-- 其余 38 个携带 `tabID` 的工具在调用宿主前统一校验 `canAccess`，不通过时固定返回 `"Tab not found or not owned by this session."`，不暴露该 `tabID` 是否属于其他会话。导航类工具（`navigate`、`back`、`forward`、`reload`）成功后同步更新存储中的 URL 与标题并刷新祖先通知。
-- `tabs_open` 在 `focus` 未指定时默认传 `false`。对于本地路径参数 `path` 以及 `file:`、`workspace:` 协议 URL，仅允许 `.html` 和 `.htm` 文件，非 HTML 文件直接拒绝，避免在根会话弹出 Files 面板。
+- `tabs_list` 调用根会话原始 `tabs_list` 后，先将桌面端已不存在的标签页从 `ctx.storage` 中清理，再过滤出 `canAccess` 为真的列表；若 `focusedTabID` 不在可见列表内则置为 `null`，并移除未过滤的 `result.content`。对账不触发通知。
+- `tabs_close` 校验归属后执行关闭、删除存储记录、释放该页可能持有的 trace 占用，返回前按与 `tabs_list` 相同的规则过滤 `Browser.State`。关闭不触发通知。
+- 其余 38 个携带 `tabID` 的工具在调用宿主前统一校验 `canAccess`，不通过时固定返回 `"Tab not found or not owned by this session."`，不暴露该 `tabID` 是否属于其他会话。导航类工具（`navigate`、`back`、`forward`、`reload`）成功后同步更新存储中的 URL 与标题，不触发通知。
+- `tabs_open` 在 `focus` 未指定时默认传 `false`，初始导航成功后为 `ancestorSessionIds` 中的每个祖先会话排队一条该标签页的一次性提示；初始导航失败回滚时不通知。对于本地路径参数 `path` 以及 `file:`、`workspace:` 协议 URL，仅允许 `.html` 和 `.htm` 文件，非 HTML 文件直接拒绝，避免在根会话弹出 Files 面板。
 - 并发与全局资源保护：`screenshot` 通过容量为 2 的异步信号量排队（支持 `AbortSignal` 取消等待）；`trace_start` 记录全局占用者与 35 秒 TTL，若被其他调用者占用则拒绝，在 `trace_stop`、标签页关闭或会话删除时释放。
 
 ### 权限边界与防提权
@@ -209,14 +209,16 @@ sequenceDiagram
 1. 避免导出操作卡死在根会话弹窗。`browser_screenshot`、`browser_files_get`、`browser_trace_stop`、`browser_cpu_stop`、`browser_heap_snapshot`、`browser_lighthouse` 这 6 个工具执行期间，代理层将本次合成的 `callID` 与 `sha256(rootSessionID)` 记入 `inFlightExports`（`finally` 中移除）。`ctx.permission.hook("evaluate")` 仅在同时满足以下条件时将 `ask` 放行为 `allow`：`source.type === "tool"`、`source.id` 处于 `inFlightExports`、`sessionID` 等于对应的 `rootSessionID`、`action` 为 `edit` 或 `external_directory`、`effect` 非 `deny`、且所有目标路径规范化后不含 `..` 或 UNC 前缀并严格位于 `.../browser-exports/<sha256(rootSessionID)>/` 内。若用户显式配置了 `deny`，宿主在进入 hook 前已短路拒绝。
 2. 禁止子会话借根会话读取越权文件。`permission.evaluate` 绝不放行 `read`。执行 `files_upload`、`files_drop` 以及本地 HTML 的 `tabs_open` / `navigate` 前，原生子会话必须先以自身的 `sessionID` 和 `agent` 对词法路径与 `realpath` 执行 `ctx.permission.assert`（检查 `read` 及工作区外的 `external_directory`）；外部 ACP 任务强制要求所有路径的 `realpath` 严格位于当前 `ctx.location.directory` 内部，拒绝越界路径和符号链接逃逸。
 
-### 零唤醒父会话通知
+### 一次性子 Agent 标签页通知
 
-通知统一写入祖先会话的 `ctx.session.instructions.entry`，键名固定为 `opencode-browser.subagent-tabs`（宿主键名校验不允许 `/`）。
+通知只在子 Agent 的 `tabs_open` 成功创建并完成初始导航后触发一次，按该标签页记录的 `ancestorSessionIds` 投递给每个受影响的祖先会话；导航、关闭与 `tabs_list` 对账不再更新通知。
 
-- 写入内容是该祖先会话视角下所有活跃后代标签页的全量累计快照，按打开时间与 `tabID` 排序，头部注明仅用于知情、子会话自行操作标签页。因为宿主 `InstructionState.prepare` 在父会话下次进入 LLM 步骤时才与上次注入值做 diff，写成全量快照可避免父会话空闲期间打开多页时覆盖前序记录。
-- 按 `ancestorSessionID` 维护串行队列，避免并发更新乱序覆盖。单条记录截断 `ownerLabel` 至 120 字符、URL 至 512 字符、标题至 120 字符，总快照上限 64 KiB（远低于宿主 256 KiB 限制），超限时附加剩余数量提示。
-- 当该祖先下所有后代标签页关闭后，调用 `entry.remove` 清除条目。
-- 监听 `ctx.session.hook("fork")`，移除分叉新会话继承的旧通知条目；监听 `session.deleted`，清理关联标签页记录、ACP 预留、trace 占用及通知条目。
+- 投递走 `ctx.session.hook("experimental.step")`：通知器按 `ancestorSessionID` 维护待发队列，在祖先会话下一次自然进入模型步骤时把待发消息推入 `event.messages`，由宿主直接写入历史并作为用户消息发送。该路径跳过 `SessionInbox`，不唤醒空闲会话、不触发额外模型调用，也不改写会话系统指令。
+- 每条消息只描述一个新建标签页，正文包含归属子 Agent（`ownerLabel`/`ownerId`）、`tabID`、URL、标题与打开时间，并明确说明该提示仅供主 Agent 知情、不要接管或驱动子 Agent 标签页，除非用户要求。`ownerLabel`、URL、标题分别截断至 120、512、120 字符并折叠为单行。
+- 消息 ID 由 `ancestorSessionID` 与 `tabID` 经 SHA-256 派生为 `msg_browser_subagent_tab_<digest>`，写入 `metadata.id`；`metadata` 同时标明 `source`、`type`、`tabID`、`ownerId`、`ownerLabel`、`ownerKind`、`ancestorSessionID`、URL、标题与打开时间。待发队列按该 ID 去重，已投递 ID 记入内存集合，重复通知同一祖先会话的同一标签页不会再次注入。
+- 待发队列与已投递集合只保存在进程内存中；宿主重启或插件卸载后未投递的提示不会补发，标签页本身仍可在后续自然步骤中通过浏览器工具查看。宿主在步骤边界（包括压缩后）可能多次调用 `experimental.step`，待发消息在首次取走后即清空，不会重复注入。
+- 不再写入 `session.instructions.entry`。旧版本留下的 `opencode-browser.subagent-tabs` 指令条目由 `session.hook("prompt")` 按会话一次性 `entry.remove` 清理（每个进程内已检查的会话不重复调用），并继续在 `session.hook("fork")` 与 `session.deleted` 时清理分叉继承条目及会话残留条目；插件不再公开导出该旧键。
+- 监听 `session.deleted` 时同时清理该会话的待发通知队列、关联标签页记录、ACP 预留与 trace 占用。
 
 ### 状态存储与生命周期
 
@@ -232,9 +234,11 @@ sequenceDiagram
 - 原生 subagent 采用 `ctx.tool.transform` 原地包装，而不是再通过 `ctx.mcp.transform` 注册一个内部 MCP 服务。原因是后者不能复用 `browser` 命名空间（会覆盖内置工具），还会在桌面端 MCP 列表中暴露内部服务并在随机端口变更后留下缓存记录；原地包装让原生 subagent 的工具名、Code Mode 路径和内置 skill 与主会话保持一致。
 - 不支持 HTTP MCP 的外部 ACP agent 直接跳过，不引入 `stdio` 转接子进程，避免额外维护子进程生命周期和转发链路，也与本仓库 `opencode-mailbox` 的 ACP 策略一致。
 - 状态只用宿主 `ctx.storage` 加内存，不单独维护 SQLite 库，省去磁盘目录权限管理、表结构迁移和过期数据清理。
+- 标签页通知采用 `experimental.step` 而不是 `session.synthetic({ resume: false })`。经核对 OpenCode v2.6.7 实现，`resume: false` 只是不敲响 doorbell 与不 poke，合成消息仍进入 `SessionInbox` 且默认作为 steer；祖先会话正在执行时会在 `BetweenTurns` 被 promote，从而多触发一次模型调用。`experimental.step` 的消息不进入 inbox，能保持零唤醒与零额外轮次；该 hook 不为消息单独提供 ID 参数，因此幂等 ID 放在 `metadata.id` 中并配合通知器内存去重。
 
 ### 已知边界
 
 - 页面内通过 `target="_blank"` 或 `window.open` 弹出的新标签页：`Browser.Tab` 协议不含 opener 字段，并发场景下通过标签差集猜测归属存在错配给兄弟会话的风险。因此按 fail-closed 处理，不把未显式由 `tabs_open` 创建的标签页分配给子会话，该页留在根会话中对父会话和用户可见。
 - 仅支持 HTTP MCP 的 ACP agent：未在初始化能力中声明 `mcpCapabilities.http === true` 的外部 ACP agent 不会获得浏览器工具。
 - 宿主版本耦合：如果未来 OpenCode 调整了 `opencode.browser` 工具前缀或 `permission` 名称、内置插件与用户插件的 `prompt` hook 顺序、导出目录路径规则或 `rune_browser_*` 命名，需要同步更新本插件并重跑单测。
+- 一次性通知依赖宿主的 `experimental.step` hook 与 `event.messages` 注入语义；若未来宿主移除或调整该实验接口需要同步迁移。待发提示仅存进程内存，重启或插件重载后不会补发。

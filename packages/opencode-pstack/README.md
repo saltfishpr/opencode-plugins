@@ -6,7 +6,7 @@
 
 - **78 个内置 Skill（54 个工作流 + 24 个工程原则）**：整合 pstack 与 `cursor-team-kit`，按需加载；用户或项目已定义同名 Skill 时优先保留。
 - **5 个原生 Agent**：主 Agent `Poteto` 与子 Agent `poteto-agent`、`comment-sicko`、`ci-watcher`、`thermo-nuclear-code-quality-review`，模型随角色配置自动同步。
-- **工作流斜杠命令与常驻模式**：内置工作流以斜杠命令触发，`/poteto-mode` 支持会话级常驻模式。
+- **工作流斜杠命令**：内置工作流以斜杠命令触发。
 - **3 个原生工具**：`pstack_delegate`、`pstack_config`、`pstack_sessions`，用于多模型子任务委派、角色模型配置与工作区会话记录读取。
 - **Desktop 配置页（`Settings › pstack`）**：多服务器切换，以及单模型角色与评审面板（Panel）的模型与 Variant 配置；非 pstack 会话不注入额外提示词。
 
@@ -23,7 +23,7 @@ opencode plugin add @saltfishpr/opencode-pstack@latest
 ## 快速上手
 
 1. **配置角色模型**：在对话中运行 `/setup-pstack`，或打开 Desktop **Settings › pstack** 选择目标服务器并为各角色选择当前已启用的模型。未手动配置时按服务器可用模型自动推导默认分配。
-2. **开始使用工作流**：输入 `/poteto-mode <任务描述>`，直接运行具体工作流命令，或运行 `/poteto-mode on` 让当前会话后续每轮保持常驻模式（常用命令见下方参考）。
+2. **开始使用工作流**：输入 `/poteto-mode <任务描述>`，或直接运行具体工作流命令（常用命令见下方参考）。
 3. 不确定该选用哪个 Skill 时，运行 `/poteto-help <你的需求>` 获取推荐。
 
 ## 配置
@@ -99,15 +99,6 @@ opencode plugin add @saltfishpr/opencode-pstack@latest
 ### 命令
 
 本插件将全部 54 个非 `principle-*` 工作流 Skill 注册为原生斜杠命令（如 `/poteto-mode`、`/setup-pstack`、`/poteto-help`、`/arena`、`/swarm`、`/interrogate`、`/how`、`/why`、`/recall`、`/deslop`、`/control-ui`、`/verify-this`、`/fix-ci`、`/review-and-ship` 等），触发时将对应 Skill 附加到当前消息。
-
-其中 `/poteto-mode` 支持会话级常驻子命令：
-
-| 命令                  | 作用                                                           |
-| --------------------- | -------------------------------------------------------------- |
-| `/poteto-mode <任务>` | 单次调用 `poteto-mode` 工作流执行任务。                        |
-| `/poteto-mode on`     | 让当前会话后续每轮自动保持 `poteto-mode` 严格模式。            |
-| `/poteto-mode off`    | 退出当前会话的常驻模式。                                       |
-| `/poteto-mode status` | 查看当前会话是否处于常驻状态，以及当前预算与角色模型配置摘要。 |
 
 ### Agent
 

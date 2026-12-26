@@ -16,7 +16,7 @@
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | Server 生命周期     | `Plugin.define` 按 Location 执行 `setup`，不同 Location 可能加载各自的模块副本。                                                                                        | 每个 Location 单独注册并释放扩展；同一进程通过带版本的 `Symbol.for` 共享配置缓存和写队列。                                     |
 | Skill、Agent 与命令 | `skill.transform` 可按 ID 查询已有 Skill；`agent.transform` 按 ID 更新 Agent；`command.transform` 注册接收会话和 prompt 的命令。                                        | 只有 Skill 明确保留已有同名项。命令按 ID 附加 Skill，不另存一份正文；角色变更后通过 `agent.reload()` 更新子 Agent 的默认模型。 |
-| 会话与权限          | 宿主分别提供 `permission.assert`、`session.create`、`session.wait`、`session.synthetic` 和 `worktree.create`。会话指令可按键增删，`context` hook 可补充本轮系统上下文。 | 新建子会话、等待完成、唤醒父会话和启停常驻模式是独立操作。pstack 不自行运行模型，也不以新建 worktree 代替授权。                |
+| 会话与权限          | 宿主分别提供 `permission.assert`、`session.create`、`session.wait`、`session.synthetic` 和 `worktree.create`。会话指令可按键增删，`context` hook 可补充本轮系统上下文。 | 新建子会话、等待完成和唤醒父会话是独立操作。pstack 不自行运行模型，也不以新建 worktree 代替授权。                            |
 | 模型与配置          | `ctx.model.list()` 返回当前模型、启用状态与 Variant；`ctx.storage` 提供插件存储。                                                                                       | 候选模型取自当前服务器。配置写入与并发冲突由 Server 处理，GUI 不直接访问存储。                                                 |
 | Desktop 与 RPC      | Desktop 的 Rust/Rune 宿主运行 Psychoscript CommonJS。`gui/plugin.toml` 声明 `contract = "1.22"`，仅申请 `server-rpc`。                                                  | 设置页用 `Server.RpcAsync` 指定目标服务器，无需 `server-write`。`settings_search` 与 `AddSettingsPage` 的条目 ID 必须一致。    |
 
@@ -44,7 +44,7 @@ flowchart LR
 
 | 模块                                                 | 职责                                                                             |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `src/index.ts`、`src/location.ts`                    | 管理 Server 与 Location 各自的生命周期，注册扩展，处理会话指令和按需注入。       |
+| `src/index.ts`、`src/location.ts`                    | 管理 Server 与 Location 各自的生命周期，注册扩展，按需注入运行时提示词。         |
 | `src/catalog.ts`、`pstack/`                          | 从随包资源构造 Skill 和 Agent 目录，提供适配文档的位置与上游版本。               |
 | `src/config.ts`、`src/server.ts`                     | 定义角色模型规格和预算规则，解析有效配置，串行持久化并通知各 Location。          |
 | `src/tools.ts`、`src/delegate.ts`、`src/sessions.ts` | 分别负责工具入参契约、委派执行与回报、会话记录的范围检查和分页。                 |
@@ -111,11 +111,11 @@ sequenceDiagram
 
 读取默认从最近一页开始，返回前后分页位置。工具保留消息、工具输入输出和 Shell 记录，省略模型 reasoning；过长片段标记截断。总字符预算作用于返回的消息页，首条消息仍可单独返回，不是整次响应的硬上限。
 
-### 常驻模式与按需注入
+### 按需注入
 
-主 Agent `poteto` 自带常驻指令。其他 Agent 的会话可用 `/poteto-mode on` 开启会话级常驻模式，`off` 关闭，`status` 查看状态；这些子命令的回执不唤醒模型。普通工作流命令只向当前消息附加 Skill，不创建常驻指令。
+主 Agent `poteto` 自带常驻指令。普通工作流命令只向当前消息附加 Skill，不创建常驻指令。
 
-`context` hook 在命中 pstack Agent、常驻标记，或发现消息和系统上下文引用过包内 Skill、工具或委派结果时，才附加 `<pstack-runtime>`。该块给出本地资源路径、宿主映射与当前角色模型，同一上下文不重复插入。因此关闭常驻指令不会清除会话历史，也不等于后续上下文一定没有运行时块。
+`context` hook 在命中 pstack Agent，或发现消息和系统上下文引用过包内 Skill、工具或委派结果时，才附加 `<pstack-runtime>`。该块给出本地资源路径、宿主映射与当前角色模型，同一上下文不重复插入。因此历史消息引用过 pstack 后，后续上下文仍可能继续包含运行时块。
 
 ## 关键取舍与已知边界
 

@@ -12,8 +12,6 @@ import { PstackRpc } from "./rpc.js";
 import type { EffectiveConfig, PstackServer } from "./server.js";
 import { registerPstackTools } from "./tools.js";
 
-export const POTETO_MODE_INSTRUCTION_KEY = "pstack/poteto-mode";
-
 type PromptMention = { readonly start: number; readonly end: number; readonly text: string };
 
 function remapMention(mention: PromptMention, rawText: string, finalText: string): PromptMention | undefined {
@@ -68,15 +66,6 @@ function buildPotetoPrimaryInstructions(catalog: PstackCatalog): string {
     "Apply pstack's workflow discipline, principles, and concise unslopped style throughout the session.",
     "Use `pstack_delegate` for role/model/worktree/read-only subagent delegation, `pstack_config` for model settings, and `pstack_sessions` for workspace-scoped session transcripts and history.",
     "Read leaf `principle-*` skills on demand whenever you apply a principle.",
-  ].join("\n");
-}
-
-function buildPotetoModeSessionInstruction(catalog: PstackCatalog): string {
-  const potetoSkillPath = path.join(catalog.root, "skills", "poteto-mode", "SKILL.md");
-  return [
-    `Poteto mode is active for this session (pstack ${catalog.upstreamVersion}).`,
-    `Read \`${potetoSkillPath}\` in full (including its inline Principles index) and \`${catalog.harnessDocPath}\` once if you have not already read them in this session.`,
-    "Follow poteto-mode's Non-negotiables, Principles, and verification rules on every turn until `/poteto-mode off` is run.",
   ].join("\n");
 }
 
@@ -162,18 +151,7 @@ function hasRuntimeBlock(system: SessionContext["system"]): boolean {
 }
 
 function systemReferencesPstack(system: SessionContext["system"], catalog: PstackCatalog): boolean {
-  for (const part of system) {
-    const meta = part.metadata as
-      { readonly experimental?: { readonly instructions?: ReadonlyArray<{ readonly key?: unknown }> } } | undefined;
-    const entries = meta?.experimental?.instructions;
-    if (Array.isArray(entries) && entries.some((entry) => entry?.key === POTETO_MODE_INSTRUCTION_KEY)) {
-      return true;
-    }
-    if (part.text.includes(catalog.root) || part.text.includes(POTETO_MODE_INSTRUCTION_KEY)) {
-      return true;
-    }
-  }
-  return false;
+  return system.some((part) => part.text.includes(catalog.root));
 }
 
 function messagesReferencePstack(messages: SessionContext["messages"], catalog: PstackCatalog): boolean {
@@ -212,7 +190,6 @@ export class PstackLocation {
   private reloadGeneration = 0;
   private completedReloadGeneration = 0;
   private reloadPromise?: Promise<void>;
-  private readonly activePotetoSessions = new Set<string>();
   private readonly delegateManager: DelegateManager;
   private skillRegistration?: Registration;
   private agentRegistration?: Registration;
@@ -346,11 +323,6 @@ export class PstackLocation {
           name: skill.id,
           description: skill.description,
           execute: async (invocation) => {
-            if (skill.id === "poteto-mode") {
-              const handled = await this.tryHandlePotetoModeSubcommand(invocation.sessionID, invocation.prompt.text);
-              if (handled) return;
-            }
-
             const token = `/${skill.id}`;
             const rawText = invocation.prompt.text;
             const text = rawText.trim().length > 0 ? `${token} ${rawText}` : token;
@@ -385,7 +357,6 @@ export class PstackLocation {
 
       const isActive =
         PSTACK_AGENTS.has(event.agent) ||
-        this.activePotetoSessions.has(event.sessionID) ||
         systemReferencesPstack(event.system, catalog) ||
         messagesReferencePstack(event.messages, catalog);
 
@@ -410,90 +381,6 @@ export class PstackLocation {
       updateSettings: ({ revision, budget, roles }) => this.host.updateSettings(this.ctx, revision, budget, roles),
       resetSettings: ({ revision }) => this.host.resetSettings(this.ctx, revision),
     });
-  }
-
-  private async tryHandlePotetoModeSubcommand(sessionID: string, rawText: string): Promise<boolean> {
-    const subcommand = rawText.trim().toLowerCase();
-    if (subcommand !== "on" && subcommand !== "off" && subcommand !== "status") {
-      return false;
-    }
-
-    const catalog = this.host.getCatalog();
-
-    if (subcommand === "on") {
-      await this.ctx.session.instructions.entry.put({
-        sessionID,
-        key: POTETO_MODE_INSTRUCTION_KEY,
-        value: buildPotetoModeSessionInstruction(catalog),
-      });
-      this.activePotetoSessions.add(sessionID);
-      await this.ctx.session.synthetic({
-        sessionID,
-        description: "/poteto-mode on · Session instruction enabled",
-        text: `Poteto mode is now **ON** for this session (pstack ${catalog.upstreamVersion}). Run \`/poteto-mode off\` to disable or \`/poteto-mode status\` to inspect active models.`,
-        resume: false,
-      });
-      return true;
-    }
-
-    if (subcommand === "off") {
-      await this.ctx.session.instructions.entry.remove({
-        sessionID,
-        key: POTETO_MODE_INSTRUCTION_KEY,
-      });
-      this.activePotetoSessions.delete(sessionID);
-      await this.ctx.session.synthetic({
-        sessionID,
-        description: "/poteto-mode off · Session instruction removed",
-        text: "Poteto mode is now **OFF** for this session.",
-        resume: false,
-      });
-      return true;
-    }
-
-    // subcommand === "status"
-    const [entries, session, effective] = await Promise.all([
-      this.ctx.session.instructions.entry.list({ sessionID }).catch(() => []),
-      this.ctx.session.get({ sessionID }).catch(() => undefined),
-      this.host.resolveEffectiveConfig(this.ctx),
-    ]);
-
-    const instructionActive = entries.some((entry) => entry.key === POTETO_MODE_INSTRUCTION_KEY);
-    if (instructionActive) this.activePotetoSessions.add(sessionID);
-    else this.activePotetoSessions.delete(sessionID);
-
-    const agentActive = session?.agent === "poteto";
-    const modeLabel =
-      agentActive && instructionActive
-        ? "ON (Poteto primary agent + session instruction)"
-        : agentActive
-          ? "ON (Poteto primary agent)"
-          : instructionActive
-            ? "ON (session instruction)"
-            : "OFF";
-
-    const lines = [
-      `Poteto mode: **${modeLabel}**`,
-      `pstack version: ${catalog.upstreamVersion} (${catalog.skills.length} skills, ${catalog.workflowSkills.length} commands)`,
-      "",
-      "```",
-      formatRoleTable(effective.budget, effective.roles),
-      "```",
-    ];
-    if (effective.unavailableModels.length > 0) {
-      lines.push(
-        "",
-        `Unavailable configured models: ${effective.unavailableModels.join(", ")}. Run \`/setup-pstack\` or open Settings > pstack to update.`,
-      );
-    }
-
-    await this.ctx.session.synthetic({
-      sessionID,
-      description: `/poteto-mode status · ${modeLabel}`,
-      text: lines.join("\n"),
-      resume: false,
-    });
-    return true;
   }
 
   private ensureAgentsReloaded(): Promise<void> {
@@ -561,7 +448,6 @@ export class PstackLocation {
     await release(() => this.commandRegistration?.dispose());
     await release(() => this.agentRegistration?.dispose());
     await release(() => this.skillRegistration?.dispose());
-    this.activePotetoSessions.clear();
     if (this.acquired) await release(() => this.host.release(this.ctx));
 
     if (errors.length > 0) {

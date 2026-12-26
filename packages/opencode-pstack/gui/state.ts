@@ -7,15 +7,12 @@ import {
 import type { MutationResult } from "../src/rpc";
 import { callPstackRpc, type RpcFailure, type RpcResult } from "./rpc-client";
 import {
-  applyModelToRoleSpec,
   INHERIT_PARENT,
-  isBudget,
   LIST_ROLE_KEYS,
   modelBase,
   SINGLE_ROLE_KEYS,
   splitModelSpec,
   type AvailableModel,
-  type Budget,
   type ListRoleKey,
   type RoleConfig,
   type SettingsView,
@@ -24,9 +21,9 @@ import {
 
 const RPC_TIMEOUT_SEC = 10;
 const RETRY_DELAYS_SEC = [0.5, 1, 2] as const;
-const HOT_STATE_VERSION = 2;
+const HOT_STATE_VERSION = 3;
 
-type FormValues = Pick<SettingsView, "budget" | "roles">;
+type FormValues = Pick<SettingsView, "roles">;
 type LoadError = "unavailable" | "updatePlugin" | "loadFailed";
 
 interface Draft extends FormValues {
@@ -40,7 +37,7 @@ interface HotStateSnapshot {
   readonly drafts: (Draft & { serverKey: string })[];
 }
 
-type Action = "save" | "budget" | "reset";
+type Action = "save" | "reset";
 type ActionError =
   { key: "unavailable" | "updatePlugin" | "saveFailed" | "changed" } | { key: "invalid"; message: string };
 
@@ -64,9 +61,8 @@ export interface PstackState {
   version(): number;
   notifyUi(): void;
   ensureLoaded(): void;
-  setBudgetDraft(budget: Budget): void;
   updateSingleRole(key: SingleRoleKey, spec: string): void;
-  applyModelToSingleRoles(targetBase: string, targetVariants: readonly string[] | undefined): void;
+  applySpecToSingleRoles(targetSpec: string): void;
   hasBulkUndo(): boolean;
   undoBulkApply(): void;
   updatePanelEntry(key: ListRoleKey, index: number, spec: string): void;
@@ -75,7 +71,6 @@ export interface PstackState {
   movePanelEntry(key: ListRoleKey, index: number, delta: -1 | 1): void;
   discardDraft(): void;
   saveChanges(): Promise<void>;
-  applyBudget(): Promise<void>;
   resetToDefaults(): Promise<void>;
 }
 
@@ -106,7 +101,7 @@ function isHotState(value: unknown): value is HotStateSnapshot {
   for (const draft of value.drafts as unknown[]) {
     if (
       !isRecord(draft) ||
-      Object.keys(draft).length !== 5 ||
+      Object.keys(draft).length !== 4 ||
       typeof draft.serverKey !== "string" ||
       draft.serverKey.trim() === "" ||
       keys.has(draft.serverKey) ||
@@ -114,10 +109,8 @@ function isHotState(value: unknown): value is HotStateSnapshot {
       !Number.isSafeInteger(draft.baseRevision) ||
       draft.baseRevision < 0 ||
       !isRecord(draft.base) ||
-      Object.keys(draft.base).length !== 2 ||
-      !isBudget(draft.base.budget) ||
+      Object.keys(draft.base).length !== 1 ||
       !isRoleConfig(draft.base.roles) ||
-      !isBudget(draft.budget) ||
       !isRoleConfig(draft.roles)
     )
       return false;
@@ -137,11 +130,7 @@ function rolesEqual(a: RoleConfig, b: RoleConfig): boolean {
 }
 
 function valuesEqual(a: FormValues, b: FormValues): boolean {
-  return a.budget === b.budget && rolesEqual(a.roles, b.roles);
-}
-
-export function hasRoleEdits(draft: Draft | undefined): boolean {
-  return draft !== undefined && !rolesEqual(draft.roles, draft.base.roles);
+  return rolesEqual(a.roles, b.roles);
 }
 
 function rpcErrorKey(err: RpcFailure): "unavailable" | "updatePlugin" | undefined {
@@ -150,7 +139,7 @@ function rpcErrorKey(err: RpcFailure): "unavailable" | "updatePlugin" | undefine
 }
 
 function isAction(tag: string | undefined): tag is Action {
-  return tag === "save" || tag === "budget" || tag === "reset";
+  return tag === "save" || tag === "reset";
 }
 
 export function createPstackState(ctx: WindowContext, selection: ServerSelection): PstackState {
@@ -298,10 +287,10 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     if (!snap) return;
     const settings = snap.settings;
     const draft = drafts.get(snap.serverKey);
-    const next = edit(draft ?? settings);
+    const base = draft?.base ?? { roles: settings.roles };
+    const next = edit(draft ?? base);
     if (!next) return;
     if (!options?.keepUndo) bulkUndo.delete(snap.serverKey);
-    const base = draft?.base ?? { budget: settings.budget, roles: settings.roles };
     if (valuesEqual(next, base) || valuesEqual(next, settings)) {
       drafts.delete(snap.serverKey);
     } else {
@@ -312,9 +301,9 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
   }
 
   function editPanel(key: ListRoleKey, edit: (entries: readonly string[]) => string[] | undefined): void {
-    editDraft(({ budget, roles }) => {
+    editDraft(({ roles }) => {
       const entries = edit(roles[key]);
-      if (entries) return { budget, roles: { ...roles, [key]: entries } };
+      if (entries) return { roles: { ...roles, [key]: entries } };
     });
   }
 
@@ -374,27 +363,19 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     if (!snap) return;
     const draft = drafts.get(snap.serverKey);
     if (!draft) return;
-    const { baseRevision: revision, budget, roles } = draft;
+    const { baseRevision: revision, roles } = draft;
     await runMutation(
       snap.serverKey,
       "save",
-      () => callPstackRpc(Server, snap.serverKey, "updateSettings", { revision, budget, roles }, RPC_TIMEOUT_SEC),
+      () =>
+        callPstackRpc(
+          Server,
+          snap.serverKey,
+          "updateSettings",
+          { revision, budget: snap.settings.budget, roles },
+          RPC_TIMEOUT_SEC,
+        ),
       () => I18n.T("actions.saved"),
-    );
-  }
-
-  async function applyBudget(): Promise<void> {
-    const snap = readyEditableSnapshot();
-    if (!snap) return;
-    const draft = drafts.get(snap.serverKey);
-    if (hasRoleEdits(draft)) return;
-    const budget = draft?.budget ?? snap.settings.budget;
-    const revision = draft?.baseRevision ?? snap.settings.revision;
-    await runMutation(
-      snap.serverKey,
-      "budget",
-      () => callPstackRpc(Server, snap.serverKey, "applyBudget", { revision, budget }, RPC_TIMEOUT_SEC),
-      () => I18n.T("budget.applied", { budget: I18n.T(`budget.${budget}`) }),
     );
   }
 
@@ -427,30 +408,28 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     version: () => store.version(),
     notifyUi: () => store.notify(),
     ensureLoaded: () => store.ensureLoaded(),
-    setBudgetDraft: (budget) => editDraft(({ roles }) => ({ budget, roles })),
-    updateSingleRole: (key, spec) => editDraft(({ budget, roles }) => ({ budget, roles: { ...roles, [key]: spec } })),
-    applyModelToSingleRoles: (targetBase, targetVariants) => {
+    updateSingleRole: (key, spec) => editDraft(({ roles }) => ({ roles: { ...roles, [key]: spec } })),
+    applySpecToSingleRoles: (targetSpec) => {
       const snap = readyEditableSnapshot();
       if (!snap) return;
       const before = drafts.get(snap.serverKey);
-      const beforeValues: FormValues = before ?? { budget: snap.settings.budget, roles: snap.settings.roles };
+      const beforeValues: FormValues = before ?? { roles: snap.settings.roles };
       let changed = false;
       editDraft(
-        ({ budget, roles }) => {
+        ({ roles }) => {
           const nextRoles = { ...roles };
           for (const key of SINGLE_ROLE_KEYS) {
-            const nextSpec = applyModelToRoleSpec(roles[key], targetBase, targetVariants);
-            if (nextSpec === roles[key]) continue;
-            nextRoles[key] = nextSpec;
+            if (roles[key] === targetSpec) continue;
+            nextRoles[key] = targetSpec;
             changed = true;
           }
-          return changed ? { budget, roles: nextRoles } : undefined;
+          return changed ? { roles: nextRoles } : undefined;
         },
         { keepUndo: true },
       );
       if (!changed) return;
       const after = drafts.get(snap.serverKey);
-      const afterValues: FormValues = after ?? { budget: snap.settings.budget, roles: snap.settings.roles };
+      const afterValues: FormValues = after ?? { roles: snap.settings.roles };
       if (valuesEqual(beforeValues, afterValues)) return;
       bulkUndo.set(snap.serverKey, { draft: before });
     },
@@ -497,7 +476,6 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
       }),
     discardDraft,
     saveChanges,
-    applyBudget,
     resetToDefaults,
   };
 }

@@ -408,7 +408,6 @@ export class PstackLocation {
     this.rpcRegistration = await this.ctx.rpc.register(PstackRpc, {
       getSettings: () => this.host.getSettingsView(this.ctx),
       updateSettings: ({ revision, budget, roles }) => this.host.updateSettings(this.ctx, revision, budget, roles),
-      applyBudget: ({ revision, budget }) => this.host.applyBudget(this.ctx, revision, budget),
       resetSettings: ({ revision }) => this.host.resetSettings(this.ctx, revision),
     });
   }

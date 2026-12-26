@@ -1,6 +1,6 @@
-import type { AvailableModel, Budget, RoleConfig, SettingsView } from "../src/rpc";
+import type { AvailableModel, RoleConfig, SettingsView } from "../src/rpc";
 
-export type { AvailableModel, Budget, RoleConfig, SettingsView };
+export type { AvailableModel, RoleConfig, SettingsView };
 
 export const SINGLE_ROLE_KEYS = [
   "feature, refactoring",
@@ -20,10 +20,6 @@ export const LIST_ROLE_KEYS = [
 export type ListRoleKey = (typeof LIST_ROLE_KEYS)[number];
 
 export const INHERIT_PARENT = "inherit-parent";
-
-export function isBudget(value: unknown): value is Budget {
-  return value === "large" || value === "medium" || value === "small";
-}
 
 export function modelBase(model: Pick<AvailableModel, "providerID" | "modelID">): string {
   return `${model.providerID}/${model.modelID}`;
@@ -49,17 +45,6 @@ export function joinModelSpec(base: string, variant: string | undefined): string
   return `${base}#${variant}`;
 }
 
-export function applyModelToRoleSpec(
-  spec: string,
-  targetBase: string,
-  targetVariants: readonly string[] | undefined,
-): string {
-  if (targetBase === INHERIT_PARENT) return INHERIT_PARENT;
-  const { variant } = splitModelSpec(spec);
-  const preservedVariant = variant !== undefined && targetVariants?.includes(variant) === true ? variant : undefined;
-  return joinModelSpec(targetBase, preservedVariant);
-}
-
 export interface BulkModelPreview {
   readonly changed: number;
   readonly touched: number;
@@ -67,20 +52,20 @@ export interface BulkModelPreview {
   readonly variantClears: number;
 }
 
-export function previewSingleRoleModel(
+export function previewSingleRoleSpec(
   activeRoles: RoleConfig,
   savedRoles: RoleConfig,
-  targetBase: string,
-  targetVariants: readonly string[] | undefined,
+  targetSpec: string,
 ): BulkModelPreview {
   let changed = 0;
   let touched = 0;
   let variantResets = 0;
   let variantClears = 0;
+  const { base: targetBase, variant: targetVariant } = splitModelSpec(targetSpec);
 
   for (const key of SINGLE_ROLE_KEYS) {
     const current = activeRoles[key];
-    const next = applyModelToRoleSpec(current, targetBase, targetVariants);
+    const next = targetBase === INHERIT_PARENT ? INHERIT_PARENT : targetSpec;
     if (next === current) continue;
     changed += 1;
     if (current !== savedRoles[key]) touched += 1;
@@ -88,7 +73,7 @@ export function previewSingleRoleModel(
     if (variant === undefined) continue;
     if (targetBase === INHERIT_PARENT) {
       variantClears += 1;
-    } else if (targetVariants?.includes(variant) !== true) {
+    } else if (targetVariant === undefined) {
       variantResets += 1;
     }
   }

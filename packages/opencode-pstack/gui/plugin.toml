@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-pstack"
 name = "pstack"
-version = "0.1.0"
+version = "0.2.0"
 contract = "1.22"
 description = "Configure reasoning effort and per-role models for pstack workflows."
 entry = "init.js"

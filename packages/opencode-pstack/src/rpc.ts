@@ -47,13 +47,6 @@ export const PstackRpc = Rpc.define({
       }),
       output: MutationResultSchema,
     },
-    applyBudget: {
-      input: z.strictObject({
-        revision: RevisionSchema,
-        budget: BudgetSchema,
-      }),
-      output: MutationResultSchema,
-    },
     resetSettings: {
       input: z.strictObject({
         revision: RevisionSchema,

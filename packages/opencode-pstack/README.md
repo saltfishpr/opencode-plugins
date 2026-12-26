@@ -8,7 +8,7 @@
 - **5 个原生 Agent**：主 Agent `Poteto` 与子 Agent `poteto-agent`、`comment-sicko`、`ci-watcher`、`thermo-nuclear-code-quality-review`，模型随角色配置自动同步。
 - **工作流斜杠命令与常驻模式**：内置工作流以斜杠命令触发，`/poteto-mode` 支持会话级常驻模式。
 - **3 个原生工具**：`pstack_delegate`、`pstack_config`、`pstack_sessions`，用于多模型子任务委派、角色模型配置与工作区会话记录读取。
-- **Desktop 配置页（`Settings › pstack`）**：多服务器切换、推理预算（`large` / `medium` / `small`）调整，以及单模型角色与评审面板（Panel）的模型与 Variant 配置；非 pstack 会话不注入额外提示词。
+- **Desktop 配置页（`Settings › pstack`）**：多服务器切换，以及单模型角色与评审面板（Panel）的模型与 Variant 配置；非 pstack 会话不注入额外提示词。
 
 ## 安装
 
@@ -22,7 +22,7 @@ opencode plugin add @saltfishpr/opencode-pstack@latest
 
 ## 快速上手
 
-1. **配置角色模型**：在对话中运行 `/setup-pstack`，或打开 Desktop **Settings › pstack** 选择目标服务器、设置推理预算并为各角色选择当前已启用的模型。未手动配置时按服务器可用模型自动推导默认分配。
+1. **配置角色模型**：在对话中运行 `/setup-pstack`，或打开 Desktop **Settings › pstack** 选择目标服务器并为各角色选择当前已启用的模型。未手动配置时按服务器可用模型自动推导默认分配。
 2. **开始使用工作流**：输入 `/poteto-mode <任务描述>`，直接运行具体工作流命令，或运行 `/poteto-mode on` 让当前会话后续每轮保持常驻模式（常用命令见下方参考）。
 3. 不确定该选用哪个 Skill 时，运行 `/poteto-help <你的需求>` 获取推荐。
 

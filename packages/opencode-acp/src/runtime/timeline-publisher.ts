@@ -1,4 +1,4 @@
-import type { AcpSession, SessionEvent } from "../acp/index.js";
+import type { AcpSession, SessionEvent, TimelineItem } from "../acp/index.js";
 import { logWarn } from "../log.js";
 import type { TimelineDeltaItemTypeDto, TimelinePatchEvent, TimelinePatchOp } from "../rpc.js";
 
@@ -17,6 +17,7 @@ export interface TimelinePublisherOptions {
   readonly epoch: string;
   readonly session: AcpSession;
   readonly emit: (patch: TimelinePatchEvent) => Promise<void> | void;
+  readonly projectItem?: (item: TimelineItem) => TimelineItem;
 }
 
 /**
@@ -123,7 +124,7 @@ export class TimelinePublisher {
         this.enqueueEmit(event.revision, [
           {
             kind: "append",
-            item: event.item,
+            item: this.projectItem(event.item),
           },
         ]);
         return;
@@ -133,7 +134,7 @@ export class TimelinePublisher {
         this.enqueueEmit(event.revision, [
           {
             kind: "update",
-            item: event.item,
+            item: this.projectItem(event.item),
           },
         ]);
         return;
@@ -162,6 +163,10 @@ export class TimelinePublisher {
       default:
         return;
     }
+  }
+
+  private projectItem(item: TimelineItem): TimelineItem {
+    return this.options.projectItem === undefined ? item : this.options.projectItem(item);
   }
 
   private scheduleFlush(): void {

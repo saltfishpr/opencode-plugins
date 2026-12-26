@@ -337,16 +337,16 @@ function targetSummary(
   I18n: I18nService,
   targets: readonly Target[],
   title: string,
-  isAgyRead: boolean,
+  useDisplayPath: boolean,
 ): string | undefined {
   if (targets.length === 0) return undefined;
   if (targets.length > 1) {
     const label = I18n.T("timeline.tool.fileCount", { count: targets.length });
-    return !isAgyRead && title.includes(label) ? undefined : label;
+    return !useDisplayPath && title.includes(label) ? undefined : label;
   }
   const target = targets[0];
   if (target === undefined) return undefined;
-  if (isAgyRead) return target.display || target.name || undefined;
+  if (useDisplayPath) return target.display || target.name || undefined;
   if (title.includes(target.path) || (target.name.length > 0 && title.includes(target.name))) {
     return target.directory.length > 0 ? target.directory : undefined;
   }
@@ -479,7 +479,7 @@ function renderShellCard(
   );
 }
 
-export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCallItemDto, agentId?: string): UiNode {
+export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCallItemDto): UiNode {
   const { I18n, Links, view, target, state } = ctx;
   const kind = normalizeKind(item.kind);
   const shellView = extractShellCommandView(item);
@@ -488,16 +488,12 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
 
   const rawTitle = item.title?.trim();
   const kindTitle = I18n.T(TOOL_META[kind].labelKey);
-  // Built-in presentation override for the `agy` ACP agent's read calls.
-  const isAgyRead = agentId === "agy" && kind === "read";
-  const baseTitle = isAgyRead
-    ? kindTitle
-    : rawTitle && rawTitle.length > 0
-      ? rawTitle
-      : (shellView?.command ?? kindTitle);
+  const hasRawTitle = rawTitle !== undefined && rawTitle.length > 0;
+  const baseTitle = hasRawTitle ? rawTitle : (shellView?.command ?? kindTitle);
   const title = shellView !== undefined ? collapseShellLine(baseTitle) : baseTitle;
   const shellSummary = shellView?.summary !== undefined ? collapseShellLine(shellView.summary) : undefined;
-  const subtitle = shellSummary ?? targetSummary(I18n, targets, title, isAgyRead);
+  const useDisplayPath = !hasRawTitle && shellView === undefined;
+  const subtitle = shellSummary ?? targetSummary(I18n, targets, title, useDisplayPath);
   const primaryTarget = targets[0];
   const args =
     targets.length === 1 && primaryTarget && primaryTarget.lines.length > 0

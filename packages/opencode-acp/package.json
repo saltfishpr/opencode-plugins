@@ -26,6 +26,7 @@
     "build": "node ../../scripts/build-gui.mjs",
     "dev": "node ../../scripts/build-gui.mjs --watch",
     "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json",
+    "test": "vitest run",
     "prepack": "pnpm run build"
   },
   "dependencies": {
@@ -39,6 +40,7 @@
     "@opencode/client": "catalog:",
     "@saltfishpr/opencode-shared-gui": "workspace:*",
     "@types/node": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

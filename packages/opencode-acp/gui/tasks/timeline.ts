@@ -29,12 +29,7 @@ const HEADER_TITLE = Object.freeze({
   truncate: true,
 });
 
-function renderTimelineItem(
-  ctx: TimelineRenderContext,
-  agentId: string | undefined,
-  item: TimelineItemDto,
-  isLastAndActive: boolean,
-): UiNode {
+function renderTimelineItem(ctx: TimelineRenderContext, item: TimelineItemDto, isLastAndActive: boolean): UiNode {
   switch (item.type) {
     case "user_message":
       return renderUserMessage(ctx, item);
@@ -43,7 +38,7 @@ function renderTimelineItem(
     case "agent_thought":
       return renderAgentThought(ctx, item);
     case "tool_call":
-      return renderToolCall(ctx, item, agentId);
+      return renderToolCall(ctx, item);
     case "plan":
       return renderPlan(ctx.I18n, item);
     case "compaction":
@@ -211,7 +206,7 @@ export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, a
       (item) => `acp-tl-item-${target.key}-${taskId}-${epoch}-${item.seq}`,
       (item, index) =>
         `${tl.itemVersion(item.seq)}|${appearanceVersion}|${index === streamingIndex ? 1 : 0}|${state.resources.imageStateForSeq(item.seq)}|${state.resources.diffVersionForSeq(item.seq)}`,
-      (item, index) => renderTimelineItem(ctx, task?.agentId, item, index === streamingIndex),
+      (item, index) => renderTimelineItem(ctx, item, index === streamingIndex),
     ),
   );
 

@@ -18,6 +18,7 @@ import {
   AcpUnsupportedCapabilityError,
   type AcpClient,
   type AcpSession,
+  type TimelineItem,
   type TimelineSnapshot,
   type UsageSnapshot,
 } from "../acp/index.js";
@@ -34,6 +35,7 @@ import {
   type TimelineSnapshotDto,
   type UsageSummary,
 } from "../rpc.js";
+import type { AgentAdapterRegistry, ResolvedTimelineProjector } from "./adapters/index.js";
 import type { AcpClientPool } from "./client-pool.js";
 import type { PermissionBridge } from "./permission-bridge.js";
 import { toTaskSummary, type StoredTaskRecord, type TaskStore } from "./task-store.js";
@@ -97,6 +99,7 @@ interface RuntimeTask {
   epoch: string;
   activeSession?: AcpSession;
   timelinePublisher?: TimelinePublisher;
+  timelineProjector?: ResolvedTimelineProjector;
   unregisterUsage?: () => void;
   unregisterPermission?: () => void;
   timelineCache?: TimelineSnapshotDto;
@@ -213,13 +216,18 @@ function toTimelineSnapshot(
   epoch: string,
   snapshot: TimelineSnapshot,
   loadedFromAgent: boolean,
+  timelineProjector: ResolvedTimelineProjector | undefined,
 ): TimelineSnapshotDto {
+  const items =
+    timelineProjector === undefined || timelineProjector.isNoop
+      ? snapshot.items
+      : snapshot.items.map((item) => timelineProjector.projectItem(item));
   return {
     taskId,
     epoch,
     revision: snapshot.revision,
     currentTurn: snapshot.currentTurn,
-    items: snapshot.items,
+    items,
     loadedFromAgent,
   };
 }
@@ -388,6 +396,7 @@ export interface TaskManagerDeps {
   readonly getSessionKind: (sessionID: string) => Promise<SessionKind>;
   readonly getAgent: (id: string) => Promise<AgentConfig | undefined>;
   readonly getAgents: () => Promise<readonly AgentConfig[]>;
+  readonly adapters: AgentAdapterRegistry;
 }
 
 /**
@@ -399,10 +408,13 @@ export class TaskManager {
   private readonly deletedSessions = new Set<string>();
   private readonly instructionQueues = new Map<string, Promise<void>>();
   private readonly syncedSessions = new Set<string>();
+  private readonly adapters: AgentAdapterRegistry;
   private events?: RpcEvents;
   private disposed = false;
 
-  constructor(private readonly deps: TaskManagerDeps) {}
+  constructor(private readonly deps: TaskManagerDeps) {
+    this.adapters = deps.adapters;
+  }
 
   setEventEmitter(events: RpcEvents): void {
     this.events = events;
@@ -777,7 +789,13 @@ export class TaskManager {
     if (activeSession !== undefined) {
       // Flush coalesced deltas before capturing the snapshot so revision boundaries stay exact.
       task.timelinePublisher?.flush();
-      const snapshot = toTimelineSnapshot(record.id, task.epoch, activeSession.getTimeline(), false);
+      const snapshot = toTimelineSnapshot(
+        record.id,
+        task.epoch,
+        activeSession.getTimeline(),
+        false,
+        task.timelineProjector,
+      );
       task.timelineCache = snapshot;
       return {
         task: toTaskSummary(task.record, task.pendingPermissions),
@@ -1023,7 +1041,13 @@ export class TaskManager {
 
       const session = this.getUsableSession(task);
       if (session !== undefined) {
-        task.timelineCache = toTimelineSnapshot(task.record.id, task.epoch, session.getTimeline(), false);
+        task.timelineCache = toTimelineSnapshot(
+          task.record.id,
+          task.epoch,
+          session.getTimeline(),
+          false,
+          task.timelineProjector,
+        );
       }
 
       const stopReason = task.stopReason;
@@ -1083,20 +1107,35 @@ export class TaskManager {
           const liveOnClient = client.getSession(acpSessionId);
           if (liveOnClient !== undefined && liveOnClient.getSnapshot().lifecycle === "active") {
             restoredSession = liveOnClient;
-            this.attachSession(task, liveOnClient, false, true);
-            const snapshot = toTimelineSnapshot(task.record.id, task.epoch, liveOnClient.getTimeline(), false);
+            this.attachSession(task, liveOnClient, false, true, client, agentConfig);
+            const snapshot = toTimelineSnapshot(
+              task.record.id,
+              task.epoch,
+              liveOnClient.getTimeline(),
+              false,
+              task.timelineProjector,
+            );
             task.timelineCache = snapshot;
             return { timeline: snapshot };
           }
 
           const restored = await this.restoreSession(task, client, agentConfig, acpSessionId);
           restoredSession = restored.session;
-          this.attachSession(task, restored.session, restored.loadedHistory, true, restored.browserReservation);
+          this.attachSession(
+            task,
+            restored.session,
+            restored.loadedHistory,
+            true,
+            client,
+            agentConfig,
+            restored.browserReservation,
+          );
           const snapshot = toTimelineSnapshot(
             task.record.id,
             task.epoch,
             restored.session.getTimeline(),
             restored.loadedHistory,
+            task.timelineProjector,
           );
           task.timelineCache = snapshot;
           return { timeline: snapshot };
@@ -1147,7 +1186,7 @@ export class TaskManager {
       acpSessionId: session.sessionId,
       updatedAt: Date.now(),
     };
-    this.attachSession(task, session, false, false, attachedBrowserReservation);
+    this.attachSession(task, session, false, false, client, agentConfig, attachedBrowserReservation);
 
     if (!this.isSessionDeleted(task)) {
       await this.deps.store.put(task.record).catch((error: unknown) => {
@@ -1475,8 +1514,14 @@ export class TaskManager {
 
       const live = client.getSession(acpSessionId);
       if (live !== undefined && live.getSnapshot().lifecycle === "active") {
-        this.attachSession(task, live, false, true);
-        const snapshot = toTimelineSnapshot(task.record.id, task.epoch, live.getTimeline(), false);
+        this.attachSession(task, live, false, true, client, agentConfig);
+        const snapshot = toTimelineSnapshot(
+          task.record.id,
+          task.epoch,
+          live.getTimeline(),
+          false,
+          task.timelineProjector,
+        );
         task.timelineCache = snapshot;
         return { timeline: snapshot };
       }
@@ -1509,8 +1554,14 @@ export class TaskManager {
         session.sessionId,
         agentConfig,
       );
-      this.attachSession(task, session, true, true, attachedBrowserReservation);
-      const snapshot = toTimelineSnapshot(task.record.id, task.epoch, session.getTimeline(), true);
+      this.attachSession(task, session, true, true, client, agentConfig, attachedBrowserReservation);
+      const snapshot = toTimelineSnapshot(
+        task.record.id,
+        task.epoch,
+        session.getTimeline(),
+        true,
+        task.timelineProjector,
+      );
       task.timelineCache = snapshot;
       return { timeline: snapshot };
     } catch (error) {
@@ -1523,6 +1574,8 @@ export class TaskManager {
     session: AcpSession,
     loadedFromAgent: boolean,
     forceRotateEpoch: boolean,
+    client: AcpClient,
+    agentConfig: AgentConfig,
     browserReservation?: BrowserDelegationReservation,
   ): void {
     if (task.activeSession === session) {
@@ -1535,6 +1588,14 @@ export class TaskManager {
     const shouldRotateEpoch =
       forceRotateEpoch || loadedFromAgent || task.activeSession !== undefined || task.timelineCache !== undefined;
     this.detachSession(task, { closeRemote: false });
+    task.timelineProjector = this.adapters.createSessionProjector({
+      taskId: task.record.id,
+      cwd: this.deps.ctx.location.directory,
+      agentId: task.record.agentId,
+      agentConfig,
+      agentInfo: client.agentInfo ?? null,
+      agentCapabilities: client.agentCapabilities ?? null,
+    });
 
     // Reuse the initial epoch on first newSession attachment so any empty snapshot
     // served while newSession was in flight merges cleanly with live patches.
@@ -1563,11 +1624,15 @@ export class TaskManager {
       );
     });
 
+    const projector = task.timelineProjector;
     task.timelinePublisher = new TimelinePublisher({
       opencodeSessionId: task.record.opencodeSessionId,
       taskId: task.record.id,
       epoch,
       session,
+      ...(projector !== undefined && !projector.isNoop
+        ? { projectItem: (item: TimelineItem) => projector.projectItem(item) }
+        : {}),
       emit: async (patch) => {
         if (this.disposed || this.isSessionDeleted(task) || this.events === undefined) {
           return;
@@ -1576,7 +1641,13 @@ export class TaskManager {
       },
     });
 
-    task.timelineCache = toTimelineSnapshot(task.record.id, epoch, session.getTimeline(), loadedFromAgent);
+    task.timelineCache = toTimelineSnapshot(
+      task.record.id,
+      epoch,
+      session.getTimeline(),
+      loadedFromAgent,
+      task.timelineProjector,
+    );
 
     // ACP reports session-level usage through `usage_update`; mirror it into the task record so
     // `listTasks` and `taskUpdated` carry the latest context usage.
@@ -1605,6 +1676,7 @@ export class TaskManager {
         task.epoch,
         session.getTimeline(),
         task.timelineCache?.loadedFromAgent ?? false,
+        task.timelineProjector,
       );
       this.detachSession(task, { closeRemote: false });
     });
@@ -1618,6 +1690,8 @@ export class TaskManager {
     task.unregisterUsage = undefined;
     task.timelinePublisher?.dispose();
     task.timelinePublisher = undefined;
+    task.timelineProjector?.dispose();
+    task.timelineProjector = undefined;
     task.unregisterPermission?.();
     task.unregisterPermission = undefined;
 

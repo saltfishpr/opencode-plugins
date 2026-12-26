@@ -61,6 +61,7 @@ flowchart LR
 | `src/runtime/task-manager.ts`、`src/runtime/task-store.ts`                                 | 前者管理活跃任务、会话绑定与结果投递；后者只保存可在重启后读取的任务索引。                              |
 | `src/runtime/client-pool.ts`、`src/runtime/catalog.ts`、`src/runtime/permission-bridge.ts` | 复用当前目录下的 Agent 进程，按需探测能力，并将反向权限请求交给所属 OpenCode 会话。                     |
 | `src/acp/`、`src/runtime/timeline-publisher.ts`                                            | ACP 客户端维护协议会话与时间线；发布器把时间线变化转换为 Desktop 可消费的有序增量。                     |
+| `src/runtime/adapters/`                                                                    | 按 Agent 匹配的可插拔适配层，把 Agent 特有的时间线内容转换为标准 ACP 表示。                             |
 | `src/rpc.ts`、`gui/`                                                                       | `AcpRpc` 定义设置、任务与时间线的传输契约；Desktop 设置页按 Server 读写，任务视图按 OpenCode 会话路由。 |
 
 ### 跨包协作边界
@@ -99,6 +100,12 @@ flowchart LR
 任务索引保存状态、ACP 会话 ID 和已知用量等摘要，不存完整时间线。活跃时由 `AcpSession` 根据协议更新分别维护会话快照与有序时间线。读取本地快照无需询问 Agent；内存历史缺失时，查看详情要求原 Agent 仍已启用且支持 `session/load`。加载失败时返回任务摘要和原因。追问优先复用活跃会话，其次加载原会话；符合回退条件时可用 `session/resume` 续聊，但不能把它当作完整历史回放。
 
 GUI 获取快照期间暂存增量。服务端用 `epoch` 区分不同会话绑定，在同一 `epoch` 内用 `baseRevision` 和 `revision` 衔接快照与增量。发布器可合并连续的纯文本增量，遇到结构变更则先发送已缓存的文本。GUI 忽略快照已覆盖的版本，遇到版本缺口或找不到增量目标时重新取快照，不拼接不完整的时间线。
+
+公共运行时只处理标准 ACP 时间线。ACP 协议已有原生图片内容块，但部分 Agent 会把本地图片降级为文本占位或文件链接。这类兼容逻辑放在按 Agent 匹配的适配器中，不进入公共运行时。未匹配适配器时，时间线保持原始协议数据，也不读取本地文件。
+
+适配器优先按协议声明的 Agent 身份匹配，其次按配置的启动命令，最后在缺少前两类信息时回退到 Agent ID。一个会话只使用一个适配器。同一会话内的快照和增量必须经过同一投影结果。适配器投影失败时保留原始内容，日志不记录路径或内容。
+
+适配器可以把工具调用引用的本地图片转换为标准图片内容块。图片读取只用于时间线展示，不写入任务索引，也不改变 RPC 契约和 GUI 渲染。读取只接受 Agent 明确引用且符合大小、格式和数量限制的本地文件。失败或超限时保留原始文本。缓存只保留成功结果，避免同一会话重复读取。
 
 协议层不变量见 [ACP 子模块指南](./src/acp/AGENTS.md)；字段映射与更新语义见[协议专题](./src/acp/docs/protocol-semantics.md)，回放隔离与事件顺序见[时间线专题](./src/acp/docs/timeline-and-replay.md)。
 

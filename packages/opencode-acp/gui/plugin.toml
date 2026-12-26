@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-acp"
 name = "ACP"
-version = "0.3.0"
+version = "0.3.1"
 contract = "1.22"
 description = "Configure external ACP agents and view live delegated ACP task timelines."
 entry = "init.js"

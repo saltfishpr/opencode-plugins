@@ -5,6 +5,7 @@ import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 import { delay, untilAbort } from "./async.js";
 import { logDebug, logWarn } from "./log.js";
 import { AcpRpc } from "./rpc.js";
+import { createDefaultAdapterRegistry } from "./runtime/adapters/index.js";
 import { AgentCatalogService, sanitizeProbeError } from "./runtime/catalog.js";
 import { AcpClientPool } from "./runtime/client-pool.js";
 import { PermissionBridge } from "./runtime/permission-bridge.js";
@@ -125,6 +126,7 @@ export class AcpLocation {
     const pool = new AcpClientPool(cwd);
     const catalog = new AgentCatalogService(cwd, pool);
     const permissionBridge = new PermissionBridge(this.ctx);
+    const adapters = createDefaultAdapterRegistry();
 
     let taskManager!: TaskManager;
     const store = new TaskStore(this.ctx, (taskId) => taskManager.isTaskActiveInProcess(taskId));
@@ -136,6 +138,7 @@ export class AcpLocation {
       getSessionKind: this.getSessionKind,
       getAgent: (id) => this.host.getAgent(this.ctx, id),
       getAgents: () => this.host.getAgents(this.ctx),
+      adapters,
     });
 
     this.pool = pool;

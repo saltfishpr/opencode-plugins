@@ -2,7 +2,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { SessionInfo, SessionMessageAssistantText } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
-import { MailboxRpc, type MailboxReservation } from "@saltfishpr/opencode-mailbox/rpc";
+import { MailboxRpc, type MailboxSessionReservation } from "@saltfishpr/opencode-mailbox/rpc";
 
 import {
   formatModelSpec,
@@ -119,15 +119,14 @@ export class DelegateManager {
     const baseDir = worktreeDirectory ?? existingSession?.location.directory ?? this.ctx.location.directory;
     const files = this.buildFileAttachments(input.files, baseDir);
 
-    let mailboxReservation: MailboxReservation | undefined;
+    let mailboxReservation: MailboxSessionReservation | undefined;
     let warning = resolvedModel.warning;
     if (input.mailbox === true) {
       try {
-        mailboxReservation = await this.ctx.rpc(MailboxRpc).reserveDelegation({
+        mailboxReservation = await this.ctx.rpc(MailboxRpc).reserveSession({
           parentSessionID: callCtx.sessionID,
           parentAgent: callCtx.agent,
-          kind: "native",
-          ...(isResume && existingSession !== undefined ? { sessionID: existingSession.id } : {}),
+          ...(isResume && existingSession !== undefined ? { resumeSessionID: existingSession.id } : {}),
           ...(input.title !== undefined && input.title.trim().length > 0
             ? { alias: input.title.trim(), title: input.title.trim() }
             : { alias: targetAgent }),
@@ -203,7 +202,7 @@ export class DelegateManager {
       }
     } catch (error) {
       if (mailboxReservation !== undefined) {
-        await this.releaseMailbox(mailboxReservation.reservationId);
+        await this.releaseMailbox(mailboxReservation.mailboxId);
       }
       throw error;
     }
@@ -493,15 +492,15 @@ export class DelegateManager {
   }
 
   private async activateMailbox(
-    reservation: MailboxReservation,
-    nativeSessionID: string,
+    reservation: MailboxSessionReservation,
+    sessionID: string,
     agent: string,
     title: string | undefined,
   ): Promise<void> {
     try {
-      await this.ctx.rpc(MailboxRpc).activateDelegation({
-        reservationId: reservation.reservationId,
-        nativeSessionID,
+      await this.ctx.rpc(MailboxRpc).activateSession({
+        mailboxId: reservation.mailboxId,
+        sessionID,
         agent,
         ...(title !== undefined ? { title } : {}),
       });
@@ -510,10 +509,10 @@ export class DelegateManager {
     }
   }
 
-  private async releaseMailbox(reservationId: string): Promise<void> {
+  private async releaseMailbox(mailboxId: string): Promise<void> {
     await this.ctx
       .rpc(MailboxRpc)
-      .releaseDelegation({ reservationId })
+      .releaseMailbox({ mailboxId })
       .catch(() => {});
   }
 

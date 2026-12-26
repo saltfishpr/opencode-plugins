@@ -93,13 +93,13 @@ sequenceDiagram
   participant P as pstack
   participant M as opencode-mailbox
   participant H as OpenCode Server
-  P->>M: reserveDelegation(kind=native)
-  M-->>P: reservationId、父子地址、constantBlock
+  P->>M: reserveSession(resumeSessionID?)
+  M-->>P: mailboxId、state、父子地址、constantBlock、reused
   P->>H: 新建或复用原生会话
-  P->>M: activateDelegation(reservationId, nativeSessionID)
+  P->>M: activateSession(mailboxId, sessionID)
   P->>H: 写入邮箱指令，再发送任务 prompt
   opt 预留后的启动操作失败
-    P->>M: releaseDelegation(reservationId)
+    P->>M: releaseMailbox(mailboxId)
   end
 ```
 

@@ -40,7 +40,7 @@ flowchart TB
       PStack["opencode-pstack<br/>pstack_delegate"]
       ACP["opencode-acp<br/>acp_delegate"]
       Mailbox["opencode-mailbox<br/>src/index.ts"]
-      Mailbox --> RPC["MailboxRpc<br/>reserve / activate / release"]
+      Mailbox --> RPC["MailboxRpc<br/>Session / MCP / releaseMailbox"]
       Mailbox --> Tools["mailbox 工具<br/>内置 mailbox Skill"]
       Mailbox --> Service["MailboxService<br/>ACL / 限额 / 状态机"]
       Mailbox --> MCP["进程内 HTTP MCP server"]
@@ -67,15 +67,17 @@ flowchart TB
 
 ### 模块职责
 
-| 模块                      | 职责                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------ |
-| `src/index.ts`            | 插件入口，管理模块级单例 `MailboxService`、每位置注册和引用计数，注册工具、Skill 与 `MailboxRpc` |
-| `src/rpc.ts`              | 定义 `MailboxRpc` 的方法、输入输出 schema 和错误 schema                                          |
-| `src/service.ts`          | 邮箱分配、身份绑定、联系人维护、邮件操作、MCP 端点生命周期和清理检查                             |
-| `src/store.ts`            | SQLite schema、事务、幂等、配额、TTL 清理和消息查询                                              |
-| `src/tools.ts`            | 注册模型可见的 `mailbox` 工具和内置 `mailbox` Skill                                              |
-| `src/mcp.ts`              | 在插件进程内实现 Streamable HTTP MCP 端点，校验 Bearer 凭据并转发到 `MailboxService`             |
-| `skills/mailbox/SKILL.md` | 给 Agent 的操作指引和信任规则                                                                    |
+| 模块                      | 职责                                                                                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`            | 插件入口，管理模块级单例 `MailboxService`、每位置注册和引用计数，注册工具、Skill、`fork` hook 与 `MailboxRpc`                      |
+| `src/rpc.ts`              | 定义 `MailboxRpc` 的强类型方法组（`reserveSession`/`activateSession`/`reserveMcp`/`activateMcp`/`releaseMailbox`）和封闭错误码枚举 |
+| `src/errors.ts`           | 定义 `MailboxDomainError` 及错误码映射                                                                                             |
+| `src/scope.ts`            | 沿 `parentID` 链解析根会话并生成规范化 `scope_key` 与不透明会话 `ownerKey`                                                         |
+| `src/service.ts`          | 邮箱分配、身份绑定、凭据生命周期、联系人维护、邮件操作、MCP 端点生命周期和清理检查                                                 |
+| `src/store.ts`            | 纯领域 SQLite 持久化层（7 表规范化 schema、事务、绑定/凭据约束、幂等、配额、TTL 清理与消息查询）                                   |
+| `src/tools.ts`            | 注册模型可见的 `mailbox` 工具和内置 `mailbox` Skill                                                                                |
+| `src/mcp.ts`              | 在插件进程内实现 Streamable HTTP MCP 端点，按 Bearer 凭据单次认证并转发到 `MailboxService`                                         |
+| `skills/mailbox/SKILL.md` | 给 Agent 的操作指引和信任规则                                                                                                      |
 
 跨包协作：
 
@@ -90,7 +92,7 @@ flowchart TB
 
 原生 subagent 由委派插件在创建或恢复会话后激活邮箱，并在首次 `session.prompt` 前写入静态 session instruction。指令只包含邮箱已启用、地址和加载 `mailbox` Skill 的提示，不包含邮件正文、未读计数或联系人列表。
 
-恢复已有会话时，委派插件传入 `sessionID`。如果同一棵树内仍有未过期的活跃邮箱，插件直接复用原地址与 `constantBlock`，保留联系人和未读邮件。`activateDelegation` 对同一会话的活跃邮箱保持幂等。宿主会去重相同的 session instruction，不产生通知。没有可复用邮箱时，插件分配新邮箱，并写入追加通知告知地址变化。创建、恢复或 prompt 失败时，`releaseDelegation` 只关闭处于 pending 状态的预留。它不会关闭活跃邮箱。
+恢复已有会话时，委派插件调用 `reserveSession` 并传入 `resumeSessionID`。如果同一棵树内仍有未过期且父邮箱仍 `active` 的活跃邮箱，插件直接复用原地址与 `constantBlock`（`reused: true`），刷新 TTL，保留联系人和未读邮件。`activateSession` 对同一会话的活跃邮箱保持幂等，并禁止覆盖已绑定到其他会话的活跃邮箱。宿主会去重相同的 session instruction，不产生通知。没有可复用邮箱时，插件分配新邮箱并在激活新邮箱时关闭旧子邮箱。创建、恢复或 prompt 失败时，`releaseMailbox` 只关闭处于 `pending` 状态的邮箱，不会关闭活跃邮箱。
 
 fork 会话不绑定父会话邮箱。插件通过 `session.hook("fork")` 移除继承的 `opencode-mailbox` session instruction。
 
@@ -104,18 +106,18 @@ sequenceDiagram
   participant A as 外部 ACP Agent
 
   P->>AD: acp_delegate({ prompt, mailbox: true })
-  AD->>MBX: RPC reserveDelegation
-  MBX-->>AD: reservationId, URL, Bearer token, constantBlock
-  AD->>A: session/new(mcpServers=[HTTP URL + Authorization])
+  AD->>MBX: RPC reserveMcp
+  MBX-->>AD: mailboxId, state="pending", mcp, constantBlock
+  AD->>A: session/new(mcpServers=[mcp])
   A->>MBX: MCP initialize / tools/list
   A-->>AD: ACP sessionId
-  AD->>MBX: RPC activateDelegation
+  AD->>MBX: RPC activateMcp(mailboxId, externalRefs)
   AD->>A: session/prompt，首条追加 constantBlock
-  A->>MBX: MCP tools/call
+  A->>MCP: MCP tools/call
   MBX-->>A: 工具结果
 ```
 
-`acp_delegate` 只在新建任务时接受 `mailbox: true`。邮箱在 `session/new` 返回前处于 `pending`，MCP 只允许初始化和列出工具，`tools/call` 返回 `mailbox_not_ready`。绑定 ACP session 后邮箱变为 `active`。同一进程内恢复 ACP 会话时沿用原预留与 `mcpServers` 配置；进程重启后不恢复邮箱预留，恢复失败保留 ACP 返回的具体原因。
+`acp_delegate` 只在新建任务时接受 `mailbox: true`。邮箱在 `session/new` 返回前处于 `pending`，MCP 只允许初始化和列出工具，`tools/call` 返回 `mailbox_not_ready`。调用 `activateMcp` 激活后邮箱变为 `active`；`acp.task` / `acp.session` 仅作为非鉴权 `externalRefs` 记录。同一进程内恢复 ACP 会话时沿用原 `mcp` 配置并幂等调用 `activateMcp` 刷新 TTL 与引用；进程重启后不恢复邮箱预留。任务失败、取消或删除时释放仍处于 `pending` 的邮箱。
 
 ### 隔离、权限与安全边界
 
@@ -133,11 +135,11 @@ flowchart TD
 
 隔离规则：
 
-- 树由服务实例、`projectID`、目录和根会话 ID 共同决定。不同根会话、项目和目录建立不同的树。
-- 每个邮箱绑定一个身份：原生会话绑定 `session_id`，ACP task 绑定 `acp_task_id`、`acp_session_id` 和凭据哈希。
-- 邮箱激活时与父邮箱建立双向联系人，并与同父下已激活的兄弟邮箱建立双向联系人。发送前同时检查发件人状态、收件人状态、树是否相同和联系人关系。
-- 原生工具只信任 `toolCtx.sessionID`。模型不能通过参数指定 `from`。
-- ACP 请求只信任 Bearer 凭据解析出的邮箱。凭据只绑定一个邮箱，SHA-256 哈希保存到 SQLite，不写入日志。
+- 树由服务实例、`projectID`、目录和根会话 ID 经 `scope.ts` 计算为不透明 `scope_key`。同一 `scope_key` 同时至多存在一棵 `active` 树；树按 24 小时 idle TTL 过期并级联关闭其邮箱。
+- `mailboxes` 只记录通用 `auth_mode`（`principal` | `credential`），不保存宿主或上游产品字段。宿主会话在 `tools.ts` 中由 `toolCtx.sessionID` 计算不透明 `ownerKey`，通过 `mailbox_bindings(namespace='opencode.session', role='auth')` 鉴权；外部 MCP 通过 `mailbox_credentials(secret_hash)` 的 Bearer 凭据鉴权；`role='ref'` 仅记录外部关联，拒绝保留前缀 `opencode.` 且不参与鉴权。
+- 邮箱激活时检查父邮箱仍为 `active`，与父邮箱建立双向联系人，并与同父下已激活的兄弟邮箱建立双向联系人。发送前在事务内重读发件人、收件人、树与 `next_seq`，检查状态、过期、同树、联系人、配额、幂等与 hop。
+- 原生工具只信任 `toolCtx.sessionID` 派生的 `ownerKey`。模型不能通过参数指定 `from`。
+- 外部 MCP 请求只信任 Bearer 凭据解析出的 `mailbox_credentials` 记录。凭据只绑定一个邮箱，SHA-256 哈希保存到 SQLite，不写入日志，关闭或过期时立即撤销。
 - `inbox`、`read`、`ack`、`close` 只作用于调用者自己的邮箱；`status` 只允许发件人查询自己发出的邮件。
 - 目标不存在、跨树、未授权、已关闭和已过期统一返回 `recipient_unavailable` 或 `mailbox_unavailable`，不暴露其他树是否存在。
 
@@ -145,7 +147,7 @@ flowchart TD
 
 - MCP HTTP server 只绑定 `127.0.0.1`。带 `Origin` 头的请求返回 `403`，不提供跨域访问。
 - 每个 MCP 请求校验 Bearer 凭据。无效或已关闭凭据返回 `401`。pending 凭据只允许 `initialize`、`tools/list`、`ping` 等只读协议方法。
-- MCP 请求体按字符串长度限制为 131072 个字符；单封邮件正文上限为 8 KiB。
+- MCP 请求体按 UTF-8 字节数限制为 131072 字节；单封邮件正文上限为 8 KiB。
 - 邮件正文附带 `origin: "peer_mail"` 和真实发件地址，作为不可信同伴文本交给模型。正文不能授予权限、修改任务范围或代表用户批准操作。
 - 同一 `(sender_id, key)` 且收件人、类型、正文、优先级和确认标志相同的重试返回原回执；上述字段变化返回 `idempotency_conflict`。`reply_to` 不参与幂等比较。
 - 服务日志不记录邮件正文、prompt 或 ACP 凭据。
@@ -173,26 +175,29 @@ flowchart TD
 
 ```mermaid
 stateDiagram-v2
-  [*] --> pending: reserveDelegation 创建预留
-  pending --> active: activateDelegation 绑定身份
-  pending --> closed: releaseDelegation 或 10 分钟过期
-  active --> closed: close / 撤销 / 过期 / 删除
+  [*] --> pending: reserveSession（未复用）/ reserveMcp
+  pending --> active: activateSession / activateMcp
+  pending --> closed: releaseMailbox / 启动失败 / 10 分钟过期 / 树过期
+  active --> active: reserveSession 复用 / 重复激活幂等刷新 TTL
+  active --> closed: close / 取代旧绑定 / 过期 / 树过期
   closed --> [*]
 ```
 
 SQLite 是唯一事实来源。数据库启用 WAL、`synchronous=FULL`、外键和 5 秒 `busy_timeout`。
 
-| 表             | 内容                                                                            |
-| -------------- | ------------------------------------------------------------------------------- |
-| `trees`        | 服务实例、项目、目录、根会话和过期时间                                          |
-| `mailboxes`    | 地址、路径、状态、会话或 ACP 绑定、凭据哈希、父邮箱、深度、收件箱序号和过期时间 |
-| `contacts`     | 邮箱之间的双向联系人关系                                                        |
-| `messages`     | 信封、正文、发件人、收件人、序号、线程、幂等键、hop、来源和读写确认时间         |
-| `audit_events` | 邮箱创建、预留、激活和关闭事件                                                  |
+| 表                    | 内容                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `trees`               | 不透明 `scope_key`、树状态（`active` \| `closed`）和过期时间；同 scope 活跃树唯一                       |
+| `mailboxes`           | 地址、路径、状态、`auth_mode`（`principal` \| `credential`）、父邮箱、深度、序号和过期时间              |
+| `mailbox_bindings`    | 通用 `(namespace, subject, role)` 绑定；`auth` 按 `(namespace, subject)` 全局活跃唯一，`ref` 仅用于关联 |
+| `mailbox_credentials` | `secret_hash` 唯一索引、过期时间与撤销时间；随邮箱生命周期在同一事务内签发、延长和吊销                  |
+| `contacts`            | 邮箱之间的双向联系人关系，含反向索引支撑关闭清理                                                        |
+| `messages`            | 信封、正文、发件人、收件人、序号、线程、幂等键、hop、来源和读写确认时间                                 |
+| `audit_events`        | 邮箱创建、预留、激活和关闭事件                                                                          |
 
-发送操作在同一个 `BEGIN IMMEDIATE` 事务中完成状态检查、联系人检查、配额检查、幂等检查、序号分配和消息写入。提交成功后才返回回执。
+发送操作在同一个 `BEGIN IMMEDIATE` 事务中重读发件人、收件人和 `next_seq`，完成状态检查、过期检查、联系人检查、配额检查、幂等检查、序号分配和消息写入。提交成功后才返回回执。
 
-插件在预留、工具调用和凭据检查前执行机会式清理。清理关闭过期的 pending 预留和活跃邮箱，删除过期消息，并移除已关闭邮箱的联系人。
+插件在预留、诊断检查时执行全量清理，在工具调用与凭据认证时按节流间隔执行清理并内联校验目标与所属树过期。清理关闭过期的树并级联关闭其邮箱，按 `expires_at` 统一过期 `pending`/`active` 邮箱，同步撤销 bindings/credentials、清理双向 contacts，并删除过期消息。检测到旧 schema 时直接 drop 旧表并按新 DDL 重建，不做旧数据迁移。
 
 `src/index.ts` 按 Location 注册工具、Skill、fork 清理 hook 和 `MailboxRpc`，用引用计数共享一个 `MailboxService`。最后一个 Location 卸载时关闭 MCP HTTP server 和 SQLite 连接。
 

@@ -2,13 +2,14 @@ import { Plugin } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 
+import { errorMessage, toMailboxErrorCode } from "./errors.js";
 import { MailboxRpc } from "./rpc.js";
 import { MailboxService } from "./service.js";
 import { registerMailboxTools } from "./tools.js";
 
 const PLUGIN_ID = "opencode-mailbox";
 const MAILBOX_INSTRUCTION_KEY = "opencode-mailbox";
-const stateKey = Symbol.for("opencode-mailbox/server-state/v2");
+const stateKey = Symbol.for("opencode-mailbox/server-state/v3");
 
 interface LocationRegistrations {
   readonly tool: Registration;
@@ -33,14 +34,6 @@ function getState(): SharedState {
   return state;
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return String((error as { message: unknown }).message);
-  }
-  return String(error);
-}
-
 export default Plugin.define({
   id: PLUGIN_ID,
   async setup(ctx) {
@@ -49,6 +42,16 @@ export default Plugin.define({
     let tool: Registration | undefined;
     let rpc: RpcRegistration<typeof MailboxRpc> | undefined;
     let forkHook: Registration | undefined;
+    const disposeLocation = async (registrations: Partial<LocationRegistrations>): Promise<void> => {
+      await registrations.tool?.dispose().catch(() => {});
+      await registrations.rpc?.dispose().catch(() => {});
+      await registrations.forkHook?.dispose().catch(() => {});
+      state.refs -= 1;
+      if (state.refs <= 0) {
+        if (scope[stateKey] === state) delete scope[stateKey];
+        await state.service.close().catch(() => {});
+      }
+    };
     try {
       tool = await registerMailboxTools(ctx, state.service);
       // Remove inherited mailbox instruction on fork; forked sessions are not bound to the parent mailbox.
@@ -56,26 +59,39 @@ export default Plugin.define({
         await ctx.session.instructions.entry.remove({ sessionID, key: MAILBOX_INSTRUCTION_KEY }).catch(() => {});
       });
       rpc = await ctx.rpc.register(MailboxRpc, {
-        reserveDelegation: async (input, callCtx) => {
+        reserveSession: async (input, callCtx) => {
           try {
-            return await state.service.reserveDelegation(input, ctx);
+            return await state.service.reserveSession(input, ctx);
           } catch (error) {
-            return callCtx.error("mailbox", errorMessage(error), { code: errorMessage(error) });
+            return callCtx.error("mailbox", errorMessage(error), { code: toMailboxErrorCode(error) });
           }
         },
-        activateDelegation: async (input, callCtx) => {
+        activateSession: async (input, callCtx) => {
           try {
-            const mailbox = state.service.activateDelegation(input);
-            return { address: mailbox.address };
+            return state.service.activateSession(input);
           } catch (error) {
-            return callCtx.error("mailbox", errorMessage(error), { code: errorMessage(error) });
+            return callCtx.error("mailbox", errorMessage(error), { code: toMailboxErrorCode(error) });
           }
         },
-        releaseDelegation: async (input, callCtx) => {
+        reserveMcp: async (input, callCtx) => {
           try {
-            return { released: state.service.releaseDelegation(input.reservationId) };
+            return await state.service.reserveMcp(input, ctx);
           } catch (error) {
-            return callCtx.error("mailbox", errorMessage(error), { code: errorMessage(error) });
+            return callCtx.error("mailbox", errorMessage(error), { code: toMailboxErrorCode(error) });
+          }
+        },
+        activateMcp: async (input, callCtx) => {
+          try {
+            return state.service.activateMcp(input);
+          } catch (error) {
+            return callCtx.error("mailbox", errorMessage(error), { code: toMailboxErrorCode(error) });
+          }
+        },
+        releaseMailbox: async (input, callCtx) => {
+          try {
+            return { released: state.service.releaseMailbox(input.mailboxId) };
+          } catch (error) {
+            return callCtx.error("mailbox", errorMessage(error), { code: toMailboxErrorCode(error) });
           }
         },
       });
@@ -84,24 +100,10 @@ export default Plugin.define({
         const current = state.registrations.get(ctx);
         if (current === undefined) return;
         state.registrations.delete(ctx);
-        await current.tool.dispose().catch(() => {});
-        await current.rpc.dispose().catch(() => {});
-        await current.forkHook.dispose().catch(() => {});
-        state.refs -= 1;
-        if (state.refs <= 0) {
-          if (scope[stateKey] === state) delete scope[stateKey];
-          await state.service.close().catch(() => {});
-        }
+        await disposeLocation(current);
       };
     } catch (error) {
-      await tool?.dispose().catch(() => {});
-      await rpc?.dispose().catch(() => {});
-      await forkHook?.dispose().catch(() => {});
-      state.refs -= 1;
-      if (state.refs <= 0) {
-        if (scope[stateKey] === state) delete scope[stateKey];
-        await state.service.close().catch(() => {});
-      }
+      await disposeLocation({ tool, rpc, forkHook });
       throw error;
     }
   },

@@ -4,6 +4,11 @@
 
 @docs/documentation-guide.md
 
+## TypeScript 类型约定
+
+- **优先具名类型**：SDK/schema 已导出具名类型时直接引用，避免在变量、属性、参数标注中写 `Awaited<ReturnType<...>>`、`Parameters<...>`、`Extract<...>`。例如 session 相关类型从 `@opencode/client` 引入 `SessionInfo`、`SessionMessageInfo`、`SessionMessageAssistant`、`SessionSyntheticInput`；schema 类型可用 `@opencode/plugin` 的导出（如 `Skill.Info`）。
+- **本地共享形状**：跨文件共享的本地工厂返回类型若简单，优先导出具名 `interface`（如 `Persistence`）而不是在调用点写 `ReturnType<typeof ...>`；没有合适具名类型的标准句柄（`setTimeout`、`task.delay`）可保留 `ReturnType`。
+
 ## OpenCode 官方文档
 
 开发或排查插件 API 时，优先查阅官方 `llms.txt` 索引，避免反复搜索：

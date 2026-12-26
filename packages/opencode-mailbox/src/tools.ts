@@ -4,6 +4,7 @@ import type { Plugin, Skill } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import { z } from "zod";
 
+import { sessionOwnerKey } from "./scope.js";
 import type { MailboxService } from "./service.js";
 
 const SKILL_PATH = fileURLToPath(new URL("../skills/mailbox/SKILL.md", import.meta.url));
@@ -41,7 +42,8 @@ export async function registerMailboxTools(ctx: Plugin.Context, service: Mailbox
         input: MailboxToolInputSchema,
         options: { codemode: false },
         execute: async (input, toolCtx) => {
-          const result = service.executeForSession(toolCtx.sessionID, input.action, input);
+          const ownerKey = sessionOwnerKey(toolCtx.sessionID);
+          const result = service.executeForOwner(ownerKey, input.action, input);
           return {
             content: JSON.stringify(result, null, 2),
             metadata: {

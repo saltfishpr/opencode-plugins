@@ -6,7 +6,7 @@ import type { McpServer } from "@agentclientprotocol/sdk";
 import type { Plugin } from "@opencode/plugin";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 import { BrowserRpc, type BrowserHttpMcpConfig } from "@saltfishpr/opencode-browser/rpc";
-import { MailboxRpc, type MailboxReservation } from "@saltfishpr/opencode-mailbox/rpc";
+import { MailboxRpc, type MailboxMcpReservation } from "@saltfishpr/opencode-mailbox/rpc";
 
 import {
   AcpAuthRequiredError,
@@ -125,7 +125,7 @@ interface RuntimeTask {
   sessionDeleted: boolean;
   pendingSteer: PendingSteer | null;
   turnSeq: number;
-  mailboxReservation?: MailboxReservation;
+  mailboxReservation?: MailboxMcpReservation;
   mailboxPromptInjected?: boolean;
   mailboxActivatedSessionId?: string;
   browserReservation?: BrowserDelegationReservation;
@@ -832,16 +832,16 @@ export class TaskManager {
 
     const taskId = generateTaskId();
     const title = input.title?.trim() || deriveTaskTitle(prompt);
-    let mailboxReservation: MailboxReservation | undefined;
+    let mailboxReservation: MailboxMcpReservation | undefined;
     let warning: string | undefined;
     if (input.mailbox === true) {
       try {
-        mailboxReservation = await this.deps.ctx.rpc(MailboxRpc).reserveDelegation({
+        mailboxReservation = await this.deps.ctx.rpc(MailboxRpc).reserveMcp({
           parentSessionID: toolCtx.sessionID,
           parentAgent: toolCtx.agent,
-          kind: "acp",
           alias: input.title?.trim() || agentConfig.id,
           title,
+          externalRefs: [{ namespace: "acp.task", id: taskId }],
         });
       } catch (error) {
         if (!isRpcUnavailableError(error)) {
@@ -886,12 +886,7 @@ export class TaskManager {
     try {
       await this.deps.store.put(record);
     } catch (error) {
-      if (mailboxReservation !== undefined) {
-        await this.deps.ctx
-          .rpc(MailboxRpc)
-          .releaseDelegation({ reservationId: mailboxReservation.reservationId })
-          .catch(() => {});
-      }
+      await this.releasePendingMailbox(task);
       throw error;
     }
     this.emitTaskUpdated(task);
@@ -922,6 +917,7 @@ export class TaskManager {
     task.pendingPermissions = 0;
     task.abortController?.abort();
     this.deps.permissionBridge.cancelAllForTask(taskId);
+    void this.releasePendingMailbox(task);
 
     task.record = {
       ...task.record,
@@ -1040,6 +1036,7 @@ export class TaskManager {
       task.pendingSteer = null;
       task.pendingPermissions = 0;
       task.abortController?.abort();
+      void this.releasePendingMailbox(task);
       this.detachSession(task, { closeRemote: true });
       this.runtimeTasks.delete(taskId);
     }
@@ -1088,6 +1085,7 @@ export class TaskManager {
       task.pendingSteer = null;
       task.pendingPermissions = 0;
       task.abortController?.abort();
+      void this.releasePendingMailbox(task);
       this.detachSession(task, { closeRemote: false });
 
       if (wasActive && !task.sessionDeleted) {
@@ -1225,6 +1223,7 @@ export class TaskManager {
       task.pendingSteer = null;
       task.abortController = undefined;
       task.pendingPermissions = 0;
+      void this.releasePendingMailbox(task);
 
       if (!this.isSessionDeleted(task) && stopReason !== "session_deleted") {
         task.record = {
@@ -1330,6 +1329,14 @@ export class TaskManager {
     }
 
     const client = await this.deps.pool.acquireClient(agentConfig);
+    if (
+      task.mailboxReservation !== undefined &&
+      task.mailboxActivatedSessionId === undefined &&
+      client.agentCapabilities?.mcpCapabilities?.http !== true
+    ) {
+      await this.releasePendingMailbox(task);
+      throw new Error(`ACP agent "${agentConfig.name}" does not support HTTP MCP servers required for mailbox.`);
+    }
     this.releaseTaskBrowserReservation(task);
     const browserReservation = await this.reserveBrowserForSession(task, client, agentConfig);
     let session: AcpSession;
@@ -1342,6 +1349,7 @@ export class TaskManager {
       await this.activateMailboxForSession(task, session.sessionId, agentConfig);
     } catch (error) {
       this.releaseBrowserReservation(browserReservation);
+      await this.releasePendingMailbox(task);
       throw error;
     }
     const attachedBrowserReservation = await this.finalizeBrowserReservation(
@@ -1374,14 +1382,14 @@ export class TaskManager {
   }
 
   private mailboxMcpServers(task: RuntimeTask): McpServer[] | undefined {
-    const access = task.mailboxReservation?.acp;
-    if (access === undefined) return undefined;
+    const mcp = task.mailboxReservation?.mcp;
+    if (mcp === undefined) return undefined;
     return [
       {
-        type: "http",
-        name: "opencode-mailbox",
-        url: access.url,
-        headers: access.headers.map((header) => ({ name: header.name, value: header.value })),
+        type: mcp.type,
+        name: mcp.name,
+        url: mcp.url,
+        headers: mcp.headers.map((header) => ({ name: header.name, value: header.value })),
       } as McpServer,
     ];
   }
@@ -1392,15 +1400,34 @@ export class TaskManager {
     agentConfig: AgentConfig,
   ): Promise<void> {
     const reservation = task.mailboxReservation;
-    if (reservation === undefined || task.mailboxActivatedSessionId === acpSessionId) return;
-    await this.deps.ctx.rpc(MailboxRpc).activateDelegation({
-      reservationId: reservation.reservationId,
-      acpTaskID: task.record.id,
-      acpSessionID: acpSessionId,
+    if (reservation === undefined) return;
+    await this.deps.ctx.rpc(MailboxRpc).activateMcp({
+      mailboxId: reservation.mailboxId,
       agent: agentConfig.id,
       title: task.record.title,
+      externalRefs: [
+        { namespace: "acp.task", id: task.record.id },
+        { namespace: "acp.session", id: acpSessionId },
+      ],
     });
     task.mailboxActivatedSessionId = acpSessionId;
+  }
+
+  private async releasePendingMailbox(task: RuntimeTask): Promise<void> {
+    const reservation = task.mailboxReservation;
+    if (reservation === undefined || task.mailboxActivatedSessionId !== undefined) {
+      return;
+    }
+    task.mailboxReservation = undefined;
+    await this.deps.ctx
+      .rpc(MailboxRpc)
+      .releaseMailbox({ mailboxId: reservation.mailboxId })
+      .catch((error: unknown) => {
+        if (isRpcUnavailableError(error)) {
+          return;
+        }
+        logDebug("acp", `could not release mailbox "${reservation.mailboxId}": ${formatError(error)}`);
+      });
   }
 
   private promptWithMailbox(task: RuntimeTask, prompt: string): string {

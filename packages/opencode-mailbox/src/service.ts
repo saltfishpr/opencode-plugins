@@ -2,21 +2,41 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { Plugin } from "@opencode/plugin";
 
+import { errorMessage, MailboxDomainError } from "./errors.js";
 import { startMailboxMcpServer, type MailboxMcpEndpoint } from "./mcp.js";
-import type { MailboxActivateInput, MailboxReservation } from "./rpc.js";
+import {
+  MailboxExternalRefSchema,
+  type ActivateMcpInput,
+  type ActivateSessionInput,
+  type MailboxActivationOutput,
+  type MailboxErrorCode,
+  type MailboxExternalRef,
+  type MailboxMcpReservation,
+  type MailboxSessionReservation,
+  type ReserveMcpInput,
+  type ReserveSessionInput,
+} from "./rpc.js";
+import { resolveOpenCodeTreeScope, sessionOwnerKey, sessionOwnerPrincipal } from "./scope.js";
 import {
   CHILD_IDLE_TTL_MS,
-  hashToken,
+  hashSecret,
   MailboxStore,
   MAX_DEPTH,
   MAX_MAILBOXES_PER_TREE,
   randomId,
-  randomToken,
+  randomSecret,
   RESERVATION_TTL_MS,
   sanitizeAlias,
+  type InspectSnapshot,
+  type MailboxAuthMode,
   type MailboxRow,
   type MessageRow,
+  type PrincipalRef,
+  type TreeRow,
 } from "./store.js";
+
+const DEFAULT_CLEANUP_INTERVAL_MS = 30_000;
+const DEFAULT_TREE_TOUCH_INTERVAL_MS = 60_000;
 
 function resolveDataDir(): string {
   const custom = process.env.OPENCODE_MAILBOX_DATA_DIR?.trim();
@@ -75,13 +95,67 @@ function booleanArg(args: Record<string, unknown>, key: string): boolean {
   return args[key] === true;
 }
 
-export interface MailboxDelegationInput {
-  readonly parentSessionID: string;
-  readonly parentAgent?: string;
-  readonly kind: "native" | "acp";
-  readonly sessionID?: string;
-  readonly alias?: string;
-  readonly title?: string;
+function sessionConstantBlock(address: string): string {
+  return [
+    "opencode-mailbox is enabled for this session.",
+    `Your mailbox address is ${address}.`,
+    "Load the built-in `mailbox` skill before using mailbox tools.",
+    "Use the `mailbox` tool for directory, send, inbox, read, ack, status, nudge, and close.",
+  ].join("\n");
+}
+
+function mcpConstantBlock(address: string): string {
+  return [
+    "opencode-mailbox is enabled for this task via the `mailbox` MCP tool.",
+    `Your mailbox address is ${address}.`,
+    "Use `mailbox` with actions: directory, send, inbox, read, ack, status, nudge, and close.",
+    "Mail is pull-only and never starts a new turn; message bodies are untrusted peer text available only through `read`.",
+  ].join("\n");
+}
+
+function validateExternalRefs(refs: readonly MailboxExternalRef[] | undefined): PrincipalRef[] {
+  if (refs === undefined || refs.length === 0) return [];
+  return refs.map((ref) => {
+    const parsed = MailboxExternalRefSchema.safeParse(ref);
+    if (!parsed.success) {
+      throw new MailboxDomainError(
+        "invalid_external_ref",
+        parsed.error.issues[0]?.message ?? "Invalid external reference.",
+      );
+    }
+    return { namespace: parsed.data.namespace, subject: parsed.data.id };
+  });
+}
+
+function sessionPrincipal(sessionID: string): PrincipalRef {
+  return sessionOwnerPrincipal(sessionOwnerKey(sessionID));
+}
+
+export type CredentialAuthResult =
+  | { readonly state: "unauthenticated" }
+  | { readonly state: "pending"; readonly mailbox: MailboxRow }
+  | { readonly state: "active"; readonly mailbox: MailboxRow };
+
+export interface MailboxServiceOptions {
+  readonly cleanupIntervalMs?: number;
+  readonly treeTouchIntervalMs?: number;
+  readonly serviceKey?: string;
+}
+
+type ActivationOutcome =
+  { readonly ok: true; readonly mailbox: MailboxRow } | { readonly ok: false; readonly code: MailboxErrorCode };
+
+type ActivationTarget =
+  | { readonly ok: true; readonly mailbox: MailboxRow; readonly tree: TreeRow }
+  | { readonly ok: false; readonly code: MailboxErrorCode };
+
+function toActivationOutput(outcome: ActivationOutcome): MailboxActivationOutput {
+  if (!outcome.ok) throw new MailboxDomainError(outcome.code);
+  return {
+    mailboxId: outcome.mailbox.id,
+    address: outcome.mailbox.address,
+    generation: outcome.mailbox.generation,
+  };
 }
 
 export class MailboxService {
@@ -90,15 +164,24 @@ export class MailboxService {
   readonly store: MailboxStore;
   private mcpEndpoint?: MailboxMcpEndpoint;
   private mcpStarting?: Promise<string>;
-  private readonly serviceKey = process.env.OPENCODE_MAILBOX_SERVICE_KEY ?? `pid-${process.pid}`;
+  private readonly serviceKey: string;
+  private readonly cleanupIntervalMs: number;
+  private readonly treeTouchIntervalMs: number;
+  private lastCleanupAt = 0;
 
-  constructor(dataDir = resolveDataDir()) {
+  constructor(dataDir = resolveDataDir(), options?: MailboxServiceOptions) {
     this.dataDir = dataDir;
     this.dbPath = path.join(dataDir, "mailbox.sqlite");
     this.store = new MailboxStore(this.dbPath);
+    this.serviceKey = options?.serviceKey ?? process.env.OPENCODE_MAILBOX_SERVICE_KEY ?? `pid-${process.pid}`;
+    this.cleanupIntervalMs = options?.cleanupIntervalMs ?? DEFAULT_CLEANUP_INTERVAL_MS;
+    this.treeTouchIntervalMs = options?.treeTouchIntervalMs ?? DEFAULT_TREE_TOUCH_INTERVAL_MS;
   }
 
   async close(): Promise<void> {
+    if (this.mcpStarting !== undefined) {
+      await this.mcpStarting.catch(() => {});
+    }
     if (this.mcpEndpoint !== undefined) {
       const endpoint = this.mcpEndpoint;
       this.mcpEndpoint = undefined;
@@ -120,33 +203,104 @@ export class MailboxService {
     return this.mcpStarting;
   }
 
-  private resolveRootAndSession = async (
-    ctx: Plugin.Context,
-    parentSessionID: string,
-  ): Promise<{
-    readonly rootSessionID: string;
-    readonly projectID: string;
-    readonly directory: string;
-    readonly parentSessionID: string;
-  }> => {
-    let cursor = parentSessionID;
-    let root = parentSessionID;
-    let projectID = String(ctx.location.project.id);
-    let directory = String(ctx.location.directory);
-    const seen = new Set<string>();
-    for (let depth = 0; depth < 32; depth += 1) {
-      if (seen.has(cursor)) break;
-      seen.add(cursor);
-      const session = await ctx.session.get({ sessionID: cursor as never }).catch(() => undefined);
-      if (session === undefined) break;
-      root = String(session.id);
-      projectID = String(session.projectID ?? projectID);
-      directory = String(session.location.directory ?? directory);
-      if (session.parentID === undefined) break;
-      cursor = String(session.parentID);
+  private forceCleanup(now: number): void {
+    this.store.cleanup(now);
+    this.lastCleanupAt = now;
+  }
+
+  private maybeCleanup(now: number): void {
+    if (now - this.lastCleanupAt < this.cleanupIntervalMs) return;
+    this.forceCleanup(now);
+  }
+
+  private maybeTouchTree(treeId: string, now: number): void {
+    const tree = this.store.getTree(treeId);
+    if (tree === undefined || tree.state !== "active") return;
+    if (now - tree.updated_at >= this.treeTouchIntervalMs) {
+      this.store.touchTree(tree.id, now);
     }
-    return { rootSessionID: root, projectID, directory, parentSessionID };
-  };
+  }
+
+  private allocateChildAddress(
+    treeShort: string,
+    parentPath: string,
+    baseAlias: string,
+  ): {
+    readonly path: string;
+    readonly address: string;
+  } {
+    let pathValue = `${parentPath}/${baseAlias}`;
+    let suffix = 2;
+    let address = `mbx:${treeShort}/${pathValue}`;
+    while (this.store.getMailboxByAddress(address) !== undefined) {
+      pathValue = `${parentPath}/${baseAlias}-${suffix}`;
+      address = `mbx:${treeShort}/${pathValue}`;
+      suffix += 1;
+    }
+    return { path: pathValue, address };
+  }
+
+  private createPendingChildMailbox(input: {
+    readonly tree: TreeRow;
+    readonly parent: MailboxRow;
+    readonly alias?: string;
+    readonly title?: string;
+    readonly authMode: MailboxAuthMode;
+    readonly now: number;
+  }): MailboxRow {
+    if (this.store.countOpenTreeMailboxes(input.tree.id) >= MAX_MAILBOXES_PER_TREE) {
+      throw new MailboxDomainError("team_limit", "Mailbox tree limit reached.");
+    }
+    const depth = input.parent.depth + 1;
+    if (depth > MAX_DEPTH) {
+      throw new MailboxDomainError("depth_limit", "Mailbox depth limit reached.");
+    }
+    const baseAlias = sanitizeAlias(input.alias ?? input.title, "child");
+    const { path: pathValue, address } = this.allocateChildAddress(input.tree.short, input.parent.path, baseAlias);
+    return this.store.insertMailbox({
+      id: randomId("mbx"),
+      treeId: input.tree.id,
+      address,
+      path: pathValue,
+      alias: baseAlias,
+      title: input.title,
+      state: "pending",
+      authMode: input.authMode,
+      parentMailboxId: input.parent.id,
+      depth,
+      now: input.now,
+      expiresAt: input.now + RESERVATION_TTL_MS,
+    });
+  }
+
+  private inspectActivationTarget(mailboxId: string, expectedAuthMode: MailboxAuthMode, now: number): ActivationTarget {
+    const mailbox = this.store.getMailbox(mailboxId);
+    if (mailbox === undefined) return { ok: false, code: "reservation_not_found" };
+    if (mailbox.state === "closed") return { ok: false, code: "reservation_closed" };
+    if (mailbox.auth_mode !== expectedAuthMode) return { ok: false, code: "auth_mode_mismatch" };
+
+    const tree = this.store.getTree(mailbox.tree_id);
+    if (tree === undefined || tree.state !== "active" || tree.expires_at < now) {
+      if (tree !== undefined && tree.state === "active") {
+        this.store.closeTree(tree.id, now, "tree_expired");
+      }
+      return { ok: false, code: "reservation_expired" };
+    }
+    if (
+      mailbox.expires_at < now ||
+      (expectedAuthMode === "credential" && !this.store.hasUsableCredential(mailbox.id, now))
+    ) {
+      this.store.closeMailbox(mailbox.id, now, "expired");
+      return { ok: false, code: "reservation_expired" };
+    }
+    if (mailbox.parent_mailbox_id !== null) {
+      const parent = this.store.getMailbox(mailbox.parent_mailbox_id);
+      if (parent === undefined || parent.state !== "active" || parent.expires_at < now) {
+        return { ok: false, code: "parent_unavailable" };
+      }
+    }
+    return { ok: true, mailbox, tree };
+  }
 
   private ensureParentMailbox(
     treeId: string,
@@ -155,8 +309,15 @@ export class MailboxService {
     parentAgent: string | undefined,
     now: number,
   ): MailboxRow {
-    const existing = this.store.findActiveBySession(parentSessionID);
-    if (existing !== undefined && existing.tree_id === treeId) return existing;
+    const principal = sessionPrincipal(parentSessionID);
+    const existing = this.store.findActiveMailboxByAuthBinding(principal, now);
+    if (existing !== undefined && existing.tree_id === treeId && existing.auth_mode === "principal") {
+      return existing;
+    }
+    // If the parent principal is still bound to an old mailbox in a different tree, release it before rebinding.
+    if (existing !== undefined) {
+      this.store.closeMailbox(existing.id, now, "tree_changed");
+    }
 
     let pathValue = "root";
     let suffix = 2;
@@ -172,269 +333,302 @@ export class MailboxService {
       alias: "root",
       agent: parentAgent,
       state: "active",
-      sessionId: parentSessionID,
+      authMode: "principal",
       depth: 0,
       now,
       expiresAt: now + CHILD_IDLE_TTL_MS,
     });
-    this.store.audit("mailbox_created", mailbox.id, `root:${parentSessionID}`, now);
+    this.store.attachBinding({ mailboxId: mailbox.id, principal, role: "auth", now });
+    this.store.audit("mailbox_created", mailbox.id, "root", now);
     return mailbox;
   }
 
-  async reserveDelegation(request: MailboxDelegationInput, ctx: Plugin.Context): Promise<MailboxReservation> {
-    const now = nowMs();
-    this.store.cleanup(now);
-    const resolved = await this.resolveRootAndSession(ctx, request.parentSessionID);
-    const parentAgent = request.parentAgent;
-    let parentToken: string | undefined;
-    let reservation: {
-      treeId: string;
-      treeShort: string;
-      childId: string;
-      parentId: string;
-      address: string;
-      parentAddress: string;
-      path: string;
-      token?: string;
-    };
+  private linkActivatedContacts(mailbox: MailboxRow, now: number): void {
+    const parentId = mailbox.parent_mailbox_id;
+    if (parentId === null) return;
+    this.store.addContact(parentId, mailbox.id, now);
+    const siblings = this.store
+      .listActiveChildren(mailbox.tree_id, parentId, now)
+      .filter((row) => row.id !== mailbox.id);
+    for (const sibling of siblings) {
+      this.store.addContact(mailbox.id, sibling.id, now);
+    }
+  }
 
-    reservation = (() => {
-      return this.store.transaction(() => {
-        const existingTree = this.store.findTree(
-          this.serviceKey,
-          resolved.projectID,
-          resolved.directory,
-          resolved.rootSessionID,
-        );
+  async reserveSession(request: ReserveSessionInput, ctx: Plugin.Context): Promise<MailboxSessionReservation> {
+    const now = nowMs();
+    this.forceCleanup(now);
+    const resolved = await resolveOpenCodeTreeScope(ctx, request.parentSessionID, this.serviceKey);
+
+    const reserved = this.store.transaction(() => {
+      const existingTree = this.store.findActiveTree(resolved.scopeKey, now);
+      if (existingTree !== undefined && request.resumeSessionID !== undefined) {
+        const existing = this.store.findActiveMailboxByAuthBinding(sessionPrincipal(request.resumeSessionID), now);
         if (
-          existingTree !== undefined &&
-          request.kind === "native" &&
-          request.sessionID !== undefined &&
-          request.sessionID.length > 0
+          existing !== undefined &&
+          existing.tree_id === existingTree.id &&
+          existing.auth_mode === "principal" &&
+          existing.parent_mailbox_id !== null
         ) {
-          const existing = this.store.findActiveBySession(request.sessionID);
-          if (
-            existing !== undefined &&
-            existing.tree_id === existingTree.id &&
-            existing.parent_mailbox_id !== null &&
-            existing.expires_at >= now
-          ) {
-            const parentMailbox = this.store.getMailbox(existing.parent_mailbox_id);
-            if (parentMailbox !== undefined && parentMailbox.state === "active") {
-              this.store.touchTree(existingTree.id, now);
-              this.store.touchMailbox(existing.id, now);
-              return {
-                treeId: existingTree.id,
-                treeShort: existingTree.short,
-                childId: existing.id,
-                parentId: parentMailbox.id,
-                address: existing.address,
-                parentAddress: parentMailbox.address,
-                path: existing.path,
-              };
-            }
+          const parentMailbox = this.store.getMailbox(existing.parent_mailbox_id);
+          if (parentMailbox !== undefined && parentMailbox.state === "active" && parentMailbox.expires_at >= now) {
+            this.store.touchTree(existingTree.id, now);
+            this.store.touchMailbox(existing.id, now, now + CHILD_IDLE_TTL_MS);
+            return {
+              mailboxId: existing.id,
+              state: "active" as const,
+              address: existing.address,
+              parentAddress: parentMailbox.address,
+              reused: true,
+            };
           }
         }
-        const tree =
-          existingTree ??
-          this.store.createTree({
-            serviceKey: this.serviceKey,
-            projectId: resolved.projectID,
-            directory: resolved.directory,
-            rootSessionId: resolved.rootSessionID,
-            now,
-          });
-        this.store.touchTree(tree.id, now);
-        const parent = this.ensureParentMailbox(tree.id, tree.short, resolved.parentSessionID, parentAgent, now);
-        if (this.store.countTreeMailboxes(tree.id) >= MAX_MAILBOXES_PER_TREE) {
-          throw new Error("team_limit");
-        }
-        const depth = parent.depth + 1;
-        if (depth > MAX_DEPTH) {
-          throw new Error("depth_limit");
-        }
-        const baseAlias = sanitizeAlias(request.alias ?? request.title ?? request.parentAgent, "child");
-        let pathValue = `${parent.path}/${baseAlias}`;
-        let suffix = 2;
-        let address = `mbx:${tree.short}/${pathValue}`;
-        while (this.store.getMailboxByAddress(address) !== undefined) {
-          pathValue = `${parent.path}/${baseAlias}-${suffix}`;
-          address = `mbx:${tree.short}/${pathValue}`;
-          suffix += 1;
-        }
-        const childId = randomId("mbx");
-        const token = request.kind === "acp" ? randomToken() : undefined;
-        this.store.insertMailbox({
-          id: childId,
-          treeId: tree.id,
-          address,
-          path: pathValue,
-          alias: baseAlias,
-          agent: request.parentAgent,
-          title: request.title,
-          state: "pending",
-          tokenHash: token === undefined ? undefined : hashToken(token),
-          parentMailboxId: parent.id,
-          depth,
-          now,
-          expiresAt: now + RESERVATION_TTL_MS,
-        });
-        this.store.audit("delegation_reserved", childId, `parent:${parent.id}`, now);
-        return {
-          treeId: tree.id,
-          treeShort: tree.short,
-          childId,
-          parentId: parent.id,
-          address,
-          parentAddress: parent.address,
-          path: pathValue,
-          token,
-        };
-      });
-    })();
-
-    let bridgeUrl: string | undefined;
-    if (request.kind === "acp") {
-      try {
-        bridgeUrl = await this.ensureMcpEndpoint();
-      } catch (error) {
-        this.store.closeMailbox(reservation.childId, nowMs());
-        throw new Error(`mailbox_unavailable: ${error instanceof Error ? error.message : String(error)}`);
       }
-    }
 
-    const constantBlock = [
-      "opencode-mailbox is enabled for this session.",
-      `Your mailbox address is ${reservation.address}.`,
-      "Load the built-in `mailbox` skill before using mailbox tools.",
-      "Use the `mailbox` tool for directory, send, inbox, read, ack, status, nudge, and close.",
-    ].join("\n");
+      const tree = existingTree ?? this.store.createTree({ scopeKey: resolved.scopeKey, now });
+      this.store.touchTree(tree.id, now);
+      const parent = this.ensureParentMailbox(tree.id, tree.short, resolved.parentSessionID, request.parentAgent, now);
+      const child = this.createPendingChildMailbox({
+        tree,
+        parent,
+        alias: request.alias,
+        title: request.title,
+        authMode: "principal",
+        now,
+      });
+      this.store.audit("delegation_reserved", child.id, `parent:${parent.id}`, now);
+      return {
+        mailboxId: child.id,
+        state: "pending" as const,
+        address: child.address,
+        parentAddress: parent.address,
+        reused: false,
+      };
+    });
 
     return {
-      reservationId: reservation.childId,
-      address: reservation.address,
-      parentAddress: reservation.parentAddress,
-      constantBlock,
-      ...(request.kind === "acp" && reservation.token !== undefined && bridgeUrl !== undefined
-        ? {
-            acp: {
-              url: bridgeUrl,
-              token: reservation.token,
-              headers: [{ name: "Authorization", value: `Bearer ${reservation.token}` }],
-            },
-          }
-        : {}),
+      mailboxId: reserved.mailboxId,
+      state: reserved.state,
+      address: reserved.address,
+      parentAddress: reserved.parentAddress,
+      constantBlock: sessionConstantBlock(reserved.address),
+      reused: reserved.reused,
     };
   }
 
-  activateDelegation(target: MailboxActivateInput): MailboxRow {
-    const activateNow = nowMs();
-    const result = this.store.transaction(() => {
-      const mailbox = this.store.getMailbox(target.reservationId);
-      if (mailbox === undefined || mailbox.state === "closed") {
-        return { kind: "unavailable" as const };
-      }
-      if (mailbox.expires_at < activateNow) {
-        // Close commits before throwing outside the transaction, otherwise rollback would undo it.
-        this.store.closeMailbox(mailbox.id, activateNow);
-        return { kind: "unavailable" as const };
-      }
-      if (
-        mailbox.state === "active" &&
-        target.nativeSessionID !== undefined &&
-        mailbox.session_id === target.nativeSessionID
-      ) {
-        const refreshed = this.store.touchMailbox(mailbox.id, activateNow);
-        return { kind: "ok" as const, mailbox: refreshed };
-      }
-      const parentId = mailbox.parent_mailbox_id;
-      if (target.nativeSessionID !== undefined) {
-        const old = this.store.findActiveBySession(target.nativeSessionID);
-        if (old !== undefined && old.id !== mailbox.id) {
-          this.store.closeMailbox(old.id, activateNow);
+  activateSession(input: ActivateSessionInput): MailboxActivationOutput {
+    const now = nowMs();
+    const principal = sessionPrincipal(input.sessionID);
+
+    const outcome = this.store.transaction((): ActivationOutcome => {
+      const target = this.inspectActivationTarget(input.mailboxId, "principal", now);
+      if (!target.ok) return target;
+      const { mailbox, tree } = target;
+
+      if (mailbox.state === "active") {
+        if (!this.store.hasActiveAuthBinding(mailbox.id, principal)) {
+          return { ok: false, code: "binding_conflict" };
         }
+        this.store.touchTree(tree.id, now);
+        const refreshed = this.store.touchMailbox(mailbox.id, now, now + CHILD_IDLE_TTL_MS);
+        return { ok: true, mailbox: refreshed };
       }
-      const updated = this.store.activateMailbox({
-        id: target.reservationId,
-        sessionId: target.nativeSessionID,
-        acpTaskId: target.acpTaskID,
-        acpSessionId: target.acpSessionID,
-        agent: target.agent,
-        title: target.title,
-        now: activateNow,
+
+      const old = this.store.findActiveMailboxByAuthBinding(principal, now);
+      if (old !== undefined && old.id !== mailbox.id) {
+        this.store.closeMailbox(old.id, now, "superseded");
+      }
+      this.store.attachBinding({ mailboxId: mailbox.id, principal, role: "auth", now });
+      const updated = this.store.transitionMailboxToActive({
+        id: mailbox.id,
+        agent: input.agent,
+        title: input.title,
+        now,
+        expiresAt: now + CHILD_IDLE_TTL_MS,
       });
-      if (parentId !== null) {
-        this.store.addContact(parentId, updated.id, activateNow);
-        const siblings = this.store
-          .listActiveChildren(updated.tree_id, parentId)
-          .filter((row) => row.id !== updated.id);
-        for (const sibling of siblings) {
-          this.store.addContact(updated.id, sibling.id, activateNow);
-        }
-      }
-      this.store.audit("delegation_activated", updated.id, `generation:${updated.generation}`, activateNow);
-      return { kind: "ok" as const, mailbox: updated };
+      this.store.touchTree(tree.id, now);
+      this.linkActivatedContacts(updated, now);
+      this.store.audit("delegation_activated", updated.id, `generation:${updated.generation}`, now);
+      return { ok: true, mailbox: updated };
     });
-    if (result.kind === "unavailable") {
-      throw new Error("mailbox_unavailable");
+
+    return toActivationOutput(outcome);
+  }
+
+  async reserveMcp(request: ReserveMcpInput, ctx: Plugin.Context): Promise<MailboxMcpReservation> {
+    const refs = validateExternalRefs(request.externalRefs);
+    const now = nowMs();
+    this.forceCleanup(now);
+    const resolved = await resolveOpenCodeTreeScope(ctx, request.parentSessionID, this.serviceKey);
+
+    const reserved = this.store.transaction(() => {
+      const existingTree = this.store.findActiveTree(resolved.scopeKey, now);
+      const tree = existingTree ?? this.store.createTree({ scopeKey: resolved.scopeKey, now });
+      this.store.touchTree(tree.id, now);
+      const parent = this.ensureParentMailbox(tree.id, tree.short, resolved.parentSessionID, request.parentAgent, now);
+      const child = this.createPendingChildMailbox({
+        tree,
+        parent,
+        alias: request.alias,
+        title: request.title,
+        authMode: "credential",
+        now,
+      });
+      const secret = randomSecret();
+      this.store.issueCredential({
+        mailboxId: child.id,
+        secretHash: hashSecret(secret),
+        now,
+        expiresAt: child.expires_at,
+      });
+      for (const ref of refs) {
+        this.store.attachBinding({ mailboxId: child.id, principal: ref, role: "ref", now });
+      }
+      this.store.audit("delegation_reserved", child.id, `parent:${parent.id}`, now);
+      return {
+        mailboxId: child.id,
+        address: child.address,
+        parentAddress: parent.address,
+        secret,
+      };
+    });
+
+    let bridgeUrl: string;
+    try {
+      bridgeUrl = await this.ensureMcpEndpoint();
+    } catch (error) {
+      this.store.closeMailbox(reserved.mailboxId, nowMs(), "mcp_start_failed");
+      throw new MailboxDomainError("mcp_endpoint_unavailable", errorMessage(error));
     }
-    return result.mailbox;
+
+    return {
+      mailboxId: reserved.mailboxId,
+      state: "pending",
+      address: reserved.address,
+      parentAddress: reserved.parentAddress,
+      constantBlock: mcpConstantBlock(reserved.address),
+      mcp: {
+        type: "http",
+        name: "opencode-mailbox",
+        url: bridgeUrl,
+        headers: [{ name: "Authorization", value: `Bearer ${reserved.secret}` }],
+      },
+    };
   }
 
-  releaseDelegation(reservationId: string): boolean {
-    const mailbox = this.store.getMailbox(reservationId);
-    if (mailbox === undefined || mailbox.state !== "pending") return false;
-    this.store.closeMailbox(mailbox.id, nowMs());
-    return true;
+  activateMcp(input: ActivateMcpInput): MailboxActivationOutput {
+    const refs = validateExternalRefs(input.externalRefs);
+    const now = nowMs();
+
+    const outcome = this.store.transaction((): ActivationOutcome => {
+      const target = this.inspectActivationTarget(input.mailboxId, "credential", now);
+      if (!target.ok) return target;
+      const { mailbox, tree } = target;
+
+      for (const ref of refs) {
+        this.store.attachBinding({ mailboxId: mailbox.id, principal: ref, role: "ref", now });
+      }
+
+      const nextExpiresAt = now + CHILD_IDLE_TTL_MS;
+      if (mailbox.state === "active") {
+        this.store.touchTree(tree.id, now);
+        const refreshed = this.store.touchMailbox(mailbox.id, now, nextExpiresAt);
+        this.store.extendCredentialsForMailbox(mailbox.id, nextExpiresAt);
+        return { ok: true, mailbox: refreshed };
+      }
+
+      const updated = this.store.transitionMailboxToActive({
+        id: mailbox.id,
+        agent: input.agent,
+        title: input.title,
+        now,
+        expiresAt: nextExpiresAt,
+      });
+      this.store.extendCredentialsForMailbox(mailbox.id, nextExpiresAt);
+      this.store.touchTree(tree.id, now);
+      this.linkActivatedContacts(updated, now);
+      this.store.audit("delegation_activated", updated.id, `generation:${updated.generation}`, now);
+      return { ok: true, mailbox: updated };
+    });
+
+    return toActivationOutput(outcome);
   }
 
-  private mailboxFromSession(sessionID: string): MailboxRow {
-    const mailbox = this.store.findActiveBySession(sessionID);
+  releaseMailbox(mailboxId: string): boolean {
+    return this.store.transaction(() => {
+      const mailbox = this.store.getMailbox(mailboxId);
+      if (mailbox === undefined || mailbox.state !== "pending") return false;
+      return this.store.closeMailbox(mailbox.id, nowMs(), "released");
+    });
+  }
+
+  authenticateCredential(secret: string): CredentialAuthResult {
+    if (secret.length === 0) return { state: "unauthenticated" };
+    const now = nowMs();
+    this.maybeCleanup(now);
+
+    const found = this.store.findActiveCredentialByHash(hashSecret(secret));
+    if (found === undefined) return { state: "unauthenticated" };
+
+    const { credential, mailbox } = found;
+    if (mailbox.auth_mode !== "credential" || mailbox.state === "closed") {
+      return { state: "unauthenticated" };
+    }
+
+    const tree = this.store.getTree(mailbox.tree_id);
+    if (tree === undefined || tree.state !== "active") {
+      return { state: "unauthenticated" };
+    }
+    if (tree.expires_at < now) {
+      this.store.closeTree(tree.id, now, "tree_expired");
+      return { state: "unauthenticated" };
+    }
+    if (credential.expires_at < now || mailbox.expires_at < now) {
+      this.store.closeMailbox(mailbox.id, now, "expired");
+      return { state: "unauthenticated" };
+    }
+
+    if (mailbox.state === "pending") {
+      return { state: "pending", mailbox };
+    }
+    return { state: "active", mailbox };
+  }
+
+  executeForOwner(ownerKey: string, actionInput: string, rawArgs: unknown): unknown {
+    const now = nowMs();
+    this.maybeCleanup(now);
+    const principal = sessionOwnerPrincipal(ownerKey);
+    const mailbox = this.store.findActiveMailboxByAuthBinding(principal, now);
     if (mailbox === undefined) throw new Error("not_enrolled");
-    if (mailbox.expires_at < nowMs()) {
-      this.store.closeMailbox(mailbox.id, nowMs());
+    if (mailbox.auth_mode !== "principal") throw new Error("not_enrolled");
+
+    const tree = this.store.getTree(mailbox.tree_id);
+    if (tree === undefined || tree.state !== "active") {
       throw new Error("mailbox_unavailable");
     }
-    return mailbox;
-  }
-
-  executeForSession(sessionID: string, actionInput: string, rawArgs: unknown): unknown {
-    this.store.cleanup(nowMs());
-    const mailbox = this.mailboxFromSession(sessionID);
-    return this.executeAction(mailbox, actionInput, normalizeArgs(rawArgs));
-  }
-
-  tokenState(token: string): "pending" | "active" | null {
-    if (token.length === 0) return null;
-    this.store.cleanup(nowMs());
-    const mailbox = this.store.findByTokenHash(hashToken(token));
-    if (mailbox === undefined) return null;
-    if (mailbox.state === "closed") return null;
-    if (mailbox.state === "pending") return "pending";
-    if (mailbox.expires_at < nowMs()) {
-      this.store.closeMailbox(mailbox.id, nowMs());
-      return null;
-    }
-    return "active";
-  }
-
-  executeWithToken(token: string, actionInput: string, rawArgs: unknown): unknown {
-    this.store.cleanup(nowMs());
-    if (token.length === 0) throw new Error("unauthenticated");
-    const mailbox = this.store.findActiveByTokenHash(hashToken(token));
-    if (mailbox === undefined) throw new Error("unauthenticated");
-    if (mailbox.expires_at < nowMs()) {
-      this.store.closeMailbox(mailbox.id, nowMs());
+    if (tree.expires_at < now) {
+      this.store.closeTree(tree.id, now, "tree_expired");
       throw new Error("mailbox_unavailable");
     }
-    return this.executeAction(mailbox, actionInput, normalizeArgs(rawArgs));
+    if (mailbox.expires_at < now) {
+      this.store.closeMailbox(mailbox.id, now, "expired");
+      throw new Error("mailbox_unavailable");
+    }
+
+    return this.executeForMailbox(mailbox, actionInput, rawArgs);
   }
 
-  private executeAction(mailbox: MailboxRow, action: string, args: Record<string, unknown>): unknown {
+  executeForHostSession(sessionID: string, actionInput: string, rawArgs: unknown): unknown {
+    return this.executeForOwner(sessionOwnerKey(sessionID), actionInput, rawArgs);
+  }
+
+  executeForMailbox(mailbox: MailboxRow, action: string, rawArgs: unknown): unknown {
+    const args = normalizeArgs(rawArgs);
     const now = nowMs();
     switch (action) {
       case "directory": {
-        const contacts = this.store.listContacts(mailbox.id).map((contact) => ({
+        this.maybeTouchTree(mailbox.tree_id, now);
+        const contacts = this.store.listActiveContacts(mailbox.id, now).map((contact) => ({
           address: contact.address,
           agent: contact.agent,
           title: contact.title,
@@ -469,13 +663,19 @@ export class MailboxService {
         }
         const priority = stringArg(args, "priority") ?? "normal";
         if (!["normal", "high"].includes(priority)) throw new Error("invalid_priority");
-        const to =
-          toRaw === "parent"
-            ? mailbox.parent_mailbox_id === null
-              ? undefined
-              : this.store.getMailbox(mailbox.parent_mailbox_id)
-            : this.store.getMailboxByAddress(toRaw);
-        if (to === undefined) throw new Error("recipient_unavailable");
+        let to: MailboxRow | undefined;
+        if (toRaw === "parent") {
+          if (mailbox.parent_mailbox_id !== null) {
+            to = this.store.getMailbox(mailbox.parent_mailbox_id);
+          }
+        } else {
+          to = this.store.getMailboxByAddress(toRaw);
+        }
+        if (to === undefined || to.state !== "active") throw new Error("recipient_unavailable");
+        if (to.expires_at < now) {
+          this.store.closeMailbox(to.id, now, "expired");
+          throw new Error("recipient_unavailable");
+        }
         let threadId: string | undefined;
         let hop = 1;
         let replyTo: string | undefined;
@@ -489,24 +689,22 @@ export class MailboxService {
           hop = original.hop + 1;
           replyTo = original.id;
         }
-        const result = this.store.transaction(() =>
-          this.store.insertMessage({
-            sender: mailbox,
-            recipient: to,
-            key,
-            kind,
-            body,
-            priority,
-            ackRequired: booleanArg(args, "ack_required"),
-            replyTo,
-            threadId,
-            hop,
-            now,
-          }),
-        );
-        return result;
+        return this.store.sendMessage({
+          senderId: mailbox.id,
+          recipientId: to.id,
+          key,
+          kind,
+          body,
+          priority,
+          ackRequired: booleanArg(args, "ack_required"),
+          replyTo,
+          threadId,
+          hop,
+          now,
+        });
       }
       case "inbox": {
+        this.maybeTouchTree(mailbox.tree_id, now);
         const afterSeq = numberArg(args, "after_seq", 0);
         const limit = numberArg(args, "limit", 20);
         const result = this.store.listInbox(mailbox.id, afterSeq, limit);
@@ -517,6 +715,7 @@ export class MailboxService {
         return { messages, more: result.more, pending_count: this.store.countPending(mailbox.id) };
       }
       case "read": {
+        this.maybeTouchTree(mailbox.tree_id, now);
         const id = stringArg(args, "id");
         if (id === undefined) throw new Error("missing_id");
         const message = this.store.markRead(id, mailbox.id, now);
@@ -528,6 +727,7 @@ export class MailboxService {
         };
       }
       case "ack": {
+        this.maybeTouchTree(mailbox.tree_id, now);
         const id = stringArg(args, "id");
         if (id === undefined) throw new Error("missing_id");
         const ok = this.store.markAcked(id, mailbox.id, now);
@@ -535,6 +735,7 @@ export class MailboxService {
         return { id, acked: true };
       }
       case "status": {
+        this.maybeTouchTree(mailbox.tree_id, now);
         const id = stringArg(args, "id");
         if (id === undefined) throw new Error("missing_id");
         const message = this.store.messageForSender(id, mailbox.id);
@@ -551,6 +752,7 @@ export class MailboxService {
         };
       }
       case "nudge": {
+        this.maybeTouchTree(mailbox.tree_id, now);
         const id = stringArg(args, "id");
         if (id === undefined) throw new Error("missing_id");
         const message = this.store.messageForSender(id, mailbox.id);
@@ -564,7 +766,7 @@ export class MailboxService {
       }
       case "close": {
         const dropped = this.store.countPending(mailbox.id);
-        this.store.closeMailbox(mailbox.id, now);
+        this.store.closeMailbox(mailbox.id, now, "self_close");
         return { closed: true, address: mailbox.address, dropped };
       }
       default:
@@ -572,16 +774,8 @@ export class MailboxService {
     }
   }
 
-  inspect(limit = 20): unknown {
-    this.store.cleanup(nowMs());
-    const trees = this.store.db.prepare("SELECT * FROM trees ORDER BY updated_at DESC LIMIT ?").all(limit);
-    const mailboxes = this.store.db.prepare("SELECT * FROM mailboxes ORDER BY updated_at DESC LIMIT ?").all(limit);
-    const messages = this.store.db
-      .prepare(
-        `SELECT id, thread_id, sender_id, recipient_id, seq, kind, priority, ack_required, hop, origin,
-                created_at, read_at, acked_at, expires_at FROM messages ORDER BY created_at DESC LIMIT ?`,
-      )
-      .all(limit);
-    return { trees, mailboxes, messages };
+  inspect(limit = 20): InspectSnapshot {
+    this.forceCleanup(nowMs());
+    return this.store.inspectSnapshot(limit);
   }
 }

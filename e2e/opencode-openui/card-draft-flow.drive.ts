@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { Effect, Stream } from "effect";
 import { Llm, llm, OpenCodeDriver } from "opencode-drive";
 
-import { assert, CLI_BIN, guiWithPlugins, makeServerOnlyShim, REPO_ROOT } from "../helpers.js";
+import { guiWithPlugins } from "../support/desktop-gui.js";
+import { assert, CLI_BIN, makeServerOnlyShim, REPO_ROOT } from "../support/workspace.js";
 
 const OPENUI_SERVER_PLUGIN = makeServerOnlyShim(
   "opencode-openui",

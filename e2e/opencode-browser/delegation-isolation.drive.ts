@@ -5,7 +5,9 @@ import { join, resolve } from "node:path";
 import { Effect, Stream } from "effect";
 import { gui, Llm, llm, OpenCodeDriver } from "opencode-drive";
 
-import { assert, CLI_BIN, DESKTOP_BIN, makeServerOnlyShim, REPO_ROOT } from "../helpers.js";
+import { saveMockAcpAgent, waitForActivePlugins } from "../support/acp.js";
+import { allText, firstUserText, lastToolContent, parseLeadingJsonObject } from "../support/llm-request.js";
+import { assert, CLI_BIN, DESKTOP_BIN, makeServerOnlyShim, REPO_ROOT } from "../support/workspace.js";
 
 const BROWSER_PLUGIN = resolve(REPO_ROOT, "packages/opencode-browser");
 const PSTACK_PLUGIN = makeServerOnlyShim(
@@ -14,36 +16,6 @@ const PSTACK_PLUGIN = makeServerOnlyShim(
 );
 const ACP_PLUGIN = makeServerOnlyShim("opencode-acp", resolve(REPO_ROOT, "packages/opencode-acp/src/index.ts"));
 const MOCK_ACP_AGENT = resolve(REPO_ROOT, "e2e/opencode-browser/mock-acp-agent.mjs");
-
-function parseLeadingJsonObject(text: string): Record<string, unknown> | undefined {
-  const start = text.indexOf("{");
-  if (start < 0) return undefined;
-  let depth = 0;
-  let inStr = false;
-  let esc = false;
-  for (let i = start; i < text.length; i += 1) {
-    const ch = text[i]!;
-    if (inStr) {
-      if (esc) esc = false;
-      else if (ch === "\\") esc = true;
-      else if (ch === '"') inStr = false;
-      continue;
-    }
-    if (ch === '"') inStr = true;
-    else if (ch === "{") depth += 1;
-    else if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        try {
-          return JSON.parse(text.slice(start, i + 1)) as Record<string, unknown>;
-        } catch {
-          return undefined;
-        }
-      }
-    }
-  }
-  return undefined;
-}
 
 function startFixtureServer() {
   return Effect.acquireRelease(
@@ -72,32 +44,6 @@ function startFixtureServer() {
     ),
     (srv) => Effect.promise(() => srv.close()),
   );
-}
-
-function firstUserText(body: Record<string, unknown>): string {
-  const messages = Array.isArray(body.messages) ? body.messages : [];
-  for (const raw of messages) {
-    const msg = raw as { role?: string; content?: unknown } | undefined;
-    if (msg?.role === "user") {
-      return typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? "");
-    }
-  }
-  return "";
-}
-
-function lastToolContent(body: Record<string, unknown>): string {
-  const messages = Array.isArray(body.messages) ? body.messages : [];
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const msg = messages[i] as { role?: string; content?: unknown } | undefined;
-    if (msg?.role === "tool") {
-      return typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? "");
-    }
-  }
-  return "";
-}
-
-function allText(body: Record<string, unknown>): string {
-  return JSON.stringify(body.messages ?? []);
 }
 
 export default OpenCodeDriver.use(
@@ -145,31 +91,12 @@ export default OpenCodeDriver.use(
 
         const fixture = yield* startFixtureServer();
 
-        const pluginStatus = yield* opencode.plugin.list({});
-        for (const expectedId of ["opencode-browser", "opencode-pstack", "opencode-acp"]) {
-          const found = pluginStatus.data.find((p) => p.id === expectedId);
-          assert(
-            found?.state.status === "active",
-            `Expected plugin "${expectedId}" to be active, got: ${JSON.stringify(found ?? pluginStatus.data.filter((p) => p.source.type === "local"))}`,
-          );
-        }
-
+        yield* waitForActivePlugins(opencode, ["opencode-browser", "opencode-pstack", "opencode-acp"]);
         // Register our local mock ACP agent (supports mcpCapabilities.http = true).
-        yield* opencode.rpc.call({
-          rpcID: "acp",
-          method: "saveAgent",
-          location: { directory },
-          input: {
-            revision: 0,
-            create: true,
-            agent: {
-              id: "e2e-mock-acp",
-              name: "E2E Mock ACP",
-              command: process.execPath,
-              args: [MOCK_ACP_AGENT],
-              env: {},
-            },
-          },
+        yield* saveMockAcpAgent(opencode, directory, {
+          id: "e2e-mock-acp",
+          name: "E2E Mock ACP",
+          script: MOCK_ACP_AGENT,
         });
 
         let rootSessionID = "";

@@ -41,4 +41,4 @@ Desktop GUI 运行在 Rust/Rune 宿主与 Psychoscript CommonJS 运行时（非 
 `e2e/` 独立于 pnpm workspace，用 Bun 运行 `opencode-drive`（避免与根仓库 Effect 版本冲突）。
 
 - 纯逻辑留在各包单测；只有依赖真实宿主或 GUI 渲染的核心链路才在 `e2e/<plugin>/<scenario>.drive.ts` 保留常驻用例。临时验收跑一次性脚本，多插件 GUI 冒烟合并挂载。
-- 测试 Desktop GUI 插件用 `e2e/helpers.ts` 的 `makeServerOnlyShim` 和 `guiWithPlugins`（避开三方权限弹窗）；`opencode-drive run` 会打包到临时目录执行，路径用 `REPO_ROOT`，不用 `import.meta.dir`。
+- 测试 Desktop GUI 插件用 `e2e/support/workspace.ts` 的 `makeServerOnlyShim` 和 `e2e/support/desktop-gui.ts` 的 `guiWithPlugins`（避开三方权限弹窗）；`opencode-drive run` 会打包到临时目录执行，路径用 `REPO_ROOT`，不用 `import.meta.dir`。

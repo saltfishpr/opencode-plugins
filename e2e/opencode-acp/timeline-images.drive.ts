@@ -2,7 +2,8 @@ import { join, resolve } from "node:path";
 import { Effect, Stream } from "effect";
 import { Llm, llm, OpenCodeDriver } from "opencode-drive";
 
-import { assert, CLI_BIN, makeServerOnlyShim, REPO_ROOT } from "../helpers.js";
+import { saveMockAcpAgent, waitForActivePlugins } from "../support/acp.js";
+import { assert, CLI_BIN, makeServerOnlyShim, REPO_ROOT } from "../support/workspace.js";
 
 const ACP_PLUGIN = makeServerOnlyShim("opencode-acp", resolve(REPO_ROOT, "packages/opencode-acp/src/index.ts"));
 const MOCK_ACP_AGENT = resolve(REPO_ROOT, "e2e/opencode-acp/mock-image-acp-agent.mjs");
@@ -65,34 +66,11 @@ export default OpenCodeDriver.use(
   },
   ({ hosts, opencode, directory }) =>
     Effect.gen(function* () {
-      let pluginStatus = yield* opencode.plugin.list({});
-      let acpPlugin = pluginStatus.data.find((plugin) => plugin.id === "opencode-acp");
-      const pluginDeadline = Date.now() + 15_000;
-      while (acpPlugin?.state.status !== "active" && Date.now() < pluginDeadline) {
-        yield* Effect.sleep(100);
-        pluginStatus = yield* opencode.plugin.list({});
-        acpPlugin = pluginStatus.data.find((plugin) => plugin.id === "opencode-acp");
-      }
-      assert(
-        acpPlugin?.state.status === "active",
-        `Expected opencode-acp plugin to be active, got: ${JSON.stringify(acpPlugin ?? pluginStatus.data)}`,
-      );
-
-      yield* opencode.rpc.call({
-        rpcID: "acp",
-        method: "saveAgent",
-        location: { directory },
-        input: {
-          revision: 0,
-          create: true,
-          agent: {
-            id: "e2e-custom-agy",
-            name: "E2E Mock Agy",
-            command: process.execPath,
-            args: [MOCK_ACP_AGENT],
-            env: {},
-          },
-        },
+      yield* waitForActivePlugins(opencode, ["opencode-acp"]);
+      yield* saveMockAcpAgent(opencode, directory, {
+        id: "e2e-custom-agy",
+        name: "E2E Mock Agy",
+        script: MOCK_ACP_AGENT,
       });
 
       const imagePath = join(directory, "timeline-image.png");

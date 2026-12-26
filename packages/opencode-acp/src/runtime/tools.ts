@@ -290,11 +290,11 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
     // `/context` estimates usage without running the context hook, so it can still list tools removed from model requests.
     const prepareSessionTools = async (
       event: SessionContext,
-      options: { syncInstructions?: boolean } = {},
+      options: { cleanupLegacyInstructions?: boolean } = {},
     ): Promise<void> => {
       const kind = await deps.getSessionKind(event.sessionID);
-      if (options.syncInstructions && kind !== "unknown") {
-        deps.taskManager.syncSessionInstructions(event.sessionID, kind);
+      if (options.cleanupLegacyInstructions && kind !== "unknown") {
+        deps.taskManager.cleanupLegacyTaskInstructions(event.sessionID);
       }
       if (kind !== "primary") {
         delete event.tools[ACP_AGENTS_TOOL_NAME];
@@ -308,10 +308,18 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
     };
 
     registrations.push(
-      await ctx.session.hook("context", (event) => prepareSessionTools(event, { syncInstructions: true })),
+      await ctx.session.hook("context", (event) => prepareSessionTools(event, { cleanupLegacyInstructions: true })),
     );
     registrations.push(await ctx.session.hook("compaction", prepareSessionTools));
     registrations.push(await ctx.session.hook("generate", prepareSessionTools));
+    registrations.push(
+      await ctx.session.hook("experimental.step", async (event) => {
+        const text = await deps.taskManager.takeTaskContextMessage(event.sessionID);
+        if (text !== null) {
+          event.messages.push({ text, metadata: { source: "acp-tasks" } });
+        }
+      }),
+    );
   } catch (error) {
     await disposeRegistrations(registrations).catch(() => {});
     throw error;

@@ -46,8 +46,19 @@ const MAX_RESULT_CHARS = 16_000;
 const MAX_RECENT_FINISHED_INSTRUCTIONS = 5;
 const MAX_INSTRUCTION_ENTRIES = 15;
 const MAX_INSTRUCTION_TITLE_LENGTH = 80;
+const FORK_TASK_CONTEXT_NOTICE =
+  "ACP tasks in this session: none (tasks from the parent session do not carry over to a fork; disregard any earlier ACP task list).";
 
 export const ACP_TASKS_INSTRUCTION_KEY = "acp-tasks";
+
+type TaskContextPending = "none" | "refresh" | "fork";
+
+interface TaskContextState {
+  lastText: string | null;
+  pending: TaskContextPending;
+  generation: number;
+  forceEmit: boolean;
+}
 
 export interface DelegateInput {
   readonly agent?: string;
@@ -288,7 +299,7 @@ function sanitizeInstructionTitle(title: string): string {
   return `${normalized.slice(0, MAX_INSTRUCTION_TITLE_LENGTH - 1).trimEnd()}…`;
 }
 
-function formatAcpTasksInstructionEntry(tasks: readonly TaskSummary[]): string | null {
+function formatAcpTasksSnapshot(tasks: readonly TaskSummary[]): string | null {
   const active = tasks
     .filter((task) => isTaskActive(task.status))
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
@@ -309,7 +320,7 @@ function formatAcpTasksInstructionEntry(tasks: readonly TaskSummary[]): string |
   }
 
   const lines = [
-    'ACP tasks in this session (active tasks send <background-result type="acp" task_id="..."> automatically when done; do not poll; pass task_id to acp_delegate to follow up or redirect an active task):',
+    'ACP tasks in this session (this snapshot supersedes any earlier ACP task list; active tasks send <background-result type="acp" task_id="..."> automatically when done; do not poll; pass task_id to acp_delegate to follow up or redirect an active task):',
   ];
 
   if (selectedActive.length > 0) {
@@ -406,7 +417,7 @@ export interface TaskManagerDeps {
 export class TaskManager {
   private readonly runtimeTasks = new Map<string, RuntimeTask>();
   private readonly deletedSessions = new Set<string>();
-  private readonly instructionQueues = new Map<string, Promise<void>>();
+  private readonly taskContextStates = new Map<string, TaskContextState>();
   private readonly syncedSessions = new Set<string>();
   private readonly adapters: AgentAdapterRegistry;
   private events?: RpcEvents;
@@ -434,54 +445,132 @@ export class TaskManager {
   }
 
   async listTasks(opencodeSessionId: string): Promise<ListTasksResult> {
-    const { records, normalizedAny } = await this.deps.store.listBySessionWithMeta(opencodeSessionId);
-    const tasks = records.map((record) => {
-      const task = this.runtimeTasks.get(record.id);
-      if (task !== undefined) {
-        return toTaskSummary(task.record, task.pendingPermissions);
-      }
-      return toTaskSummary(record, 0);
-    });
+    const records = await this.deps.store.listBySession(opencodeSessionId);
+    const tasks = this.summarizeRecords(records);
     tasks.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
     if (records.length > 0) {
       const kind = await this.deps.getSessionKind(opencodeSessionId);
-      if (kind === "subagent") {
-        this.syncSessionInstructions(opencodeSessionId, kind);
-      } else if (kind === "primary" && normalizedAny) {
-        void this.writeSessionInstructionEntry(opencodeSessionId);
+      if (kind === "primary" || kind === "subagent") {
+        this.cleanupLegacyTaskInstructions(opencodeSessionId);
       }
     }
     return { tasks };
   }
 
-  /** Syncs legacy subagent instructions or stale active tasks after a crash. */
-  syncSessionInstructions(opencodeSessionId: string, sessionKind: "primary" | "subagent"): void {
+  cleanupLegacyTaskInstructions(opencodeSessionId: string): void {
     if (this.disposed || this.deletedSessions.has(opencodeSessionId) || this.syncedSessions.has(opencodeSessionId)) {
       return;
     }
     this.syncedSessions.add(opencodeSessionId);
 
     void (async () => {
-      if (sessionKind === "subagent") {
-        const entries = await this.deps.ctx.session.instructions.entry.list({ sessionID: opencodeSessionId });
-        if (this.disposed || this.deletedSessions.has(opencodeSessionId)) return;
-        if (entries.some((entry) => entry.key === ACP_TASKS_INSTRUCTION_KEY)) {
-          await this.deps.ctx.session.instructions.entry.remove({
-            sessionID: opencodeSessionId,
-            key: ACP_TASKS_INSTRUCTION_KEY,
-          });
-        }
-        return;
-      }
-
-      const { normalizedAny } = await this.deps.store.listBySessionWithMeta(opencodeSessionId);
-      if (normalizedAny && !this.disposed && !this.deletedSessions.has(opencodeSessionId)) {
-        await this.writeSessionInstructionEntry(opencodeSessionId);
-      }
-    })().catch((error: unknown) => {
+      const entries = await this.deps.ctx.session.instructions.entry.list({ sessionID: opencodeSessionId });
       if (this.disposed || this.deletedSessions.has(opencodeSessionId)) return;
+      if (!entries.some((entry) => entry.key === ACP_TASKS_INSTRUCTION_KEY)) return;
+      await this.deps.ctx.session.instructions.entry.remove({
+        sessionID: opencodeSessionId,
+        key: ACP_TASKS_INSTRUCTION_KEY,
+      });
+    })().catch((error: unknown) => {
+      if (isSessionNotFoundError(error) || this.disposed || this.deletedSessions.has(opencodeSessionId)) return;
       this.syncedSessions.delete(opencodeSessionId);
-      logDebug("acp", `could not sync ACP task instructions for session "${opencodeSessionId}": ${error}`);
+      logWarn(
+        "acp",
+        `could not remove legacy "${ACP_TASKS_INSTRUCTION_KEY}" instructions for session "${opencodeSessionId}": ${formatError(error)}`,
+      );
+    });
+  }
+
+  markTaskContextDirty(opencodeSessionId: string): void {
+    if (this.disposed || this.deletedSessions.has(opencodeSessionId)) return;
+    let state = this.taskContextStates.get(opencodeSessionId);
+    if (state === undefined) {
+      state = { lastText: null, pending: "refresh", generation: 0, forceEmit: false };
+      this.taskContextStates.set(opencodeSessionId, state);
+    }
+    state.generation += 1;
+    state.pending = "refresh";
+  }
+
+  markTaskContextStale(opencodeSessionId: string): void {
+    if (this.disposed || this.deletedSessions.has(opencodeSessionId)) return;
+    const state = this.taskContextStates.get(opencodeSessionId);
+    if (state === undefined || state.lastText === null) return;
+    state.forceEmit = true;
+  }
+
+  handleSessionForked(opencodeSessionId: string): void {
+    if (this.disposed || this.deletedSessions.has(opencodeSessionId)) return;
+    const state = this.taskContextStates.get(opencodeSessionId);
+    this.taskContextStates.set(opencodeSessionId, {
+      lastText: null,
+      pending: "fork",
+      generation: (state?.generation ?? 0) + 1,
+      forceEmit: false,
+    });
+  }
+
+  /**
+   * Returns the append-only ACP task context to send with the next model step, or null when
+   * the session's last emitted context is still current.
+   */
+  async takeTaskContextMessage(opencodeSessionId: string): Promise<string | null> {
+    if (this.disposed || this.deletedSessions.has(opencodeSessionId)) return null;
+
+    let state = this.taskContextStates.get(opencodeSessionId);
+    if (state === undefined) {
+      state = { lastText: null, pending: "refresh", generation: 1, forceEmit: false };
+      this.taskContextStates.set(opencodeSessionId, state);
+    }
+
+    if (state.pending === "none") {
+      if (!state.forceEmit) return null;
+      state.forceEmit = false;
+      return state.lastText;
+    }
+
+    const previous = state.lastText;
+    const pending = state.pending;
+    const forceEmit = state.forceEmit;
+    const generation = state.generation;
+
+    let records: StoredTaskRecord[];
+    try {
+      records = await this.deps.store.listBySession(opencodeSessionId);
+      if (records.length > 0 && previous === null) {
+        const kind = await this.deps.getSessionKind(opencodeSessionId);
+        if (this.disposed || this.deletedSessions.has(opencodeSessionId)) return null;
+        if (this.taskContextStates.get(opencodeSessionId) !== state) return null;
+        if (kind !== "primary") {
+          state.lastText = null;
+          state.forceEmit = false;
+          state.pending = state.generation === generation ? "none" : "refresh";
+          return null;
+        }
+      }
+    } catch (error) {
+      logWarn("acp", `could not build ACP task context for session "${opencodeSessionId}": ${formatError(error)}`);
+      return null;
+    }
+    if (this.disposed || this.deletedSessions.has(opencodeSessionId)) return null;
+    if (this.taskContextStates.get(opencodeSessionId) !== state) return null;
+
+    const snapshot = formatAcpTasksSnapshot(this.summarizeRecords(records));
+    state.lastText = snapshot;
+    state.forceEmit = false;
+    if (state.generation === generation) {
+      state.pending = "none";
+    }
+    if (pending === "fork") {
+      return snapshot ?? FORK_TASK_CONTEXT_NOTICE;
+    }
+    return snapshot !== null && (snapshot !== previous || forceEmit) ? snapshot : null;
+  }
+
+  private summarizeRecords(records: readonly StoredTaskRecord[]): TaskSummary[] {
+    return records.map((record) => {
+      const task = this.runtimeTasks.get(record.id);
+      return task !== undefined ? toTaskSummary(task.record, task.pendingPermissions) : toTaskSummary(record, 0);
     });
   }
 
@@ -585,7 +674,7 @@ export class TaskManager {
 
         await this.deps.store.put(currentTask.record);
         this.emitTaskUpdated(currentTask);
-        void this.writeSessionInstructionEntry(toolCtx.sessionID);
+        this.markTaskContextDirty(toolCtx.sessionID);
 
         return {
           task: toTaskSummary(currentTask.record, 0),
@@ -631,7 +720,7 @@ export class TaskManager {
 
       await this.deps.store.put(task.record);
       this.emitTaskUpdated(task);
-      void this.writeSessionInstructionEntry(toolCtx.sessionID);
+      this.markTaskContextDirty(toolCtx.sessionID);
 
       void this.runTaskLoop(task, agentConfig, { ...input, prompt });
 
@@ -721,7 +810,7 @@ export class TaskManager {
       throw error;
     }
     this.emitTaskUpdated(task);
-    void this.writeSessionInstructionEntry(toolCtx.sessionID);
+    this.markTaskContextDirty(toolCtx.sessionID);
 
     void this.runTaskLoop(task, agentConfig, { ...input, prompt });
 
@@ -759,7 +848,7 @@ export class TaskManager {
       logWarn("acp", `could not persist cancelled status for task "${taskId}": ${error}`);
     });
     this.emitTaskUpdated(task);
-    void this.writeSessionInstructionEntry(opencodeSessionId);
+    this.markTaskContextDirty(opencodeSessionId);
 
     return { status: "ok" };
   }
@@ -856,6 +945,7 @@ export class TaskManager {
   ): Promise<void> {
     this.deletedSessions.add(opencodeSessionId);
     this.syncedSessions.delete(opencodeSessionId);
+    this.taskContextStates.delete(opencodeSessionId);
     this.deps.permissionBridge.cancelAllForSession(opencodeSessionId);
 
     for (const [taskId, task] of [...this.runtimeTasks.entries()]) {
@@ -908,7 +998,6 @@ export class TaskManager {
     this.deps.permissionBridge.cancelAll();
 
     const writes: Promise<void>[] = [];
-    const affectedSessions = new Set<string>();
     for (const task of this.runtimeTasks.values()) {
       const wasActive = task.running || isTaskActive(task.record.status);
       task.stopReason = "disposed";
@@ -924,7 +1013,6 @@ export class TaskManager {
           status: "cancelled",
           updatedAt: Date.now(),
         };
-        affectedSessions.add(task.record.opencodeSessionId);
         writes.push(
           this.deps.store.put(task.record).catch((error: unknown) => {
             logWarn("acp", `could not mark task "${task.record.id}" cancelled on dispose: ${error}`);
@@ -934,10 +1022,8 @@ export class TaskManager {
     }
 
     this.runtimeTasks.clear();
+    this.taskContextStates.clear();
     await Promise.allSettled(writes);
-    if (affectedSessions.size > 0) {
-      await Promise.allSettled([...affectedSessions].map((sessionId) => this.writeSessionInstructionEntry(sessionId)));
-    }
   }
 
   private async runTaskLoop(
@@ -1068,7 +1154,7 @@ export class TaskManager {
           logWarn("acp", `could not persist final state for task "${task.record.id}": ${error}`);
         });
 
-        await this.writeSessionInstructionEntry(task.record.opencodeSessionId);
+        this.markTaskContextDirty(task.record.opencodeSessionId);
 
         if (stopReason !== "moved" && stopReason !== "disposed") {
           this.emitTaskUpdated(task);
@@ -1724,7 +1810,7 @@ export class TaskManager {
       });
     }
     this.emitTaskUpdated(task);
-    void this.writeSessionInstructionEntry(task.record.opencodeSessionId);
+    this.markTaskContextDirty(task.record.opencodeSessionId);
   }
 
   private async formatEnabledAgentsHint(): Promise<string> {
@@ -1736,65 +1822,6 @@ export class TaskManager {
     return enabledIds.length > 0
       ? `Enabled agents: ${enabledIds.join(", ")}.`
       : "No ACP agents are currently enabled. Ask the user to configure or enable an ACP agent in ACP settings first.";
-  }
-
-  private writeSessionInstructionEntry(opencodeSessionId: string): Promise<void> {
-    return this.enqueueInstructionWrite(opencodeSessionId, async () => {
-      if (this.deletedSessions.has(opencodeSessionId)) {
-        return;
-      }
-
-      try {
-        const kind = await this.deps.getSessionKind(opencodeSessionId);
-        if (kind === "unknown") return;
-        if (kind === "subagent") {
-          this.syncSessionInstructions(opencodeSessionId, kind);
-          return;
-        }
-        const records = await this.deps.store.listBySession(opencodeSessionId);
-        const tasks = records.map((record) => {
-          const task = this.runtimeTasks.get(record.id);
-          return task !== undefined ? toTaskSummary(task.record, task.pendingPermissions) : toTaskSummary(record, 0);
-        });
-        const formatted = formatAcpTasksInstructionEntry(tasks);
-        if (formatted === null) {
-          await this.deps.ctx.session.instructions.entry.remove({
-            sessionID: opencodeSessionId,
-            key: ACP_TASKS_INSTRUCTION_KEY,
-          });
-        } else {
-          await this.deps.ctx.session.instructions.entry.put({
-            sessionID: opencodeSessionId,
-            key: ACP_TASKS_INSTRUCTION_KEY,
-            value: formatted,
-          });
-        }
-      } catch (error) {
-        if (isSessionNotFoundError(error)) {
-          return;
-        }
-        logWarn(
-          "acp",
-          `could not sync "${ACP_TASKS_INSTRUCTION_KEY}" instructions for session "${opencodeSessionId}": ${formatError(error)}`,
-        );
-      }
-    });
-  }
-
-  private enqueueInstructionWrite(opencodeSessionId: string, operation: () => Promise<void>): Promise<void> {
-    const previous = this.instructionQueues.get(opencodeSessionId) ?? Promise.resolve();
-    const pending = previous.then(operation);
-    const settled = pending.then(
-      () => {},
-      () => {},
-    );
-    this.instructionQueues.set(opencodeSessionId, settled);
-    void settled.finally(() => {
-      if (this.instructionQueues.get(opencodeSessionId) === settled) {
-        this.instructionQueues.delete(opencodeSessionId);
-      }
-    });
-    return pending;
   }
 
   private async injectBackgroundResult(

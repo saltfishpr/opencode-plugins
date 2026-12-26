@@ -210,8 +210,9 @@ export class AcpLocation {
       taskManager,
     });
 
-    // Clear inherited ACP task instructions on forked sessions since task IDs are scoped to the parent session.
+    // Clear inherited ACP task context on forked sessions since task IDs are scoped to the parent session.
     this.forkHookRegistration = await this.ctx.session.hook("fork", async ({ sessionID }) => {
+      this.taskManager?.handleSessionForked(sessionID);
       await this.ctx.session.instructions.entry.remove({ sessionID, key: ACP_TASKS_INSTRUCTION_KEY }).catch(() => {});
     });
 
@@ -234,7 +235,7 @@ export class AcpLocation {
     while (!signal.aborted) {
       try {
         const stream = this.ctx.event.subscribe({
-          types: ["permission.asked", "session.deleted", "session.moved"],
+          types: ["permission.asked", "session.deleted", "session.moved", "session.compaction.ended"],
           signal,
         });
 
@@ -266,6 +267,9 @@ export class AcpLocation {
               void this.taskManager?.handleSessionDeleted(event.data.sessionID, {
                 onlyCurrentLocation: event.location === undefined,
               });
+              break;
+            case "session.compaction.ended":
+              this.taskManager?.markTaskContextStale(event.data.sessionID);
               break;
           }
         }

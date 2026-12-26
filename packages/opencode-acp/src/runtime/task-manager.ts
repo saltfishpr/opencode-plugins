@@ -63,8 +63,6 @@ interface TaskContextState {
   lastCompactionId: string | null | undefined;
 }
 
-type SyntheticSessionInput = Parameters<Plugin.Context["session"]["synthetic"]>[0];
-
 export interface DelegateInput {
   readonly agent?: string;
   readonly task_id?: string;
@@ -515,7 +513,7 @@ export class TaskManager {
 
     try {
       await this.deps.ctx.session.synthetic({
-        id: `msg_acp_fork_${opencodeSessionId}` as NonNullable<SyntheticSessionInput["id"]>,
+        id: `msg_acp_fork_${opencodeSessionId}`,
         sessionID: opencodeSessionId,
         text: FORK_TASK_CONTEXT_NOTICE,
         delivery: "steer",
@@ -1930,9 +1928,7 @@ export class TaskManager {
 
     try {
       await this.deps.ctx.session.synthetic({
-        id: `msg_acp_result_${task.record.id}_${task.record.updatedAt}_${status}` as NonNullable<
-          SyntheticSessionInput["id"]
-        >,
+        id: `msg_acp_result_${task.record.id}_${task.record.updatedAt}_${status}`,
         sessionID: task.record.opencodeSessionId,
         text: message.text,
         description: message.description,

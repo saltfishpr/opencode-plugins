@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Plugin } from "@opencode/plugin";
+import type { Plugin, Skill } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import { z } from "zod";
 
@@ -67,7 +67,7 @@ export async function registerMailboxTools(ctx: Plugin.Context, service: Mailbox
         autoinvoke: false,
         path: SKILL_PATH,
         content: loadSkillContent(),
-      } as Parameters<typeof editor.add>[0]);
+      } as Skill.Info);
     }),
   );
 

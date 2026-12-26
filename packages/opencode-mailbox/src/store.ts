@@ -455,6 +455,15 @@ export class MailboxStore {
     return updated;
   }
 
+  touchMailbox(id: string, now: number): MailboxRow {
+    this.db
+      .prepare("UPDATE mailboxes SET updated_at = ?, expires_at = ? WHERE id = ?")
+      .run(now, now + CHILD_IDLE_TTL_MS, id);
+    const updated = this.getMailbox(id);
+    if (updated === undefined) throw new Error("Mailbox not found.");
+    return updated;
+  }
+
   closeMailbox(id: string, now: number): void {
     this.db
       .prepare("UPDATE mailboxes SET state = 'closed', token_hash = NULL, closed_at = ?, updated_at = ? WHERE id = ?")

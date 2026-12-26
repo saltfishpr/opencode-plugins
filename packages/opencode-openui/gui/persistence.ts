@@ -39,7 +39,19 @@ export type LoadResult =
   | { kind: "corrupt"; detail: string }
   | { kind: "error"; detail: string };
 
-export function createPersistence(app: AppService) {
+export interface Persistence {
+  load(address: CardAddress, sourceRevision: string): Promise<LoadResult>;
+  save(
+    address: CardAddress,
+    sourceRevision: string,
+    inputs: OpenUIInputs,
+    current: () => boolean,
+    remember?: boolean,
+  ): Promise<void>;
+  removeSession(server: string, id: string): Promise<void>;
+}
+
+export function createPersistence(app: AppService): Persistence {
   const writes = new Map<string, Promise<void>>();
   const root = app.PluginDataDir();
   function serial(path: string, operation: () => Promise<void>) {

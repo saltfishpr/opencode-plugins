@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Plugin } from "@opencode/plugin";
+import { Plugin, type Skill } from "@opencode/plugin";
 
 import { OPENUI_PLUGIN_ID } from "../shared/display";
 import { OpenUI } from "./rpc";
@@ -24,7 +24,7 @@ export default Plugin.define({
         content: content.trimStart(),
         path,
         autoinvoke: true,
-      } as Parameters<typeof editor.add>[0]);
+      } as Skill.Info);
     });
     try {
       const rpc = await ctx.rpc.register(OpenUI, {

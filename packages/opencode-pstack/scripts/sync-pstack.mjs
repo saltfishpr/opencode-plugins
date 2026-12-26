@@ -90,7 +90,7 @@ pstack skills use Cursor names. In OpenCode, read this file once per session, th
 | --- | --- |
 | \`claude-\`, \`grok-\`, \`gpt-\`, \`gemini-*\` Cursor slugs | Never send Cursor slugs to OpenCode APIs. OpenCode uses \`providerID/modelID\` or \`providerID/modelID#variant\` (for example \`anthropic/claude-opus-4-6#high\`). Pass \`role\` to \`pstack_delegate\` so the plugin resolves the configured OpenCode model automatically, or choose an enabled model reported by \`pstack_config({ action: "list_models" })\`. |
 | \`auto\` or \`inherit-parent\` | \`inherit-parent\`. Runs the role on the parent session's model without overriding \`model\`. |
-| The \`pstack-models.mdc\` rule, \`~/.cursor/rules/pstack-models.mdc\` | Managed natively by the \`@saltfishpr/opencode-pstack\` plugin via \`pstack_config\`, \`/setup-pstack\`, or OpenCode Desktop **Settings › pstack**. The active 9-role table is automatically injected into \`<pstack-runtime>\` for pstack sessions (with zero overhead on non-pstack sessions). |
+| The \`pstack-models.mdc\` rule, \`~/.cursor/rules/pstack-models.mdc\` | Managed natively by the \`@saltfishpr/opencode-pstack\` plugin via \`pstack_config\`, \`/setup-pstack\`, or OpenCode Desktop **Settings › pstack**. The static adapter summary lives in \`<pstack-runtime>\` or in pstack agent instructions and system prompt. The active 9-role table is synced into a \`<pstack-models>\` instruction entry for active pstack sessions. Call \`pstack_config({ action: "get" })\` for live values. Non-pstack sessions pay no token cost. |
 
 ## setup-pstack
 

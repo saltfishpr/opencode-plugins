@@ -1,6 +1,6 @@
 import { OPENUI_PROFILE, OPENUI_PROTOCOL_VERSION, type EvaluateResponse } from "../shared/display";
 import { readHistory, type HistoryIndex, type Located } from "./history";
-import { sha256, type createPersistence } from "./persistence";
+import { sha256, type Persistence } from "./persistence";
 import { MAX_RETRIES, retryDelay } from "./retry";
 import { evaluate } from "./rpc-client";
 import { CardSession } from "./session";
@@ -49,7 +49,7 @@ function sameRoute(a: RouteSnapshot, b: RouteSnapshot | undefined) {
 
 export function createWindowSession(
   { App, Sessions, Server, Servers }: Pick<WindowServices, "App" | "Sessions" | "Server" | "Servers">,
-  storage: ReturnType<typeof createPersistence>,
+  storage: Persistence,
   changed: () => void,
   reset: (key?: string) => void,
 ) {

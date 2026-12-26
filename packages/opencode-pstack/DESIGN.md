@@ -12,13 +12,13 @@
 
 下表按仓库锁定的 `@opencode/plugin` **2.6.6** 接口和插件实际调用核对。包内 `README.md` 声明核心 Server 能力最低支持 OpenCode 2.5.0；该最低版本不是这里的接口核对基线。根 `AGENTS.md` 规定 Desktop 最低支持 2.6.6。
 
-| 主题                | OpenCode 2.6.6 接口与约束                                                                                                                                               | 对设计的影响                                                                                                                   |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Server 生命周期     | `Plugin.define` 按 Location 执行 `setup`，不同 Location 可能加载各自的模块副本。                                                                                        | 每个 Location 单独注册并释放扩展；同一进程通过带版本的 `Symbol.for` 共享配置缓存和写队列。                                     |
-| Skill、Agent 与命令 | `skill.transform` 可按 ID 查询已有 Skill；`agent.transform` 按 ID 更新 Agent；`command.transform` 注册接收会话和 prompt 的命令。                                        | 只有 Skill 明确保留已有同名项。命令按 ID 附加 Skill，不另存一份正文；角色变更后通过 `agent.reload()` 更新子 Agent 的默认模型。 |
-| 会话与权限          | 宿主分别提供 `permission.assert`、`session.create`、`session.wait`、`session.synthetic` 和 `worktree.create`。会话指令可按键增删，`context` hook 可补充本轮系统上下文。 | 新建子会话、等待完成和唤醒父会话是独立操作。pstack 不自行运行模型，也不以新建 worktree 代替授权。                            |
-| 模型与配置          | `ctx.model.list()` 返回当前模型、启用状态与 Variant；`ctx.storage` 提供插件存储。                                                                                       | 候选模型取自当前服务器。配置写入与并发冲突由 Server 处理，GUI 不直接访问存储。                                                 |
-| Desktop 与 RPC      | Desktop 的 Rust/Rune 宿主运行 Psychoscript CommonJS。`gui/plugin.toml` 声明 `contract = "1.22"`，仅申请 `server-rpc`。                                                  | 设置页用 `Server.RpcAsync` 指定目标服务器，无需 `server-write`。`settings_search` 与 `AddSettingsPage` 的条目 ID 必须一致。    |
+| 主题                | OpenCode 2.6.6 接口与约束                                                                                                                | 对设计的影响                                                                                                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server 生命周期     | `Plugin.define` 按 Location 执行 `setup`，不同 Location 可能加载各自的模块副本。                                                         | 每个 Location 单独注册并释放扩展；同一进程通过带版本的 `Symbol.for` 共享配置缓存和写队列。                                                                           |
+| Skill、Agent 与命令 | `skill.transform` 可按 ID 查询已有 Skill；`agent.transform` 按 ID 更新 Agent；`command.transform` 注册接收会话和 prompt 的命令。         | 只有 Skill 明确保留已有同名项。命令按 ID 附加 Skill，不另存一份正文；角色变更后通过 `agent.reload()` 更新子 Agent 的默认模型。                                       |
+| 会话与权限          | 宿主提供 `permission.assert`、`session.create`、`session.wait`、`session.synthetic`、`worktree.create` 与 `session.instructions.entry`。 | 子会话、等待和唤醒是独立操作。pstack 不自行运行模型，也不以 worktree 代替权限授权。运行时上下文通过 `instructions.entry` 写入，不在 `context` hook 中改写 `system`。 |
+| 模型与配置          | `ctx.model.list()` 返回当前模型、启用状态与 Variant；`ctx.storage` 提供插件存储。                                                        | 候选模型取自当前服务器。配置写入与并发冲突由 Server 处理，GUI 不直接访问存储。                                                                                       |
+| Desktop 与 RPC      | Desktop 的 Rust/Rune 宿主运行 Psychoscript CommonJS。`gui/plugin.toml` 声明 `contract = "1.22"`，仅申请 `server-rpc`。                   | 设置页用 `Server.RpcAsync` 指定目标服务器，无需 `server-write`。`settings_search` 与 `AddSettingsPage` 的条目 ID 必须一致。                                          |
 
 ## 总体架构
 
@@ -113,9 +113,13 @@ sequenceDiagram
 
 ### 按需注入
 
-主 Agent `poteto` 自带常驻指令。普通工作流命令只向当前消息附加 Skill，不创建常驻指令。
+静态适配块 `<pstack-runtime>` 包含本地资源路径、上游版本、适配文档路径与 Cursor 和 OpenCode 的映射摘要。它提示模型通过 `pstack_config({ action: "get" })` 获取实时角色表和不可用模型告警。`poteto` 主 Agent 把静态块并入 `agent.instructions`。pstack 子 Agent 把静态块并入 `agent.system`。
 
-`context` hook 在命中 pstack Agent，或发现消息和系统上下文引用过包内 Skill、工具或委派结果时，才附加 `<pstack-runtime>`。该块给出本地资源路径、宿主映射与当前角色模型，同一上下文不重复插入。因此历史消息引用过 pstack 后，后续上下文仍可能继续包含运行时块。
+普通会话在调用 pstack 工具或加载 pstack Skill 后写入 `pstack-runtime` entry，触发点是 `tool.hook("execute.after")`。用户消息附带 pstack Skill 时，`session.hook("prompt")` 也会写入该 entry。工作流命令会把对应 Skill 附加到 prompt。这类命令同样通过 `prompt` hook 激活。
+
+pstack 为所有已激活 pstack 的会话写入独立的 `pstack-models` entry，用它同步动态角色表和不可用模型告警。触发点包括会话激活、切换到 pstack Agent、每次 `prompt` 边界，以及 `pstack_config` 写入完成后的当前会话。
+
+`context` hook 只做只读检测。发现历史或系统引用过 pstack 但缺少 entry 时，hook 异步补写 entry，不修改当前请求的 `event`。
 
 ## 关键取舍与已知边界
 

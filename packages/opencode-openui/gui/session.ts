@@ -1,14 +1,14 @@
 import { diagnosticLine, type CardDocument, type EvaluateResponse } from "../shared/display";
 import { isBindingName, type InputValue, type OpenUIInputs } from "../shared/inputs";
 import type { Located } from "./history";
-import { sha256, type createPersistence } from "./persistence";
+import { sha256, type Persistence } from "./persistence";
 import { MAX_RETRIES, retryDelay } from "./retry";
 
 interface CardServices {
   current(): boolean;
   changed(): void;
   evaluate(inputs: OpenUIInputs): Promise<EvaluateResponse>;
-  storage: ReturnType<typeof createPersistence>;
+  storage: Persistence;
   online(): boolean;
   retry(delaySeconds: number, run: () => void): () => void;
 }

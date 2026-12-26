@@ -1,3 +1,4 @@
+import type { SessionInfo, SessionMessageAssistant, SessionMessageInfo } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
 
 import { logWarn } from "./log.js";
@@ -9,10 +10,6 @@ const DEFAULT_LIST_LIMIT = 20;
 const DEFAULT_MAX_MESSAGES = 50;
 const DEFAULT_MAX_PART_CHARS = 20_000;
 const DEFAULT_MAX_CHARS = 120_000;
-
-type SessionInfo = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
-type SessionMessages = Awaited<ReturnType<Plugin.Context["session"]["context"]>>;
-type SessionMessage = SessionMessages[number];
 
 type TruncatedText = {
   readonly text: string;
@@ -265,7 +262,7 @@ function formatToolContent(
 }
 
 function formatAssistantContent(
-  part: Extract<SessionMessage, { readonly type: "assistant" }>["content"][number],
+  part: SessionMessageAssistant["content"][number],
   maxPartChars: number,
 ): { readonly value: Record<string, unknown> | undefined; readonly truncated: boolean } {
   if (part.type === "text") {
@@ -319,7 +316,7 @@ function formatAssistantContent(
 }
 
 function formatMessage(
-  message: SessionMessage,
+  message: SessionMessageInfo,
   maxPartChars: number,
 ): { readonly value: Record<string, unknown>; readonly truncated: boolean } {
   const base = {

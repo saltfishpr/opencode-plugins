@@ -4,7 +4,10 @@ import path from "node:path";
 import type { Plugin } from "@opencode/plugin";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import mailboxPlugin from "../src/index.js";
+import { MailboxRpc } from "../src/rpc.js";
 import { MailboxService } from "../src/service.js";
+import { CHILD_IDLE_TTL_MS } from "../src/store.js";
 
 interface FakeSession {
   readonly id: string;
@@ -234,5 +237,340 @@ describe("opencode-mailbox service", () => {
     const badToken = await rpc("tools/list", undefined, "wrong-token");
     expect(badToken.status).toBe(401);
     expect(badToken.body.error.message).toBe("Unauthenticated");
+  });
+
+  it("reuses active native mailbox on resume without closing it or losing contacts and unread mail", async () => {
+    sessions.set("child-1", {
+      id: "child-1",
+      parentID: "parent-1",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+    sessions.set("child-2", {
+      id: "child-2",
+      parentID: "parent-1",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+
+    const grant = await service.reserveDelegation(
+      { parentSessionID: "parent-1", parentAgent: "poteto", kind: "native", alias: "worker" },
+      ctx,
+    );
+    const activated = service.activateDelegation({
+      reservationId: grant.reservationId,
+      nativeSessionID: "child-1",
+      agent: "general",
+      title: "Worker",
+    });
+
+    const sibling = await service.reserveDelegation(
+      { parentSessionID: "parent-1", parentAgent: "poteto", kind: "native", alias: "peer" },
+      ctx,
+    );
+    service.activateDelegation({
+      reservationId: sibling.reservationId,
+      nativeSessionID: "child-2",
+      agent: "general",
+    });
+
+    const sent = service.executeForSession("child-2", "send", {
+      to: grant.address,
+      key: "peer-1",
+      body: "unread before resume",
+      kind: "finding",
+    }) as { id: string };
+
+    expect(() =>
+      MailboxRpc.methods.reserveDelegation.input.parse({
+        parentSessionID: "parent-1",
+        kind: "native",
+      }),
+    ).not.toThrow();
+    expect(() =>
+      MailboxRpc.methods.reserveDelegation.input.parse({
+        parentSessionID: "parent-1",
+        kind: "native",
+        sessionID: "child-1",
+      }),
+    ).not.toThrow();
+
+    const beforeReuseUpdatedAt = Date.now() - 60_000;
+    const beforeReuseExpiresAt = Date.now() + 60_000;
+    service.store.db
+      .prepare("UPDATE mailboxes SET updated_at = ?, expires_at = ? WHERE id = ?")
+      .run(beforeReuseUpdatedAt, beforeReuseExpiresAt, grant.reservationId);
+
+    const reused = await service.reserveDelegation(
+      {
+        parentSessionID: "parent-1",
+        parentAgent: "poteto",
+        kind: "native",
+        sessionID: "child-1",
+        alias: "worker-renamed",
+      },
+      ctx,
+    );
+    expect(reused.reservationId).toBe(grant.reservationId);
+    expect(reused.address).toBe(grant.address);
+    expect(reused.parentAddress).toBe(grant.parentAddress);
+    expect(reused.constantBlock).toBe(grant.constantBlock);
+    expect(reused.acp).toBeUndefined();
+
+    const afterReuse = service.store.getMailbox(grant.reservationId)!;
+    expect(afterReuse.updated_at).toBeGreaterThan(beforeReuseUpdatedAt);
+    expect(afterReuse.expires_at).toBeGreaterThan(beforeReuseExpiresAt);
+    expect(afterReuse.expires_at - afterReuse.updated_at).toBe(CHILD_IDLE_TTL_MS);
+    expect(afterReuse.generation).toBe(activated.generation);
+
+    const beforeReactivateUpdatedAt = Date.now() - 60_000;
+    const beforeReactivateExpiresAt = Date.now() + 60_000;
+    service.store.db
+      .prepare("UPDATE mailboxes SET updated_at = ?, expires_at = ? WHERE id = ?")
+      .run(beforeReactivateUpdatedAt, beforeReactivateExpiresAt, grant.reservationId);
+
+    const reactivated = service.activateDelegation({
+      reservationId: reused.reservationId,
+      nativeSessionID: "child-1",
+      agent: "general",
+    });
+    expect(reactivated.id).toBe(activated.id);
+    expect(reactivated.address).toBe(activated.address);
+    expect(reactivated.state).toBe("active");
+    expect(reactivated.generation).toBe(activated.generation);
+    expect(reactivated.updated_at).toBeGreaterThan(beforeReactivateUpdatedAt);
+    expect(reactivated.expires_at).toBeGreaterThan(beforeReactivateExpiresAt);
+    expect(reactivated.expires_at - reactivated.updated_at).toBe(CHILD_IDLE_TTL_MS);
+
+    expect(service.releaseDelegation(reused.reservationId)).toBe(false);
+    expect(service.store.getMailbox(grant.reservationId)?.state).toBe("active");
+
+    const directory = service.executeForSession("child-1", "directory", {}) as {
+      contacts: Array<{ address: string }>;
+    };
+    const addresses = directory.contacts.map((contact) => contact.address);
+    expect(addresses).toContain(grant.parentAddress);
+    expect(addresses).toContain(sibling.address);
+
+    const inbox = service.executeForSession("child-1", "inbox", {}) as { messages: Array<{ id: string }> };
+    expect(inbox.messages).toHaveLength(1);
+    expect(inbox.messages[0]?.id).toBe(sent.id);
+
+    const read = service.executeForSession("child-1", "read", { id: sent.id }) as { message: { body: string } };
+    expect(read.message.body).toBe("unread before resume");
+  });
+
+  it("allocates a new mailbox on resume when none is active, closed, or expired", async () => {
+    sessions.set("child-none", {
+      id: "child-none",
+      parentID: "parent-1",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+
+    const first = await service.reserveDelegation(
+      { parentSessionID: "parent-1", kind: "native", sessionID: "child-none", alias: "alpha" },
+      ctx,
+    );
+    expect(service.store.getMailbox(first.reservationId)?.state).toBe("pending");
+    service.activateDelegation({
+      reservationId: first.reservationId,
+      nativeSessionID: "child-none",
+      agent: "general",
+    });
+
+    service.executeForSession("child-none", "close", {});
+    const afterClose = await service.reserveDelegation(
+      { parentSessionID: "parent-1", kind: "native", sessionID: "child-none", alias: "alpha" },
+      ctx,
+    );
+    expect(afterClose.reservationId).not.toBe(first.reservationId);
+    expect(afterClose.address).not.toBe(first.address);
+    service.activateDelegation({
+      reservationId: afterClose.reservationId,
+      nativeSessionID: "child-none",
+      agent: "general",
+    });
+
+    service.store.db
+      .prepare("UPDATE mailboxes SET expires_at = ? WHERE id = ?")
+      .run(Date.now() - 1_000, afterClose.reservationId);
+    const afterExpiry = await service.reserveDelegation(
+      { parentSessionID: "parent-1", kind: "native", sessionID: "child-none", alias: "alpha" },
+      ctx,
+    );
+    expect(afterExpiry.reservationId).not.toBe(afterClose.reservationId);
+    expect(afterExpiry.address).not.toBe(afterClose.address);
+    expect(service.store.getMailbox(afterClose.reservationId)?.state).toBe("closed");
+
+    service.store.db
+      .prepare("UPDATE mailboxes SET expires_at = ? WHERE id = ?")
+      .run(Date.now() - 1_000, afterExpiry.reservationId);
+    expect(() =>
+      service.activateDelegation({
+        reservationId: afterExpiry.reservationId,
+        nativeSessionID: "child-none",
+        agent: "general",
+      }),
+    ).toThrow("mailbox_unavailable");
+    expect(service.store.getMailbox(afterExpiry.reservationId)?.state).toBe("closed");
+  });
+
+  it("does not reuse an active child mailbox when its parent mailbox is closed", async () => {
+    sessions.set("child-1", {
+      id: "child-1",
+      parentID: "parent-1",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+
+    const first = await service.reserveDelegation(
+      { parentSessionID: "parent-1", parentAgent: "poteto", kind: "native", alias: "worker" },
+      ctx,
+    );
+    service.activateDelegation({
+      reservationId: first.reservationId,
+      nativeSessionID: "child-1",
+      agent: "general",
+    });
+
+    const oldParent = service.store.getMailboxByAddress(first.parentAddress)!;
+    service.executeForSession("parent-1", "close", {});
+    expect(service.store.getMailbox(oldParent.id)?.state).toBe("closed");
+    expect(service.store.getMailbox(first.reservationId)?.state).toBe("active");
+
+    const resumed = await service.reserveDelegation(
+      {
+        parentSessionID: "parent-1",
+        parentAgent: "poteto",
+        kind: "native",
+        sessionID: "child-1",
+        alias: "worker",
+      },
+      ctx,
+    );
+    expect(resumed.reservationId).not.toBe(first.reservationId);
+    expect(resumed.address).not.toBe(first.address);
+    expect(resumed.parentAddress).not.toBe(first.parentAddress);
+
+    const newParent = service.store.getMailboxByAddress(resumed.parentAddress);
+    expect(newParent?.state).toBe("active");
+
+    const activatedNew = service.activateDelegation({
+      reservationId: resumed.reservationId,
+      nativeSessionID: "child-1",
+      agent: "general",
+    });
+    expect(activatedNew.state).toBe("active");
+    expect(service.store.getMailbox(first.reservationId)?.state).toBe("closed");
+  });
+
+  it("registers fork hook to remove inherited mailbox instruction and disposes per location", async () => {
+    const previousDataDir = process.env.OPENCODE_MAILBOX_DATA_DIR;
+    process.env.OPENCODE_MAILBOX_DATA_DIR = path.join(dir, "plugin-state");
+
+    const createLocation = () => {
+      const removed: Array<{ sessionID: string; key: string }> = [];
+      let failNextRemove = false;
+      const disposed: string[] = [];
+      let forkHandler: ((event: { sessionID: string }) => Promise<void>) | undefined;
+
+      const locationCtx = {
+        location: { project: { id: "proj_1" }, directory: "/repo" },
+        tool: {
+          transform: async () => ({
+            dispose: async () => {
+              disposed.push("tool");
+            },
+          }),
+        },
+        skill: {
+          transform: async () => ({
+            dispose: async () => {
+              disposed.push("skill");
+            },
+          }),
+        },
+        rpc: {
+          register: async () => ({
+            dispose: async () => {
+              disposed.push("rpc");
+            },
+          }),
+        },
+        session: {
+          hook: async (name: string, handler: (event: { sessionID: string }) => Promise<void>) => {
+            if (name === "fork") forkHandler = handler;
+            return {
+              dispose: async () => {
+                disposed.push(`hook:${name}`);
+              },
+            };
+          },
+          instructions: {
+            entry: {
+              remove: async (input: { sessionID: string; key: string }) => {
+                if (failNextRemove) {
+                  failNextRemove = false;
+                  throw new Error("remove failed");
+                }
+                removed.push(input);
+              },
+            },
+          },
+        },
+      } as unknown as Plugin.Context;
+
+      return {
+        ctx: locationCtx,
+        removed,
+        disposed,
+        getForkHandler: () => forkHandler,
+        setFailNextRemove: () => {
+          failNextRemove = true;
+        },
+      };
+    };
+
+    try {
+      const loc1 = createLocation();
+      const loc2 = createLocation();
+      const cleanup1 = await mailboxPlugin.setup(loc1.ctx);
+      const cleanup2 = await mailboxPlugin.setup(loc2.ctx);
+
+      const fork1 = loc1.getForkHandler();
+      expect(fork1).toBeDefined();
+      await fork1!({ sessionID: "forked-1" });
+      expect(loc1.removed).toEqual([{ sessionID: "forked-1", key: "opencode-mailbox" }]);
+
+      loc1.setFailNextRemove();
+      await expect(fork1!({ sessionID: "forked-2" })).resolves.toBeUndefined();
+
+      await cleanup1!();
+      expect(loc1.disposed).toContain("tool");
+      expect(loc1.disposed).toContain("skill");
+      expect(loc1.disposed).toContain("rpc");
+      expect(loc1.disposed).toContain("hook:fork");
+      expect(loc2.disposed).toEqual([]);
+
+      await cleanup1!();
+      expect(loc2.disposed).toEqual([]);
+
+      const fork2 = loc2.getForkHandler();
+      await fork2!({ sessionID: "forked-3" });
+      expect(loc2.removed).toEqual([{ sessionID: "forked-3", key: "opencode-mailbox" }]);
+
+      await cleanup2!();
+      expect(loc2.disposed).toContain("tool");
+      expect(loc2.disposed).toContain("skill");
+      expect(loc2.disposed).toContain("rpc");
+      expect(loc2.disposed).toContain("hook:fork");
+    } finally {
+      if (previousDataDir === undefined) {
+        delete process.env.OPENCODE_MAILBOX_DATA_DIR;
+      } else {
+        process.env.OPENCODE_MAILBOX_DATA_DIR = previousDataDir;
+      }
+    }
   });
 });

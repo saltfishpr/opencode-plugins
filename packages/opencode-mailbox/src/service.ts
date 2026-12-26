@@ -79,6 +79,7 @@ export interface MailboxDelegationInput {
   readonly parentSessionID: string;
   readonly parentAgent?: string;
   readonly kind: "native" | "acp";
+  readonly sessionID?: string;
   readonly alias?: string;
   readonly title?: string;
 }
@@ -199,16 +200,50 @@ export class MailboxService {
 
     reservation = (() => {
       return this.store.transaction(() => {
-        let tree = this.store.findTree(this.serviceKey, resolved.projectID, resolved.directory, resolved.rootSessionID);
-        if (tree === undefined) {
-          tree = this.store.createTree({
+        const existingTree = this.store.findTree(
+          this.serviceKey,
+          resolved.projectID,
+          resolved.directory,
+          resolved.rootSessionID,
+        );
+        if (
+          existingTree !== undefined &&
+          request.kind === "native" &&
+          request.sessionID !== undefined &&
+          request.sessionID.length > 0
+        ) {
+          const existing = this.store.findActiveBySession(request.sessionID);
+          if (
+            existing !== undefined &&
+            existing.tree_id === existingTree.id &&
+            existing.parent_mailbox_id !== null &&
+            existing.expires_at >= now
+          ) {
+            const parentMailbox = this.store.getMailbox(existing.parent_mailbox_id);
+            if (parentMailbox !== undefined && parentMailbox.state === "active") {
+              this.store.touchTree(existingTree.id, now);
+              this.store.touchMailbox(existing.id, now);
+              return {
+                treeId: existingTree.id,
+                treeShort: existingTree.short,
+                childId: existing.id,
+                parentId: parentMailbox.id,
+                address: existing.address,
+                parentAddress: parentMailbox.address,
+                path: existing.path,
+              };
+            }
+          }
+        }
+        const tree =
+          existingTree ??
+          this.store.createTree({
             serviceKey: this.serviceKey,
             projectId: resolved.projectID,
             directory: resolved.directory,
             rootSessionId: resolved.rootSessionID,
             now,
           });
-        }
         this.store.touchTree(tree.id, now);
         const parent = this.ensureParentMailbox(tree.id, tree.short, resolved.parentSessionID, parentAgent, now);
         if (this.store.countTreeMailboxes(tree.id) >= MAX_MAILBOXES_PER_TREE) {
@@ -294,10 +329,23 @@ export class MailboxService {
 
   activateDelegation(target: MailboxActivateInput): MailboxRow {
     const activateNow = nowMs();
-    return this.store.transaction(() => {
+    const result = this.store.transaction(() => {
       const mailbox = this.store.getMailbox(target.reservationId);
       if (mailbox === undefined || mailbox.state === "closed") {
-        throw new Error("mailbox_unavailable");
+        return { kind: "unavailable" as const };
+      }
+      if (mailbox.expires_at < activateNow) {
+        // Close commits before throwing outside the transaction, otherwise rollback would undo it.
+        this.store.closeMailbox(mailbox.id, activateNow);
+        return { kind: "unavailable" as const };
+      }
+      if (
+        mailbox.state === "active" &&
+        target.nativeSessionID !== undefined &&
+        mailbox.session_id === target.nativeSessionID
+      ) {
+        const refreshed = this.store.touchMailbox(mailbox.id, activateNow);
+        return { kind: "ok" as const, mailbox: refreshed };
       }
       const parentId = mailbox.parent_mailbox_id;
       if (target.nativeSessionID !== undefined) {
@@ -325,8 +373,12 @@ export class MailboxService {
         }
       }
       this.store.audit("delegation_activated", updated.id, `generation:${updated.generation}`, activateNow);
-      return updated;
+      return { kind: "ok" as const, mailbox: updated };
     });
+    if (result.kind === "unavailable") {
+      throw new Error("mailbox_unavailable");
+    }
+    return result.mailbox;
   }
 
   releaseDelegation(reservationId: string): boolean {

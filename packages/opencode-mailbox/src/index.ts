@@ -7,11 +7,13 @@ import { MailboxService } from "./service.js";
 import { registerMailboxTools } from "./tools.js";
 
 const PLUGIN_ID = "opencode-mailbox";
+const MAILBOX_INSTRUCTION_KEY = "opencode-mailbox";
 const stateKey = Symbol.for("opencode-mailbox/server-state/v2");
 
 interface LocationRegistrations {
   readonly tool: Registration;
   readonly rpc: RpcRegistration<typeof MailboxRpc>;
+  readonly forkHook: Registration;
 }
 
 interface SharedState {
@@ -44,9 +46,16 @@ export default Plugin.define({
   async setup(ctx) {
     const state = getState();
     state.refs += 1;
+    let tool: Registration | undefined;
+    let rpc: RpcRegistration<typeof MailboxRpc> | undefined;
+    let forkHook: Registration | undefined;
     try {
-      const tool = await registerMailboxTools(ctx, state.service);
-      const rpc = await ctx.rpc.register(MailboxRpc, {
+      tool = await registerMailboxTools(ctx, state.service);
+      // Remove inherited mailbox instruction on fork; forked sessions are not bound to the parent mailbox.
+      forkHook = await ctx.session.hook("fork", async ({ sessionID }) => {
+        await ctx.session.instructions.entry.remove({ sessionID, key: MAILBOX_INSTRUCTION_KEY }).catch(() => {});
+      });
+      rpc = await ctx.rpc.register(MailboxRpc, {
         reserveDelegation: async (input, callCtx) => {
           try {
             return await state.service.reserveDelegation(input, ctx);
@@ -70,12 +79,14 @@ export default Plugin.define({
           }
         },
       });
-      state.registrations.set(ctx, { tool, rpc });
+      state.registrations.set(ctx, { tool, rpc, forkHook });
       return async () => {
         const current = state.registrations.get(ctx);
+        if (current === undefined) return;
         state.registrations.delete(ctx);
-        await current?.tool.dispose().catch(() => {});
-        await current?.rpc.dispose().catch(() => {});
+        await current.tool.dispose().catch(() => {});
+        await current.rpc.dispose().catch(() => {});
+        await current.forkHook.dispose().catch(() => {});
         state.refs -= 1;
         if (state.refs <= 0) {
           if (scope[stateKey] === state) delete scope[stateKey];
@@ -83,6 +94,9 @@ export default Plugin.define({
         }
       };
     } catch (error) {
+      await tool?.dispose().catch(() => {});
+      await rpc?.dispose().catch(() => {});
+      await forkHook?.dispose().catch(() => {});
       state.refs -= 1;
       if (state.refs <= 0) {
         if (scope[stateKey] === state) delete scope[stateKey];

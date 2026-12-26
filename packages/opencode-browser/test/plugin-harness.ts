@@ -79,15 +79,14 @@ export function createMockStorage(backing = new Map<string, unknown>()): {
   return { data: backing, storage };
 }
 
-export function createToolContext(
-  sessionID: string,
-  overrides: Partial<{
-    agent: string;
-    messageID: string;
-    id: string;
-    signal: AbortSignal;
-  }> = {},
-): ToolContext {
+type ToolContextOverrides = Partial<{
+  agent: string;
+  messageID: string;
+  id: string;
+  signal: AbortSignal;
+}>;
+
+export function createToolContext(sessionID: string, overrides: ToolContextOverrides = {}): ToolContext {
   return {
     sessionID: sessionID as ToolContext["sessionID"],
     agent: (overrides.agent ?? "general") as ToolContext["agent"],
@@ -423,12 +422,7 @@ export async function setupPluginHarness(options: MockHarnessOptions = {}) {
     await rawCleanup?.();
   };
 
-  const callTool = async (
-    id: string,
-    input: unknown,
-    sessionID: string,
-    toolCtxOverrides?: Parameters<typeof createToolContext>[1],
-  ) => {
+  const callTool = async (id: string, input: unknown, sessionID: string, toolCtxOverrides?: ToolContextOverrides) => {
     const tool = tools.get(id);
     if (!tool) throw new Error(`missing tool ${id}`);
     return tool.execute(input as never, createToolContext(sessionID, toolCtxOverrides));

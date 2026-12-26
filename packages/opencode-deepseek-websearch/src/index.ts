@@ -10,23 +10,26 @@ export default Plugin.define({
   id: "opencode-deepseek-websearch",
   async setup(ctx) {
     const deepseek = { providerID: "deepseek" };
-    await ctx.session.hook(
-      "context",
-      (event) => {
-        delete event.tools.websearch;
-      },
-      deepseek,
-    );
+    // Keep primary, compaction, and generate tool prefixes identical.
+    for (const hook of ["context", "compaction", "generate"] as const) {
+      await ctx.session.hook(
+        hook,
+        (event) => {
+          delete event.tools.websearch;
+        },
+        deepseek,
+      );
+    }
 
     await ctx.session.hook(
       "http.request",
       async (event) => {
         const { request } = event;
-        if (event.kind !== "primary" || request.method !== "POST") return;
+        if (event.kind === "title" || request.method !== "POST") return;
         if (!new URL(request.url).pathname.endsWith("/chat/completions")) return;
 
         const body = await request.clone().json();
-        // DeepSeek defaults to thinking enabled when the wire request omits this field.
+        // DeepSeek defaults to thinking enabled when omitted.
         if (body.thinking?.type === "disabled") return;
 
         const tools: { type: string }[] = body.tools ?? [];

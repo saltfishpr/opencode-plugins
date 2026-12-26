@@ -88,7 +88,11 @@ flowchart TB
 
 ### 委派接入
 
-原生 subagent 由委派插件在创建或恢复会话后激活邮箱，并在首次 `session.prompt` 前写入静态 session instruction。指令只包含邮箱已启用、地址和加载 `mailbox` Skill 的提示，不包含邮件正文、未读计数或联系人列表；创建、恢复或 prompt 失败时释放 pending 预留。
+原生 subagent 由委派插件在创建或恢复会话后激活邮箱，并在首次 `session.prompt` 前写入静态 session instruction。指令只包含邮箱已启用、地址和加载 `mailbox` Skill 的提示，不包含邮件正文、未读计数或联系人列表。
+
+恢复已有会话时，委派插件传入 `sessionID`。如果同一棵树内仍有未过期的活跃邮箱，插件直接复用原地址与 `constantBlock`，保留联系人和未读邮件。`activateDelegation` 对同一会话的活跃邮箱保持幂等。宿主会去重相同的 session instruction，不产生通知。没有可复用邮箱时，插件分配新邮箱，并写入追加通知告知地址变化。创建、恢复或 prompt 失败时，`releaseDelegation` 只关闭处于 pending 状态的预留。它不会关闭活跃邮箱。
+
+fork 会话不绑定父会话邮箱。插件通过 `session.hook("fork")` 移除继承的 `opencode-mailbox` session instruction。
 
 ACP task 流程：
 
@@ -190,7 +194,7 @@ SQLite 是唯一事实来源。数据库启用 WAL、`synchronous=FULL`、外键
 
 插件在预留、工具调用和凭据检查前执行机会式清理。清理关闭过期的 pending 预留和活跃邮箱，删除过期消息，并移除已关闭邮箱的联系人。
 
-`src/index.ts` 按 Location 注册工具、Skill 和 `MailboxRpc`，用引用计数共享一个 `MailboxService`。最后一个 Location 卸载时关闭 MCP HTTP server 和 SQLite 连接。
+`src/index.ts` 按 Location 注册工具、Skill、fork 清理 hook 和 `MailboxRpc`，用引用计数共享一个 `MailboxService`。最后一个 Location 卸载时关闭 MCP HTTP server 和 SQLite 连接。
 
 ## 关键取舍与已知边界
 

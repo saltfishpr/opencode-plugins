@@ -1,5 +1,6 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import type { SessionInfo, SessionMessageAssistantText } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
 import { MailboxRpc, type MailboxReservation } from "@saltfishpr/opencode-mailbox/rpc";
 
@@ -84,7 +85,7 @@ export class DelegateManager {
     }
 
     const isResume = input.session_id !== undefined && input.session_id.trim().length > 0;
-    let existingSession: Awaited<ReturnType<Plugin.Context["session"]["get"]>> | undefined;
+    let existingSession: SessionInfo | undefined;
     if (isResume) {
       existingSession = await this.ctx.session.get({ sessionID: input.session_id!.trim() });
     }
@@ -126,6 +127,7 @@ export class DelegateManager {
           parentSessionID: callCtx.sessionID,
           parentAgent: callCtx.agent,
           kind: "native",
+          ...(isResume && existingSession !== undefined ? { sessionID: existingSession.id } : {}),
           ...(input.title !== undefined && input.title.trim().length > 0
             ? { alias: input.title.trim(), title: input.title.trim() }
             : { alias: targetAgent }),
@@ -541,7 +543,7 @@ export class DelegateManager {
       }
 
       const textParts = msg.content
-        .filter((part): part is Extract<(typeof msg.content)[number], { type: "text" }> => part.type === "text")
+        .filter((part): part is SessionMessageAssistantText => part.type === "text")
         .map((part) => part.text.trim())
         .filter((part) => part.length > 0);
       if (textParts.length > 0) {

@@ -1,3 +1,4 @@
+import type { SessionMessageAssistant } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
 
 import { buildPrompt, normalizeSuggestion, truncate } from "./prompt";
@@ -61,7 +62,7 @@ export async function suggestNext(ctx: Plugin.Context, input: SuggestNextInput, 
   const lastIdle = idleIndex >= 0 ? messages[idleIndex] : undefined;
   if (lastIdle?.type !== "idle" || lastIdle.outcome !== "succeeded") return null;
 
-  let lastAssistant: Extract<(typeof messages)[number], { type: "assistant" }> | undefined;
+  let lastAssistant: SessionMessageAssistant | undefined;
   for (let i = idleIndex - 1; i >= 0; i--) {
     const message = messages[i];
     if (message?.type === "assistant") {

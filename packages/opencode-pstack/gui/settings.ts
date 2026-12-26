@@ -17,9 +17,14 @@ import type { PstackState, ServerForm } from "./state";
 const ALL_ROLE_KEYS = [...SINGLE_ROLE_KEYS, ...LIST_ROLE_KEYS] as const;
 type RoleKey = (typeof ALL_ROLE_KEYS)[number];
 
-type ModelCatalog = ReturnType<typeof buildCatalog>;
+interface ModelCatalog {
+  readonly source: readonly AvailableModel[];
+  readonly localeId: string;
+  readonly byBase: Map<string, AvailableModel>;
+  readonly models: AvailableModel[];
+}
 
-function buildCatalog(source: readonly AvailableModel[], localeId: string) {
+function buildCatalog(source: readonly AvailableModel[], localeId: string): ModelCatalog {
   const models = [...source].sort((a, b) => {
     const providerCmp = a.providerID.localeCompare(b.providerID);
     if (providerCmp !== 0) return providerCmp;

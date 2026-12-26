@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { Plugin } from "@opencode/plugin";
+import type { Plugin, Skill } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 import type { SessionContext } from "@opencode/plugin/promise/session";
@@ -56,51 +56,14 @@ const PSTACK_AGENTS = new Set([
   "ci-watcher",
   "thermo-nuclear-code-quality-review",
 ]);
-const PSTACK_TOOL_NAMES = ["pstack_delegate", "pstack_config", "pstack_sessions"];
+const PSTACK_TOOL_NAMES = new Set(["pstack_delegate", "pstack_config", "pstack_sessions"]);
+const PSTACK_RUNTIME_KEY = "pstack-runtime";
+const PSTACK_MODELS_KEY = "pstack-models";
+const INITIAL_RECONNECT_DELAY_MS = 500;
+const MAX_RECONNECT_DELAY_MS = 10_000;
 
-function buildPotetoPrimaryInstructions(catalog: PstackCatalog): string {
-  const potetoSkillPath = path.join(catalog.root, "skills", "poteto-mode", "SKILL.md");
+function buildStaticRuntimeBlock(catalog: PstackCatalog): string {
   return [
-    `You are operating in persistent Poteto mode (pstack ${catalog.upstreamVersion}).`,
-    `Before doing substantive work on your first turn in this session, read \`${potetoSkillPath}\` in full (including its inline Principles index) and \`${catalog.harnessDocPath}\` once for Cursor-to-OpenCode tool and model mappings.`,
-    "Apply pstack's workflow discipline, principles, and concise unslopped style throughout the session.",
-    "Use `pstack_delegate` for role/model/worktree/read-only subagent delegation, `pstack_config` for model settings, and `pstack_sessions` for workspace-scoped session transcripts and history.",
-    "Read leaf `principle-*` skills on demand whenever you apply a principle.",
-  ].join("\n");
-}
-
-function buildPotetoSubagentSystem(catalog: PstackCatalog): string {
-  const potetoSkillPath = path.join(catalog.root, "skills", "poteto-mode", "SKILL.md");
-  return [
-    "# Poteto subagent",
-    "",
-    "You are operating as poteto-mode's delegate subagent in OpenCode.",
-    "The parent session owns the playbook, task list, and delegation strategy. You execute your assigned task thoroughly and concisely.",
-    `Before doing any work, read \`${potetoSkillPath}\` in full (including its inline Principles index) and \`${catalog.harnessDocPath}\` once for Cursor-to-OpenCode mappings.`,
-    `Bundled pstack files live at \`${catalog.root}\`. Navigate to leaf \`principle-*\` skills under \`${path.join(catalog.root, "skills")}\` whenever you apply a principle.`,
-  ].join("\n");
-}
-
-function buildCommentSickoSystem(catalog: PstackCatalog): string {
-  const whySkillPath = path.join(catalog.root, "skills", "why", "SKILL.md");
-  const base = catalog.agents.commentSicko.content;
-  return [
-    base,
-    "",
-    `OpenCode note: bundled pstack root is \`${catalog.root}\`; the **why** skill is at \`${whySkillPath}\`, and Cursor-to-OpenCode mappings are at \`${catalog.harnessDocPath}\`.`,
-  ].join("\n");
-}
-
-function buildTeamKitAgentSystem(catalog: PstackCatalog, agent: PstackCatalog["agents"]["ciWatcher"]): string {
-  return [
-    agent.content,
-    "",
-    `OpenCode note: bundled cursor-team-kit files live at \`${catalog.teamKitRoot}\`; Cursor-to-OpenCode tool and model mappings are at \`${catalog.harnessDocPath}\`. Use OpenCode's native shell, read, grep, glob, and \`pstack_delegate\` tools; when an instruction names a Cursor Task subagent type, map it through the harness doc.`,
-  ].join("\n");
-}
-
-function buildRuntimeContextBlock(catalog: PstackCatalog, effective: EffectiveConfig): string {
-  const lines = [
     "<pstack-runtime>",
     `pstack_root: ${catalog.root}`,
     `upstream_version: ${catalog.upstreamVersion}`,
@@ -114,10 +77,30 @@ function buildRuntimeContextBlock(catalog: PstackCatalog, effective: EffectiveCo
     "- agent-transcripts -> `pstack_sessions`: `list` finds workspace sessions and direct child sessions with `parent_session_id`; `read` returns structured transcripts (omit `session_id` for the current session; page with `offset` / `max_messages`; bound output with `max_part_chars` / `max_chars`).",
     "- cursor-team-kit -> bundled under `<pstack_root>/cursor-team-kit`; its skills (deslop, control-cli, control-ui, verify-this, etc.) work via the skill tool or slash commands, and its agents (ci-watcher, thermo-nuclear-code-quality-review) work via `pstack_delegate`.",
     "- Cursor-only features (Cursor Automations, active Bugbot triggers, Cursor Cloud dashboard) -> output `Skipped in OpenCode: <step>. <reason>.` and continue.",
-    "",
-    "Active pstack model configuration:",
-    formatRoleTable(effective.budget, effective.roles),
-  ];
+    '- Model configuration & unavailable-model warnings -> call `pstack_config({ action: "get" })` for live values (`pstack_delegate({ role })` also resolves roles dynamically and warns if a model is unavailable).',
+    "</pstack-runtime>",
+  ].join("\n");
+}
+
+const MODELS_BLOCK_HEADER = "<pstack-models>\nActive pstack model configuration:\n";
+
+type ModelsSnapshot = {
+  readonly block: string;
+  readonly roleTable: string | undefined;
+};
+
+function extractRoleTableFromModelsBlock(block: string): string | undefined {
+  if (!block.startsWith(MODELS_BLOCK_HEADER)) return undefined;
+  const rest = block.slice(MODELS_BLOCK_HEADER.length);
+  const warningIdx = rest.indexOf("\n\nWarning: unavailable configured models (");
+  if (warningIdx !== -1) return rest.slice(0, warningIdx);
+  const endIdx = rest.indexOf("\n</pstack-models>");
+  if (endIdx !== -1) return rest.slice(0, endIdx);
+  return undefined;
+}
+
+function buildModelsContextBlock(effective: EffectiveConfig, roleTable: string): string {
+  const lines = ["<pstack-models>", "Active pstack model configuration:", roleTable];
 
   if (effective.unavailableModels.length > 0) {
     lines.push(
@@ -126,8 +109,57 @@ function buildRuntimeContextBlock(catalog: PstackCatalog, effective: EffectiveCo
     );
   }
 
-  lines.push("</pstack-runtime>");
+  lines.push("</pstack-models>");
   return lines.join("\n");
+}
+
+function buildPotetoPrimaryInstructions(catalog: PstackCatalog): string {
+  const potetoSkillPath = path.join(catalog.root, "skills", "poteto-mode", "SKILL.md");
+  return [
+    `You are operating in persistent Poteto mode (pstack ${catalog.upstreamVersion}).`,
+    `Before doing substantive work on your first turn in this session, read \`${potetoSkillPath}\` in full (including its inline Principles index) and \`${catalog.harnessDocPath}\` once for Cursor-to-OpenCode tool and model mappings.`,
+    "Apply pstack's workflow discipline, principles, and concise unslopped style throughout the session.",
+    "Use `pstack_delegate` for role/model/worktree/read-only subagent delegation, `pstack_config` for model settings, and `pstack_sessions` for workspace-scoped session transcripts and history.",
+    "Read leaf `principle-*` skills on demand whenever you apply a principle.",
+    "",
+    buildStaticRuntimeBlock(catalog),
+  ].join("\n");
+}
+
+function buildPotetoSubagentSystem(catalog: PstackCatalog): string {
+  const potetoSkillPath = path.join(catalog.root, "skills", "poteto-mode", "SKILL.md");
+  return [
+    "# Poteto subagent",
+    "",
+    "You are operating as poteto-mode's delegate subagent in OpenCode.",
+    "The parent session owns the playbook, task list, and delegation strategy. You execute your assigned task thoroughly and concisely.",
+    `Before doing any work, read \`${potetoSkillPath}\` in full (including its inline Principles index) and \`${catalog.harnessDocPath}\` once for Cursor-to-OpenCode mappings.`,
+    `Bundled pstack files live at \`${catalog.root}\`. Navigate to leaf \`principle-*\` skills under \`${path.join(catalog.root, "skills")}\` whenever you apply a principle.`,
+    "",
+    buildStaticRuntimeBlock(catalog),
+  ].join("\n");
+}
+
+function buildCommentSickoSystem(catalog: PstackCatalog): string {
+  const whySkillPath = path.join(catalog.root, "skills", "why", "SKILL.md");
+  const base = catalog.agents.commentSicko.content;
+  return [
+    base,
+    "",
+    `OpenCode note: bundled pstack root is \`${catalog.root}\`; the **why** skill is at \`${whySkillPath}\`, and Cursor-to-OpenCode mappings are at \`${catalog.harnessDocPath}\`.`,
+    "",
+    buildStaticRuntimeBlock(catalog),
+  ].join("\n");
+}
+
+function buildTeamKitAgentSystem(catalog: PstackCatalog, agent: PstackCatalog["agents"]["ciWatcher"]): string {
+  return [
+    agent.content,
+    "",
+    `OpenCode note: bundled cursor-team-kit files live at \`${catalog.teamKitRoot}\`; Cursor-to-OpenCode tool and model mappings are at \`${catalog.harnessDocPath}\`. Use OpenCode's native shell, read, grep, glob, and \`pstack_delegate\` tools; when an instruction names a Cursor Task subagent type, map it through the harness doc.`,
+    "",
+    buildStaticRuntimeBlock(catalog),
+  ].join("\n");
 }
 
 function resolveAgentModelRef(
@@ -146,8 +178,56 @@ function resolveAgentModelRef(
   };
 }
 
-function hasRuntimeBlock(system: SessionContext["system"]): boolean {
-  return system.some((part) => part.text.includes("<pstack-runtime>"));
+function extractSkillId(input: unknown): string | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const id = (input as { readonly id?: unknown }).id;
+  return typeof id === "string" ? id : undefined;
+}
+
+function systemHasInstructionKey(system: SessionContext["system"], entryKey: string): boolean {
+  const target = `api/${entryKey}`;
+  for (const part of system) {
+    const metadata = part.metadata;
+    if (typeof metadata !== "object" || metadata === null) continue;
+    const experimental = (metadata as { readonly experimental?: unknown }).experimental;
+    if (typeof experimental !== "object" || experimental === null) continue;
+    const instructions = (experimental as { readonly instructions?: unknown }).instructions;
+    if (!Array.isArray(instructions)) continue;
+    for (const item of instructions) {
+      if (typeof item === "object" && item !== null && (item as { readonly key?: unknown }).key === target) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isOtherLocation(
+  eventLocation: { readonly directory: string; readonly workspaceID?: string } | undefined,
+  currentLocation: { readonly directory: string; readonly workspaceID?: string },
+): boolean {
+  if (eventLocation === undefined) return false;
+  if (eventLocation.directory !== currentLocation.directory) return true;
+  return (
+    eventLocation.workspaceID !== undefined &&
+    currentLocation.workspaceID !== undefined &&
+    eventLocation.workspaceID !== currentLocation.workspaceID
+  );
+}
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function systemReferencesPstack(system: SessionContext["system"], catalog: PstackCatalog): boolean {
@@ -158,10 +238,10 @@ function messagesReferencePstack(messages: SessionContext["messages"], catalog: 
   for (const message of messages) {
     for (const part of message.content) {
       if (part.type === "tool-call") {
-        if (PSTACK_TOOL_NAMES.includes(part.name)) return true;
-        if (part.name === "skill" && typeof part.input === "object" && part.input !== null) {
-          const id = (part.input as { readonly id?: unknown }).id;
-          if (typeof id === "string" && catalog.skillIds.has(id)) return true;
+        if (PSTACK_TOOL_NAMES.has(part.name)) return true;
+        if (part.name === "skill") {
+          const id = extractSkillId(part.input);
+          if (id !== undefined && catalog.skillIds.has(id)) return true;
         }
         continue;
       }
@@ -191,12 +271,24 @@ export class PstackLocation {
   private completedReloadGeneration = 0;
   private reloadPromise?: Promise<void>;
   private readonly delegateManager: DelegateManager;
+  private readonly eventAbortController = new AbortController();
+  private readonly activatedStaticSessions = new Set<string>();
+  private readonly checkedInactiveSessions = new Set<string>();
+  private readonly lastModelsBySession = new Map<string, ModelsSnapshot>();
+  private readonly pendingModelsBlockBySession = new Map<string, string>();
+  private readonly sessionEpochs = new Map<string, number>();
+  private readonly inFlightStatic = new Map<string, Promise<void>>();
+  private readonly inFlightModels = new Map<string, Promise<void>>();
+  private staticRuntimeBlock = "";
   private skillRegistration?: Registration;
   private agentRegistration?: Registration;
   private commandRegistration?: Registration;
+  private promptHookRegistration?: Registration;
+  private toolAfterHookRegistration?: Registration;
   private contextHookRegistration?: Registration;
   private toolRegistration?: Registration;
   private rpcRegistration?: RpcRegistration<typeof PstackRpc>;
+  private eventLoopPromise?: Promise<void>;
   private unsubscribeConfig?: () => void;
 
   constructor(
@@ -224,6 +316,7 @@ export class PstackLocation {
     this.acquired = true;
 
     const catalog = this.host.getCatalog();
+    this.staticRuntimeBlock = buildStaticRuntimeBlock(catalog);
     this.latestConfig = await this.host.resolveEffectiveConfig(this.ctx).catch((error) => {
       logWarn(`could not resolve initial pstack config: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
@@ -244,7 +337,7 @@ export class PstackLocation {
           autoinvoke: skill.autoinvoke,
           path: skill.path,
           content: skill.content,
-        } as Parameters<typeof editor.add>[0]);
+        } as Skill.Info);
       }
     });
 
@@ -338,6 +431,7 @@ export class PstackLocation {
             const files = remapPromptEntries(invocation.prompt.files, rawText, text);
             const agents = remapPromptEntries(invocation.prompt.agents, rawText, text);
 
+            // The prompt hook activates from the attached skill.
             await this.ctx.session.prompt({
               ...invocation.prompt,
               ...(files !== undefined ? { files } : {}),
@@ -352,21 +446,98 @@ export class PstackLocation {
       }
     });
 
-    this.contextHookRegistration = await this.ctx.session.hook("context", async (event) => {
-      if (hasRuntimeBlock(event.system)) return;
+    this.promptHookRegistration = await this.ctx.session.hook("prompt", async (event) => {
+      const hasPstackSkill = event.prompt.skills?.some((skill) => catalog.skillIds.has(skill.id)) ?? false;
+      if (hasPstackSkill) {
+        await this.ensureSessionActivated(event.sessionID);
+        return;
+      }
 
+      if (this.activatedStaticSessions.has(event.sessionID) || this.lastModelsBySession.has(event.sessionID)) {
+        await this.syncModelsEntry(event.sessionID);
+        return;
+      }
+
+      if (this.checkedInactiveSessions.has(event.sessionID)) return;
+
+      const epoch = this.sessionEpoch(event.sessionID);
+      const [info, entries] = await Promise.all([
+        this.ctx.session.get({ sessionID: event.sessionID }).catch(() => undefined),
+        this.ctx.session.instructions.entry.list({ sessionID: event.sessionID }).catch(() => undefined),
+      ]);
+
+      if (info?.agent !== undefined && PSTACK_AGENTS.has(info.agent)) {
+        this.checkedInactiveSessions.delete(event.sessionID);
+        await this.syncModelsEntry(event.sessionID);
+        return;
+      }
+
+      const existingStatic = entries?.find((entry) => entry.key === PSTACK_RUNTIME_KEY);
+      if (existingStatic === undefined) {
+        if (
+          !this.disposed &&
+          this.sessionEpoch(event.sessionID) === epoch &&
+          info !== undefined &&
+          entries !== undefined &&
+          !this.activatedStaticSessions.has(event.sessionID) &&
+          !this.lastModelsBySession.has(event.sessionID) &&
+          !this.inFlightStatic.has(event.sessionID) &&
+          !this.inFlightModels.has(event.sessionID)
+        ) {
+          this.checkedInactiveSessions.add(event.sessionID);
+        }
+        return;
+      }
+
+      this.checkedInactiveSessions.delete(event.sessionID);
+      const existingModels = entries?.find((entry) => entry.key === PSTACK_MODELS_KEY);
+      if (typeof existingModels?.value === "string") {
+        this.lastModelsBySession.set(event.sessionID, {
+          block: existingModels.value,
+          roleTable: extractRoleTableFromModelsBlock(existingModels.value),
+        });
+      }
+
+      const tasks: Promise<void>[] = [this.syncModelsEntry(event.sessionID)];
+      if (existingStatic.value === this.staticRuntimeBlock) {
+        this.activatedStaticSessions.add(event.sessionID);
+      } else {
+        tasks.push(this.ensureStaticRuntimeEntry(event.sessionID));
+      }
+      await Promise.all(tasks);
+    });
+
+    this.toolAfterHookRegistration = await this.ctx.tool.hook("execute.after", async (event) => {
+      const isPstackTool = PSTACK_TOOL_NAMES.has(event.tool);
+      const skillId = event.tool === "skill" && event.status === "completed" ? extractSkillId(event.input) : undefined;
+      const isPstackSkill = skillId !== undefined && catalog.skillIds.has(skillId);
+      if (!isPstackTool && !isPstackSkill) return;
+
+      await this.ensureSessionActivated(event.sessionID, event.agent);
+    });
+
+    // Read-only fallback for legacy or resumed sessions that reference pstack without persisted entries.
+    this.contextHookRegistration = await this.ctx.session.hook("context", async (event) => {
+      const isPstackAgent = PSTACK_AGENTS.has(event.agent);
       const isActive =
-        PSTACK_AGENTS.has(event.agent) ||
+        isPstackAgent ||
         systemReferencesPstack(event.system, catalog) ||
         messagesReferencePstack(event.messages, catalog);
 
       if (!isActive) return;
 
-      const effective = await this.host.resolveEffectiveConfig(this.ctx);
-      this.latestConfig = effective;
-      event.system.push({
-        type: "text",
-        text: buildRuntimeContextBlock(catalog, effective),
+      const missingStatic =
+        !isPstackAgent &&
+        !this.activatedStaticSessions.has(event.sessionID) &&
+        !systemHasInstructionKey(event.system, PSTACK_RUNTIME_KEY);
+      const missingModels =
+        !this.lastModelsBySession.has(event.sessionID) && !systemHasInstructionKey(event.system, PSTACK_MODELS_KEY);
+
+      if (!missingStatic && !missingModels) return;
+
+      void this.ensureMissingEntries(event.sessionID, {
+        includeStatic: missingStatic,
+        includeModels: missingModels,
       });
     });
 
@@ -381,6 +552,205 @@ export class PstackLocation {
       updateSettings: ({ revision, budget, roles }) => this.host.updateSettings(this.ctx, revision, budget, roles),
       resetSettings: ({ revision }) => this.host.resetSettings(this.ctx, revision),
     });
+
+    this.eventLoopPromise = this.runEventLoop(this.eventAbortController.signal);
+  }
+
+  private async runEventLoop(signal: AbortSignal): Promise<void> {
+    let backoffMs = INITIAL_RECONNECT_DELAY_MS;
+
+    while (!signal.aborted) {
+      try {
+        const stream = this.ctx.event.subscribe({
+          types: ["session.agent.selected", "session.deleted"],
+          signal,
+        });
+
+        for await (const event of stream) {
+          if (signal.aborted) return;
+          backoffMs = INITIAL_RECONNECT_DELAY_MS;
+
+          if (isOtherLocation(event.location, this.ctx.location)) continue;
+
+          if (event.type === "session.deleted") {
+            const id = event.data.sessionID;
+            this.sessionEpochs.set(id, this.sessionEpoch(id) + 1);
+            this.activatedStaticSessions.delete(id);
+            this.checkedInactiveSessions.delete(id);
+            this.lastModelsBySession.delete(id);
+            this.pendingModelsBlockBySession.delete(id);
+            this.inFlightStatic.delete(id);
+            this.inFlightModels.delete(id);
+            continue;
+          }
+
+          if (PSTACK_AGENTS.has(event.data.agent)) {
+            this.checkedInactiveSessions.delete(event.data.sessionID);
+            void this.syncModelsEntry(event.data.sessionID);
+          }
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        logWarn(
+          `pstack host event stream disconnected; retrying in ${backoffMs}ms: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+
+      if (signal.aborted) return;
+      await waitAbortable(backoffMs, signal);
+      backoffMs = Math.min(backoffMs * 2, MAX_RECONNECT_DELAY_MS);
+    }
+  }
+
+  private sessionEpoch(sessionID: string): number {
+    return this.sessionEpochs.get(sessionID) ?? 0;
+  }
+
+  private async ensureSessionActivated(sessionID: string, knownAgent?: string): Promise<void> {
+    if (this.disposed) return;
+    this.checkedInactiveSessions.delete(sessionID);
+    let agent = knownAgent;
+    if (agent === undefined) {
+      const info = await this.ctx.session.get({ sessionID }).catch(() => undefined);
+      agent = info?.agent;
+    }
+    if (agent !== undefined && PSTACK_AGENTS.has(agent)) {
+      await this.syncModelsEntry(sessionID);
+      return;
+    }
+    await Promise.all([this.ensureStaticRuntimeEntry(sessionID), this.syncModelsEntry(sessionID)]);
+  }
+
+  private async ensureMissingEntries(
+    sessionID: string,
+    options: { readonly includeStatic: boolean; readonly includeModels: boolean },
+  ): Promise<void> {
+    if (this.disposed) return;
+    this.checkedInactiveSessions.delete(sessionID);
+    const entries = await this.ctx.session.instructions.entry.list({ sessionID }).catch((error: unknown) => {
+      logWarn(
+        `could not list instruction entries for session ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
+    });
+    if (entries === undefined || this.disposed) return;
+
+    const tasks: Promise<void>[] = [];
+    if (options.includeStatic) {
+      const existingStatic = entries.find((entry) => entry.key === PSTACK_RUNTIME_KEY);
+      if (existingStatic?.value === this.staticRuntimeBlock) {
+        this.activatedStaticSessions.add(sessionID);
+      } else {
+        tasks.push(this.ensureStaticRuntimeEntry(sessionID));
+      }
+    }
+    if (options.includeModels) {
+      const existingModels = entries.find((entry) => entry.key === PSTACK_MODELS_KEY);
+      if (typeof existingModels?.value === "string") {
+        this.lastModelsBySession.set(sessionID, {
+          block: existingModels.value,
+          roleTable: extractRoleTableFromModelsBlock(existingModels.value),
+        });
+      } else if (existingModels === undefined) {
+        tasks.push(this.syncModelsEntry(sessionID));
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
+  }
+
+  private ensureStaticRuntimeEntry(sessionID: string): Promise<void> {
+    if (this.disposed || this.activatedStaticSessions.has(sessionID)) return Promise.resolve();
+    this.checkedInactiveSessions.delete(sessionID);
+    const existing = this.inFlightStatic.get(sessionID);
+    if (existing !== undefined) return existing;
+
+    const epoch = this.sessionEpoch(sessionID);
+    const run = this.ctx.session.instructions.entry
+      .put({
+        sessionID,
+        key: PSTACK_RUNTIME_KEY,
+        value: this.staticRuntimeBlock,
+      })
+      .then(() => {
+        // Record only after the host write succeeds so transient failures retry on the next trigger.
+        if (!this.disposed && this.sessionEpoch(sessionID) === epoch) {
+          this.activatedStaticSessions.add(sessionID);
+        }
+      })
+      .catch((error: unknown) => {
+        logWarn(
+          `could not write ${PSTACK_RUNTIME_KEY} instruction entry for session ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      })
+      .finally(() => {
+        if (this.inFlightStatic.get(sessionID) === run) {
+          this.inFlightStatic.delete(sessionID);
+        }
+      });
+
+    this.inFlightStatic.set(sessionID, run);
+    return run;
+  }
+
+  private syncModelsEntry(sessionID: string): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    this.checkedInactiveSessions.delete(sessionID);
+    const epoch = this.sessionEpoch(sessionID);
+    const previous = this.inFlightModels.get(sessionID);
+    const run = (previous ?? Promise.resolve())
+      .then(async () => {
+        if (this.disposed || this.sessionEpoch(sessionID) !== epoch) return;
+        const effective = await this.host.resolveEffectiveConfig(this.ctx);
+        if (this.disposed || this.sessionEpoch(sessionID) !== epoch) return;
+        if (effective.modelListFailed) return;
+
+        this.latestConfig = effective;
+
+        const last = this.lastModelsBySession.get(sessionID);
+        if (last !== undefined && effective.availableModels.length === 0) {
+          this.pendingModelsBlockBySession.delete(sessionID);
+          return;
+        }
+
+        const roleTable = formatRoleTable(effective.budget, effective.roles);
+        const nextBlock = buildModelsContextBlock(effective, roleTable);
+        if (last !== undefined && last.block === nextBlock) {
+          this.pendingModelsBlockBySession.delete(sessionID);
+          return;
+        }
+
+        const onlyUnavailableChanged =
+          last !== undefined && last.roleTable !== undefined && last.roleTable === roleTable;
+        if (onlyUnavailableChanged && this.pendingModelsBlockBySession.get(sessionID) !== nextBlock) {
+          this.pendingModelsBlockBySession.set(sessionID, nextBlock);
+          return;
+        }
+
+        await this.ctx.session.instructions.entry.put({
+          sessionID,
+          key: PSTACK_MODELS_KEY,
+          value: nextBlock,
+        });
+        if (!this.disposed && this.sessionEpoch(sessionID) === epoch) {
+          this.lastModelsBySession.set(sessionID, { block: nextBlock, roleTable });
+          this.pendingModelsBlockBySession.delete(sessionID);
+        }
+      })
+      .catch((error: unknown) => {
+        logWarn(
+          `could not write ${PSTACK_MODELS_KEY} instruction entry for session ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      })
+      .finally(() => {
+        if (this.inFlightModels.get(sessionID) === run) {
+          this.inFlightModels.delete(sessionID);
+        }
+      });
+
+    this.inFlightModels.set(sessionID, run);
+    return run;
   }
 
   private ensureAgentsReloaded(): Promise<void> {
@@ -440,14 +810,25 @@ export class PstackLocation {
       }
     };
 
+    this.eventAbortController.abort();
+    await release(() => this.eventLoopPromise);
     await release(() => this.unsubscribeConfig?.());
     await release(() => this.delegateManager.dispose());
     await release(() => this.rpcRegistration?.dispose());
     await release(() => this.toolRegistration?.dispose());
+    await release(() => this.toolAfterHookRegistration?.dispose());
+    await release(() => this.promptHookRegistration?.dispose());
     await release(() => this.contextHookRegistration?.dispose());
     await release(() => this.commandRegistration?.dispose());
     await release(() => this.agentRegistration?.dispose());
     await release(() => this.skillRegistration?.dispose());
+    this.activatedStaticSessions.clear();
+    this.checkedInactiveSessions.clear();
+    this.lastModelsBySession.clear();
+    this.pendingModelsBlockBySession.clear();
+    this.sessionEpochs.clear();
+    this.inFlightStatic.clear();
+    this.inFlightModels.clear();
     if (this.acquired) await release(() => this.host.release(this.ctx));
 
     if (errors.length > 0) {

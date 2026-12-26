@@ -43,6 +43,7 @@ export const MailboxRpc = Rpc.define({
         parentSessionID: z.string(),
         parentAgent: z.string().optional(),
         kind: z.enum(["native", "acp"]),
+        sessionID: z.string().optional(),
         alias: z.string().optional(),
         title: z.string().optional(),
       }),

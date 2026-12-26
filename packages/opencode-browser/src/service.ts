@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { SessionInfo } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
 import type { PermissionEvaluation } from "@opencode/plugin/promise/permission";
 import {
@@ -45,7 +46,6 @@ const NAVIGATION_TOOLS: ReadonlySet<string> = new Set([
   "browser_reload",
 ]);
 
-type SessionInfo = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type PermissionRule = {
   readonly action: string;
   readonly resource: string;

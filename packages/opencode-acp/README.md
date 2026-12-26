@@ -25,7 +25,7 @@ opencode plugin add @saltfishpr/opencode-acp@latest
 ## 快速上手
 
 1. 打开 **Settings › ACP**，在页面顶部选择服务器，点击「添加 Agent」，选择预设 `Antigravity`（`agy`，启动命令为 `agy acp --process-per-session`）或「自定义」，保存并启用。
-2. 在对话中让模型使用 ACP Agent，例如：「用 agy 帮我审查 `src/` 下的改动」。已启用的 Agent 会列在 `acp_delegate` 的工具说明中，模型可直接后台委派。
+2. 在对话中让模型使用 ACP Agent，例如：「用 agy 帮我审查 `src/` 下的改动」。模型先通过 `acp_agents` 查看可用 Agent，再调用 `acp_delegate` 后台委派。
 3. 在输入框上方查看运行中的任务数；在右侧 Session Panel「新建标签页」中选择「ACP 任务」查看列表与详情。详情页显示实时时间线并可手动停止任务，状态包括运行中、等待权限、已完成、失败、已取消。
 
 ## 配置
@@ -49,7 +49,7 @@ Agent 支持启用、停用、编辑与移除；移除不会删除已有任务�
 ## 可用工具
 
 - `acp_agents`：查看已配置的 ACP Agent，按需探测可用模型与 Thinking Level。
-- `acp_delegate`：把任务委派给 ACP Agent；支持用 `task_id` 追问或转向运行中的任务。已启用的 Agent 会出现在工具说明中，直接在对话中提出需求即可。
+- `acp_delegate`：把任务委派给 ACP Agent，支持用 `task_id` 追问或转向运行中的任务。委派前先用 `acp_agents` 查看当前启用的 Agent 与默认模式。
 
 ## 数据与隐私
 

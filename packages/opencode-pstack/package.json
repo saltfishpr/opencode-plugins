@@ -36,6 +36,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@opencode/client": "catalog:",
     "@saltfishpr/opencode-shared-gui": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:"

@@ -27,6 +27,7 @@ export interface EffectiveConfig {
   readonly defaults: RoleConfig;
   readonly availableModels: readonly AvailableModel[];
   readonly unavailableModels: readonly string[];
+  readonly modelListFailed?: boolean;
 }
 
 export interface ConfigChangeEvent {
@@ -79,9 +80,14 @@ export class PstackServer {
   }
 
   async listAvailableModels(ctx: Plugin.Context): Promise<AvailableModel[]> {
+    const result = await this.queryAvailableModels(ctx);
+    return result.models;
+  }
+
+  private async queryAvailableModels(ctx: Plugin.Context): Promise<{ models: AvailableModel[]; failed: boolean }> {
     try {
       const response = await ctx.model.list();
-      return response.data
+      const models = response.data
         .filter((model) => model.enabled && (model.type === undefined || model.type === "chat"))
         .map((model) => ({
           providerID: model.providerID,
@@ -95,15 +101,17 @@ export class PstackServer {
           if (providerDiff !== 0) return providerDiff;
           return a.name.localeCompare(b.name);
         });
+      return { models, failed: false };
     } catch (error) {
       logWarn(`could not list available models: ${error instanceof Error ? error.message : String(error)}`);
-      return [];
+      return { models: [], failed: true };
     }
   }
 
   async resolveEffectiveConfig(ctx: Plugin.Context): Promise<EffectiveConfig> {
-    const [stored, availableModels] = await Promise.all([this.ensureStored(ctx), this.listAvailableModels(ctx)]);
-    return this.computeEffective(ctx, stored, availableModels);
+    const [stored, modelResult] = await Promise.all([this.ensureStored(ctx), this.queryAvailableModels(ctx)]);
+    const effective = this.computeEffective(ctx, stored, modelResult.models);
+    return modelResult.failed ? { ...effective, modelListFailed: true } : effective;
   }
 
   async getSettingsView(ctx: Plugin.Context): Promise<SettingsView> {

@@ -2,7 +2,7 @@ import plugin from "@opencode/plugin";
 import ui from "@opencode/ui";
 
 import { createActions } from "./actions";
-import { createNavigator } from "./navigator";
+import { createNavigator, type NavigatorController } from "./navigator";
 import { createPrefs } from "./prefs";
 import { createServerApi } from "./server-api";
 import { createSessionData } from "./session-data";
@@ -21,7 +21,7 @@ export default plugin.defineWindow((ctx) => {
     if (!task.signal.aborted) changed.Fire();
   };
 
-  let controller: ReturnType<typeof createNavigator>;
+  let controller: NavigatorController;
 
   const api = createServerApi(ctx.GetService("Server"));
   const prefs = createPrefs(ctx.GetService("Store"));

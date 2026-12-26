@@ -126,19 +126,6 @@ function formatProbedAgent(agent: AgentConfig, cached: boolean, probe: AgentProb
   };
 }
 
-function formatAvailableAgentsSuffix(agents: readonly AgentConfig[]): string {
-  const enabled = agents.filter((agent) => agent.enabled).sort((a, b) => a.id.localeCompare(b.id));
-  if (enabled.length === 0) {
-    return "\n\nNo ACP agents are currently enabled. Ask the user to configure or enable an ACP agent in ACP settings before delegating.";
-  }
-
-  const lines = enabled.map((agent) => {
-    const mode = agent.defaultMode.trim();
-    return mode.length > 0 ? `- ${agent.id}: ${agent.name} (default mode: ${mode})` : `- ${agent.id}: ${agent.name}`;
-  });
-  return `\n\nAvailable ACP agents (pass \`agent\` ID directly; call \`acp_agents({ agent })\` only when you need to inspect supported \`model\` / \`thinking_level\` IDs):\n${lines.join("\n")}`;
-}
-
 async function disposeRegistrations(registrations: readonly Registration[]): Promise<void> {
   const errors: unknown[] = [];
   for (const registration of registrations) {
@@ -236,7 +223,7 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
         editor.add({
           name: "delegate",
           description:
-            'Delegate a task asynchronously to a configured external ACP agent, or send a follow-up prompt to an existing task by `task_id` (passing an active `task_id` interrupts the in-flight turn and redirects the task). New tasks start with fresh context—include all relevant context, file paths, and instructions when `task_id` is omitted. Set `mailbox: true` on a new task to allocate an opencode-mailbox address and configure the local HTTP MCP mailbox server. Returns immediately with a `task_id`; a `<background-result type="acp" task_id="...">` message is delivered back to this session automatically when the task finishes. Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the task\'s progress.',
+            'Delegate a task asynchronously to a configured external ACP agent, or send a follow-up prompt to an existing task by `task_id` (passing an active `task_id` interrupts the in-flight turn and redirects the task). Before delegating a new task, call `acp_agents()` to check currently enabled agents and their default modes; call `acp_agents({ agent })` only when you need to inspect supported `model` or `thinking_level` IDs. New tasks start with fresh context—include all relevant context, file paths, and instructions when `task_id` is omitted. Set `mailbox: true` on a new task to allocate an opencode-mailbox address and configure the local HTTP MCP mailbox server. Returns immediately with a `task_id`; a `<background-result type="acp" task_id="...">` message is delivered back to this session automatically when the task finishes. Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the task\'s progress.',
           input: AcpDelegateInputSchema,
           options: { namespace: ACP_NAMESPACE, codemode: false },
           execute: async (input, toolCtx) => {
@@ -299,15 +286,10 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
       if (options.cleanupLegacyInstructions && kind !== "unknown") {
         deps.taskManager.cleanupLegacyTaskInstructions(event.sessionID);
       }
-      if (kind !== "primary") {
+      if (kind === "subagent") {
         delete event.tools[ACP_AGENTS_TOOL_NAME];
         delete event.tools[ACP_DELEGATE_TOOL_NAME];
-        return;
       }
-      const tool = event.tools[ACP_DELEGATE_TOOL_NAME];
-      if (tool === undefined) return;
-      const agents = await deps.getAgents();
-      tool.description = `${tool.description}${formatAvailableAgentsSuffix(agents)}`;
     };
 
     registrations.push(

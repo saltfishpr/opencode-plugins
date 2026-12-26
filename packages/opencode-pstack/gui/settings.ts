@@ -6,11 +6,9 @@ import {
   joinModelSpec,
   LIST_ROLE_KEYS,
   modelBase,
-  previewSingleRoleSpec,
   SINGLE_ROLE_KEYS,
   splitModelSpec,
   type AvailableModel,
-  type BulkModelPreview,
   type RoleConfig,
   type SettingsView,
 } from "./shared";
@@ -395,20 +393,6 @@ function filterPickerOptions(options: readonly ModelPickerOption[], query: strin
     const haystack = `${option.label}\n${option.searchText}`.toLocaleLowerCase();
     return terms.every((term) => haystack.includes(term));
   });
-}
-
-function renderBulkPreview(I18n: I18nService, preview: BulkModelPreview): string {
-  const parts = [I18n.T("batch.preview.changed", { count: preview.changed })];
-  if (preview.touched > 0) {
-    parts.push(I18n.T("batch.preview.touched", { count: preview.touched }));
-  }
-  if (preview.variantResets > 0) {
-    parts.push(I18n.T("batch.preview.variantResets", { count: preview.variantResets }));
-  }
-  if (preview.variantClears > 0) {
-    parts.push(I18n.T("batch.preview.variantClears", { count: preview.variantClears }));
-  }
-  return parts.join(I18n.T("batch.preview.separator"));
 }
 
 function renderModelTrigger(
@@ -893,7 +877,6 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
   function renderSingleRolesSection(
     view: View,
     form: Readonly<ServerForm>,
-    current: SettingsView,
     activeRoles: RoleConfig,
     catalog: ModelCatalog,
     settingsVersion: string,
@@ -929,8 +912,8 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
         ? rawTargetVariant
         : undefined;
     const targetSpec = targetBase === undefined ? undefined : joinModelSpec(targetBase, targetVariant);
-    const preview =
-      targetSpec === undefined ? undefined : previewSingleRoleSpec(activeRoles, current.roles, targetSpec);
+    const batchHasChanges =
+      targetSpec !== undefined && SINGLE_ROLE_KEYS.some((role) => activeRoles[role] !== targetSpec);
     const targetDisplayName =
       targetBase === undefined
         ? undefined
@@ -1008,25 +991,15 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
           text: I18n.T("batch.apply"),
           variant: "neutral",
           size: "small",
-          disabled: busy || targetSpec === undefined || preview === undefined || preview.changed === 0,
+          disabled: busy || targetSpec === undefined || !batchHasChanges,
           onPress: view.Handler(() => {
-            if (targetSpec === undefined || preview === undefined || preview.changed === 0) return;
+            if (targetSpec === undefined || !batchHasChanges) return;
             clearVariantNotices(serverKey);
             state.applySpecToSingleRoles(targetSpec);
           }),
         }),
       ]),
     ];
-
-    if (preview !== undefined && preview.changed > 0) {
-      batchControls.push(
-        ui.text(renderBulkPreview(I18n, preview), HINT_TEXT, {
-          key: "pstack-bulk-preview",
-          role: "status",
-          maxW: 420,
-        }),
-      );
-    }
 
     if (state.hasBulkUndo()) {
       batchControls.push(
@@ -1340,7 +1313,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
 
     return ui.col(PAGE_COL_STYLE, { key: "pstack-page" }, [
       view.Memo("overview", settingsVersion, () => renderOverviewSection(current)),
-      renderSingleRolesSection(view, form, current, activeRoles, catalog, settingsVersion, busy),
+      renderSingleRolesSection(view, form, activeRoles, catalog, settingsVersion, busy),
       renderPanelRolesSection(view, form.serverKey, activeRoles, catalog, settingsVersion, busy),
       view.Memo(
         "form-actions",

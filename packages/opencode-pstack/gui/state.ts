@@ -63,8 +63,6 @@ export interface PstackState {
   ensureLoaded(): void;
   updateSingleRole(key: SingleRoleKey, spec: string): void;
   applySpecToSingleRoles(targetSpec: string): void;
-  hasBulkUndo(): boolean;
-  undoBulkApply(): void;
   updatePanelEntry(key: ListRoleKey, index: number, spec: string): void;
   addPanelEntry(key: ListRoleKey, availableModels: readonly AvailableModel[]): void;
   removePanelEntry(key: ListRoleKey, index: number): void;
@@ -149,7 +147,6 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
   const Toast = ctx.GetService("Toast");
   const drafts = new Map<string, Draft>();
   const actionErrors = new Map<string, ActionError>();
-  const bulkUndo = new Map<string, { readonly draft: Draft | undefined }>();
 
   const store = createServerSettingsStore<SettingsView, LoadError>(ctx, {
     selection,
@@ -173,7 +170,6 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
       const draft = drafts.get(serverKey);
       if (draft !== undefined && valuesEqual(draft, settings)) {
         drafts.delete(serverKey);
-        bulkUndo.delete(serverKey);
       }
     },
   });
@@ -186,9 +182,6 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     }
     for (const key of actionErrors.keys()) {
       if (!listed.has(key)) actionErrors.delete(key);
-    }
-    for (const key of bulkUndo.keys()) {
-      if (!listed.has(key)) bulkUndo.delete(key);
     }
   });
 
@@ -279,10 +272,7 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     return undefined;
   }
 
-  function editDraft(
-    edit: (values: FormValues) => FormValues | undefined,
-    options?: { readonly keepUndo?: boolean },
-  ): void {
+  function editDraft(edit: (values: FormValues) => FormValues | undefined): void {
     const snap = readyEditableSnapshot();
     if (!snap) return;
     const settings = snap.settings;
@@ -290,7 +280,6 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     const base = draft?.base ?? { roles: settings.roles };
     const next = edit(draft ?? base);
     if (!next) return;
-    if (!options?.keepUndo) bulkUndo.delete(snap.serverKey);
     if (valuesEqual(next, base) || valuesEqual(next, settings)) {
       drafts.delete(snap.serverKey);
     } else {
@@ -311,7 +300,6 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     const snap = readyEditableSnapshot();
     if (!snap || !drafts.has(snap.serverKey)) return;
     drafts.delete(snap.serverKey);
-    bulkUndo.delete(snap.serverKey);
     actionErrors.delete(snap.serverKey);
     store.notify();
   }
@@ -342,11 +330,9 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
           case "conflict":
             actionErrors.set(serverKey, { key: "changed" });
             drafts.delete(serverKey);
-            bulkUndo.delete(serverKey);
             break;
           case "ok":
             drafts.delete(serverKey);
-            bulkUndo.delete(serverKey);
             if (selection.selectedKey() === serverKey && selection.isReady(serverKey)) {
               Toast.Success(successToast());
             }
@@ -410,46 +396,16 @@ export function createPstackState(ctx: WindowContext, selection: ServerSelection
     ensureLoaded: () => store.ensureLoaded(),
     updateSingleRole: (key, spec) => editDraft(({ roles }) => ({ roles: { ...roles, [key]: spec } })),
     applySpecToSingleRoles: (targetSpec) => {
-      const snap = readyEditableSnapshot();
-      if (!snap) return;
-      const before = drafts.get(snap.serverKey);
-      const beforeValues: FormValues = before ?? { roles: snap.settings.roles };
       let changed = false;
-      editDraft(
-        ({ roles }) => {
-          const nextRoles = { ...roles };
-          for (const key of SINGLE_ROLE_KEYS) {
-            if (roles[key] === targetSpec) continue;
-            nextRoles[key] = targetSpec;
-            changed = true;
-          }
-          return changed ? { roles: nextRoles } : undefined;
-        },
-        { keepUndo: true },
-      );
-      if (!changed) return;
-      const after = drafts.get(snap.serverKey);
-      const afterValues: FormValues = after ?? { roles: snap.settings.roles };
-      if (valuesEqual(beforeValues, afterValues)) return;
-      bulkUndo.set(snap.serverKey, { draft: before });
-    },
-    hasBulkUndo: () => {
-      const snap = store.snapshot();
-      return snap.status === "ready" && bulkUndo.has(snap.serverKey);
-    },
-    undoBulkApply: () => {
-      const snap = readyEditableSnapshot();
-      if (!snap) return;
-      const entry = bulkUndo.get(snap.serverKey);
-      if (entry === undefined) return;
-      bulkUndo.delete(snap.serverKey);
-      if (entry.draft === undefined) {
-        drafts.delete(snap.serverKey);
-      } else {
-        drafts.set(snap.serverKey, entry.draft);
-      }
-      actionErrors.delete(snap.serverKey);
-      store.notify();
+      editDraft(({ roles }) => {
+        const nextRoles = { ...roles };
+        for (const key of SINGLE_ROLE_KEYS) {
+          if (roles[key] === targetSpec) continue;
+          nextRoles[key] = targetSpec;
+          changed = true;
+        }
+        return changed ? { roles: nextRoles } : undefined;
+      });
     },
     updatePanelEntry: (key, index, spec) =>
       editPanel(key, (entries) => {

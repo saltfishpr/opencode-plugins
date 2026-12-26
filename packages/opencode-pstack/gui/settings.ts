@@ -220,20 +220,6 @@ const HINT_TEXT = Object.freeze({
   wrap: true,
 } as const);
 
-const BATCH_CONTROLS_COL_STYLE = Object.freeze({
-  gap: 8,
-  align: "end",
-  shrink: true,
-  minW: 0,
-} as const);
-
-const BATCH_STATUS_ROW_STYLE = Object.freeze({
-  gap: 8,
-  align: "center",
-  justify: "end",
-  wrap: true,
-} as const);
-
 const DEFAULT_VARIANT_VALUE = "__default__";
 
 const MODEL_CONTROLS_END_STYLE = Object.freeze({
@@ -938,87 +924,66 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
     const batchVariantDisabled =
       busy || targetBase === undefined || targetBase === INHERIT_PARENT || (targetVariants?.length ?? 0) === 0;
 
-    const batchControls: UiNode[] = [
-      ui.row(CONTROLS_ROW_STYLE, { key: "pstack-bulk-controls" }, [
-        renderModelTrigger(
-          view,
-          "pstack-bulk-model-picker",
-          targetDisplayName ?? I18n.T("model.placeholder"),
-          targetFullLabel !== undefined
-            ? I18n.T("batch.modelLabelCurrent", { model: targetFullLabel })
-            : I18n.T("batch.modelLabel"),
-          targetFullLabel,
-          busy,
-          () => {
-            openModelPicker(serverKey, {
-              title: I18n.T("batch.dialogTitle"),
-              anchorKey: "pstack-bulk-model-picker",
-              align: "end",
-              currentBase: targetBase,
-              currentSpec: targetSpec,
-              onPick: (value) => {
-                const nextModel = value === INHERIT_PARENT ? undefined : catalog.byBase.get(value);
-                const preservedVariant =
-                  targetVariant !== undefined && nextModel?.variants.includes(targetVariant) === true
-                    ? targetVariant
-                    : undefined;
-                batchTarget = {
-                  serverKey,
-                  base: value,
-                  variant: preservedVariant ?? DEFAULT_VARIANT_VALUE,
-                };
-                state.notifyUi();
-              },
-            });
-          },
-        ),
-        ui.select({
-          key: "pstack-bulk-variant-select",
-          label: I18n.T("batch.variantLabel"),
-          options: batchVariantOptions,
-          value: targetVariant ?? DEFAULT_VARIANT_VALUE,
-          disabled: batchVariantDisabled,
-          minW: 96,
-          shrink: true,
-          onChange: view.Handler((ev) => {
-            if (typeof ev.value !== "string" || targetBase === undefined) return;
-            batchTarget = { serverKey, base: targetBase, variant: ev.value };
-            state.notifyUi();
-          }),
+    const batchControls = ui.row(CONTROLS_ROW_STYLE, { key: "pstack-bulk-controls" }, [
+      renderModelTrigger(
+        view,
+        "pstack-bulk-model-picker",
+        targetDisplayName ?? I18n.T("model.placeholder"),
+        targetFullLabel !== undefined
+          ? I18n.T("batch.modelLabelCurrent", { model: targetFullLabel })
+          : I18n.T("batch.modelLabel"),
+        targetFullLabel,
+        busy,
+        () => {
+          openModelPicker(serverKey, {
+            title: I18n.T("batch.dialogTitle"),
+            anchorKey: "pstack-bulk-model-picker",
+            align: "end",
+            currentBase: targetBase,
+            currentSpec: targetSpec,
+            onPick: (value) => {
+              const nextModel = value === INHERIT_PARENT ? undefined : catalog.byBase.get(value);
+              const preservedVariant =
+                targetVariant !== undefined && nextModel?.variants.includes(targetVariant) === true
+                  ? targetVariant
+                  : undefined;
+              batchTarget = {
+                serverKey,
+                base: value,
+                variant: preservedVariant ?? DEFAULT_VARIANT_VALUE,
+              };
+              state.notifyUi();
+            },
+          });
+        },
+      ),
+      ui.select({
+        key: "pstack-bulk-variant-select",
+        label: I18n.T("batch.variantLabel"),
+        options: batchVariantOptions,
+        value: targetVariant ?? DEFAULT_VARIANT_VALUE,
+        disabled: batchVariantDisabled,
+        minW: 96,
+        shrink: true,
+        onChange: view.Handler((ev) => {
+          if (typeof ev.value !== "string" || targetBase === undefined) return;
+          batchTarget = { serverKey, base: targetBase, variant: ev.value };
+          state.notifyUi();
         }),
-        ui.button({
-          key: "pstack-bulk-model-apply",
-          text: I18n.T("batch.apply"),
-          variant: "neutral",
-          size: "small",
-          disabled: busy || targetSpec === undefined || !batchHasChanges,
-          onPress: view.Handler(() => {
-            if (targetSpec === undefined || !batchHasChanges) return;
-            clearVariantNotices(serverKey);
-            state.applySpecToSingleRoles(targetSpec);
-          }),
+      }),
+      ui.button({
+        key: "pstack-bulk-model-apply",
+        text: I18n.T("batch.apply"),
+        variant: "neutral",
+        size: "small",
+        disabled: busy || targetSpec === undefined || !batchHasChanges,
+        onPress: view.Handler(() => {
+          if (targetSpec === undefined || !batchHasChanges) return;
+          clearVariantNotices(serverKey);
+          state.applySpecToSingleRoles(targetSpec);
         }),
-      ]),
-    ];
-
-    if (state.hasBulkUndo()) {
-      batchControls.push(
-        ui.row(BATCH_STATUS_ROW_STYLE, { key: "pstack-bulk-undo-row" }, [
-          ui.text(I18n.T("batch.applied"), HINT_TEXT, { key: "pstack-bulk-applied", role: "status" }),
-          ui.button({
-            key: "pstack-bulk-undo",
-            text: I18n.T("batch.undo"),
-            variant: "ghost-muted",
-            size: "small",
-            disabled: busy,
-            onPress: view.Handler(() => {
-              clearVariantNotices(serverKey);
-              state.undoBulkApply();
-            }),
-          }),
-        ]),
-      );
-    }
+      }),
+    ]);
 
     const rows: (UiNode | null)[] = [
       ui.settingsRow(
@@ -1026,7 +991,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
           id: "pstack-bulk-model",
           title: I18n.T("batch.title"),
         },
-        ui.col(BATCH_CONTROLS_COL_STYLE, { key: "pstack-bulk-spec" }, batchControls),
+        batchControls,
       ),
       ...SINGLE_ROLE_KEYS.map((role) => {
         const id = roleEntryId(role);

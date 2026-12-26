@@ -9,17 +9,10 @@ license = "MIT"
 capabilities = ["server-rpc"]
 
 [[settings_search]]
-id = "pstack-budget"
-page = "pstack"
-title = "Reasoning preset"
-description = "Applies to all roles."
-keywords = "pstack reasoning budget xhigh high medium small large"
-
-[[settings_search]]
 id = "pstack-bulk-model"
 page = "pstack"
 title = "Unify model"
-description = "Set one model for all six single-model roles."
+description = "Set the same model and reasoning effort for all six single-model roles."
 keywords = "pstack model batch unify single roles apply all"
 
 [[settings_search]]

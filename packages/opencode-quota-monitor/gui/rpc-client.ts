@@ -22,7 +22,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isQuotaSnapshot(value: unknown): boolean {
-  if (value === null) return true;
   if (!isRecord(value)) return false;
   if (value.mode === "subscription") {
     return Array.isArray(value.windows) && value.windows.length > 0;
@@ -39,7 +38,7 @@ function isQuotaReadOutput(value: unknown): value is QuotaReadOutput {
   const validRefresh =
     refreshAfterMs === null ||
     (typeof refreshAfterMs === "number" && Number.isInteger(refreshAfterMs) && refreshAfterMs >= 1000);
-  return isQuotaSnapshot(quota) && validRefresh;
+  return (quota === null || isQuotaSnapshot(quota)) && validRefresh;
 }
 
 function errorMessage(error: unknown): string {

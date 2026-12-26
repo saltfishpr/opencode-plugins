@@ -1,8 +1,8 @@
 import ui from "@opencode/ui";
 
 import type { AgentInput, AgentView, MutationResult } from "../../src/rpc";
+import { AGENT_ID, type AgentPreset } from "../../src/shared";
 
-const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
 const AGENT_DIALOG_ID = "acp-agent-form";
 
 interface DialogTarget {
@@ -28,9 +28,7 @@ interface EnvRow {
 }
 
 const LABEL_STYLE = Object.freeze({ size: 12, weight: "medium" as const, color: "text-base" as const });
-const HINT_STYLE = Object.freeze({ size: 11, color: "text-muted" as const, wrap: true });
 const ERROR_STYLE = Object.freeze({ size: 11, color: "status-danger" as const, wrap: true, role: "alert" as const });
-const FIELD_GROUP_STYLE = Object.freeze({ w: "full" as const, gap: 4 });
 const ROW_STYLE = Object.freeze({ w: "full" as const, gap: 8, align: "center" as const });
 
 export function registerAgentDialog(
@@ -180,7 +178,7 @@ export function registerAgentDialog(
     readonly onSubmit: UiHandler;
   }): UiNode {
     const err = errorFor(opts.field);
-    return ui.col(FIELD_GROUP_STYLE, { key: `acp-field-${opts.field}` }, [
+    return ui.col({ key: `acp-field-${opts.field}`, w: "full", gap: 4 }, [
       ui.text(opts.label, LABEL_STYLE),
       ui.field({
         key: `acp-input-${opts.field}`,
@@ -193,7 +191,11 @@ export function registerAgentDialog(
         w: "full",
         onSubmit: opts.onSubmit,
       }),
-      err !== undefined ? ui.text(err, ERROR_STYLE) : opts.hint !== undefined ? ui.text(opts.hint, HINT_STYLE) : null,
+      err !== undefined
+        ? ui.text(err, ERROR_STYLE)
+        : opts.hint !== undefined
+          ? ui.text(opts.hint, { size: 11, color: "text-muted", wrap: true })
+          : null,
     ]);
   }
 
@@ -260,7 +262,7 @@ export function registerAgentDialog(
     }
   }
 
-  function open(serverKey: string, revision: number, initial?: AgentInput | AgentView): void {
+  function open(serverKey: string, revision: number, initial?: AgentPreset | AgentView): void {
     const editing = initial !== undefined && "envKeys" in initial;
     const name = initial?.name ?? "";
 

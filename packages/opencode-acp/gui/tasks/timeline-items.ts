@@ -29,42 +29,6 @@ const CARD_STYLE = Object.freeze({
   border: "border-weak" as const,
   borderWidth: 1,
 });
-const USER_BUBBLE_STYLE = Object.freeze({
-  w: "full" as const,
-  px: 12,
-  py: 8,
-  radius: 8,
-  fill: "surface-2" as const,
-  border: "border-weak" as const,
-  borderWidth: 1,
-});
-const USER_TEXT_STYLE = Object.freeze({
-  w: "full" as const,
-  size: 13,
-  lineHeight: 20,
-  color: "text-strong" as const,
-  wrap: true,
-  selectable: true,
-  dir: "auto" as const,
-});
-const COPY_FOOTER_STYLE = Object.freeze({
-  w: "full" as const,
-  h: 24,
-  align: "center" as const,
-});
-const COPY_BTN_STYLE = Object.freeze({
-  role: "button" as const,
-  helpSide: "top" as const,
-  w: 24,
-  h: 24,
-  center: true,
-  radius: 6,
-  hover: "surface-hover" as const,
-  press: "surface-press" as const,
-  hoverTransition: "instant" as const,
-  cursor: "pointer" as const,
-});
-const COPY_ICON_STYLE = Object.freeze({ size: 14, color: "icon-weak" as const });
 
 function renderCopyRow(
   ctx: TimelineRenderContext,
@@ -78,17 +42,28 @@ function renderCopyRow(
   const copied = ctx.isCopied(copyKey);
   const label = ctx.I18n.T(copied ? "timeline.copied" : "timeline.copy");
   return ui.row(
-    COPY_FOOTER_STYLE,
     {
       key: `acp-${kind}-copy-row-${seq}`,
+      w: "full",
+      h: 24,
+      align: "center",
       justify: alignEnd ? "end" : "start",
       revealOnHover: !copied,
     },
     [
       ui.row(
-        COPY_BTN_STYLE,
         {
           key: `acp-${kind}-copy-btn-${seq}`,
+          role: "button",
+          helpSide: "top",
+          w: 24,
+          h: 24,
+          center: true,
+          radius: 6,
+          hover: "surface-hover",
+          press: "surface-press",
+          hoverTransition: "instant",
+          cursor: "pointer",
           ml: alignEnd ? undefined : -2,
           label,
           help: label,
@@ -97,7 +72,7 @@ function renderCopyRow(
             ctx.copyText(seq, copyKey, text);
           }),
         },
-        [ui.icon(copied ? "check" : "outline-copy", COPY_ICON_STYLE)],
+        [ui.icon(copied ? "check" : "outline-copy", { size: 14, color: "icon-weak" })],
       ),
     ],
   );
@@ -175,9 +150,31 @@ export function renderUserMessage(ctx: TimelineRenderContext, item: TimelineUser
   const canCopy = item.text.length > 0;
   if (canCopy) {
     children.push(
-      ui.col(USER_BUBBLE_STYLE, { key: `acp-user-bubble-${item.seq}`, opacity: item.optimistic ? 0.72 : 1 }, [
-        ui.text(item.text, USER_TEXT_STYLE, { key: `acp-user-text-${item.seq}` }),
-      ]),
+      ui.col(
+        {
+          key: `acp-user-bubble-${item.seq}`,
+          w: "full",
+          px: 12,
+          py: 8,
+          radius: 8,
+          fill: "surface-2",
+          border: "border-weak",
+          borderWidth: 1,
+          opacity: item.optimistic ? 0.72 : 1,
+        },
+        [
+          ui.text(item.text, {
+            key: `acp-user-text-${item.seq}`,
+            w: "full",
+            size: 13,
+            lineHeight: 20,
+            color: "text-strong",
+            wrap: true,
+            selectable: true,
+            dir: "auto",
+          }),
+        ],
+      ),
     );
     children.push(renderCopyRow(ctx, "user", item.seq, item.text, true));
   }

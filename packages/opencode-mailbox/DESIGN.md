@@ -9,7 +9,7 @@ OpenCode 的原生 subagent 和 ACP task 默认只能通过委派器向父会话
 3. 邮箱在会话树内隔离。原生 subagent 通过 `toolCtx.sessionID` 识别身份，ACP task 通过独立 Bearer 凭据识别身份，跨树、未授权或已关闭的目标不能收发邮件。
 4. 邮件不会自动启动新的模型回合，也不会改变原委派器的完成报告边界。
 
-插件安装后不自动生效。只有委派工具调用方显式传入 `mailbox: true`，并且对应委派器插件完成对接时，子任务才会获得邮箱。未安装 `opencode-mailbox` 时，`pstack_delegate` 和 `acp_delegate` 的 `mailbox: true` 返回明确错误；不传该参数时不需要邮箱插件参与。
+插件安装后不自动生效。只有委派工具调用方显式传入 `mailbox: true`，并且对应委派器插件完成对接时，子任务才会获得邮箱。未安装或未加载 `opencode-mailbox` 时，`pstack_delegate` 和 `acp_delegate` 会忽略邮箱请求，记录并返回告警后继续无邮箱委派；其他预留错误（如配额、深度或 MCP 端点不可用）则返回明确错误。不传 `mailbox: true` 时不需要邮箱插件参与。
 
 ## 宿主约束与前置事实
 
@@ -83,7 +83,7 @@ flowchart TB
 
 - `opencode-pstack` 在 `src/delegate.ts` 调用 `MailboxRpc`，在 `pstack_delegate` 的 schema 中增加 `mailbox`，并在创建或恢复子会话后写入静态 session instruction。未开启邮箱时该路径不调用 RPC。
 - `opencode-acp` 在 `src/runtime/task-manager.ts` 调用 `MailboxRpc`，在新建 ACP task 时注入 `mcpServers`，在首条 prompt 前追加静态常量块。未开启邮箱时不修改 ACP 会话配置。
-- 两个插件通过 workspace 依赖导入 `MailboxRpc` 类型定义，不导入 `MailboxService` 或邮箱内部实现。
+- 两个插件通过 workspace 依赖导入 `MailboxRpc` 定义与相关类型，不导入 `MailboxService` 或邮箱内部实现。
 - `opencode-mailbox` 不依赖 `opencode-pstack` 或 `opencode-acp`；其他委派器可以复用同一 `MailboxRpc` 接入。
 
 ## 核心机制
@@ -113,7 +113,7 @@ sequenceDiagram
   A-->>AD: ACP sessionId
   AD->>MBX: RPC activateMcp(mailboxId, externalRefs)
   AD->>A: session/prompt，首条追加 constantBlock
-  A->>MCP: MCP tools/call
+  A->>MBX: MCP tools/call
   MBX-->>A: 工具结果
 ```
 
@@ -215,7 +215,7 @@ SQLite 是唯一事实来源。数据库启用 WAL、`synchronous=FULL`、外键
 ### 已知边界
 
 - 邮箱是纯 pull 模式。空闲子 Agent 或 ACP task 不会因为收到邮件启动新回合；需要继续交互时由父级重新委派或恢复会话。
-- 插件进程重启后，ACP task 的运行时凭据和内存预留不会恢复；SQLite 中的邮箱记录按 TTL 清理。
+- 插件进程重启后，进程内 HTTP MCP 临时端口会变化，委派方未持久化的明文 Bearer 凭据与预留引用也不会恢复；SQLite 中的旧邮箱记录按 TTL 清理。
 - ACP 恢复会话时使用原凭据，不在进程内轮换 token。
 - MCP 端点只绑定 loopback。远程 ACP、跨机任务或无法访问宿主 loopback 的容器默认不支持。
 - 数据库和凭据按同一操作系统用户隔离。拥有同一用户文件读写权限的进程不在隔离范围内。

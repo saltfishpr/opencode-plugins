@@ -14,29 +14,6 @@ const EVENT_PREFIXES = [
   "session.tool.input.delta",
 ] as const;
 
-const INDICATOR_ROW_STYLE: UiBoxProps = Object.freeze({
-  role: "status",
-  h: 28,
-  px: 6,
-  gap: 6,
-  align: "center",
-  radius: 6,
-  hover: "surface-hover",
-  hoverTransition: "instant",
-});
-
-const INDICATOR_ICON_STYLE: UiIconProps = Object.freeze({
-  size: 16,
-  color: "icon-weak",
-});
-
-const TOOLTIP_TITLE_STYLE: UiTextProps = Object.freeze({
-  size: 12,
-  weight: "medium",
-  color: "text-chrome",
-  noWrap: true,
-});
-
 const TOOLTIP_META_STYLE: UiTextProps = Object.freeze({
   size: 12,
   weight: "regular",
@@ -172,13 +149,23 @@ export default plugin.defineWindow((ctx) => {
           },
           [
             ui.row(
-              INDICATOR_ROW_STYLE,
               {
                 key: `tokenspeed-indicator-${props.sessionId}`,
+                role: "status",
                 label: `${title}: ${rateText}, ${ttftText}`,
+                h: 28,
+                px: 6,
+                gap: 6,
+                align: "center",
+                radius: 6,
+                hover: "surface-hover",
+                hoverTransition: "instant",
               },
               [
-                ui.icon("zap", INDICATOR_ICON_STYLE),
+                ui.icon("zap", {
+                  size: 16,
+                  color: "icon-weak",
+                }),
                 !props.compact &&
                   ui.metric({
                     value: rate,
@@ -194,7 +181,12 @@ export default plugin.defineWindow((ctx) => {
               ],
             ),
             ui.col({ gap: 2 }, [
-              ui.text(title, TOOLTIP_TITLE_STYLE),
+              ui.text(title, {
+                size: 12,
+                weight: "medium",
+                color: "text-chrome",
+                noWrap: true,
+              }),
               ui.text(rateText, TOOLTIP_META_STYLE),
               ui.text(ttftText, TOOLTIP_META_STYLE),
             ]),

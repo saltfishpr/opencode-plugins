@@ -1,7 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 
-import { search } from "./search";
-import type { SearchOptions } from "./types";
+import { search, type SearchOptions } from "./search";
 
 const DEFAULT_BASE_URL = "https://api.deepseek.com";
 const DEFAULT_COUNT = 10;

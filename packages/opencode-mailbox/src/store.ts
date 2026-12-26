@@ -540,12 +540,6 @@ export class MailboxStore {
     return asRow<MailboxRow>(this.db.prepare("SELECT * FROM mailboxes WHERE address = ?").get(address));
   }
 
-  listMailboxesForTree(treeId: string): MailboxRow[] {
-    return asRows<MailboxRow>(
-      this.db.prepare("SELECT * FROM mailboxes WHERE tree_id = ? ORDER BY created_at ASC").all(treeId),
-    );
-  }
-
   listActiveChildren(treeId: string, parentMailboxId: string | null, now: number): MailboxRow[] {
     return asRows<MailboxRow>(
       this.db

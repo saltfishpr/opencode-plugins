@@ -1,7 +1,7 @@
 import ui from "@opencode/ui";
 
 import { sliderTick } from "../shared/control-rules";
-import type { ControlNode, FormField } from "../shared/controls";
+import type { EditableTableControl, FormField, TextControl } from "../shared/controls";
 import type { EditableTableRow, InputValue } from "../shared/inputs";
 import { RENDER_LIMITS } from "../shared/limits";
 import { inline, surface } from "./card-parts";
@@ -17,7 +17,6 @@ import {
   updateRowDraft,
   valueProblem,
   type DateRange,
-  type Table,
 } from "./field-state";
 
 export function renderField(
@@ -69,7 +68,7 @@ export function renderField(
     redraw();
   }
 
-  function textControl(c: Extract<ControlNode, { kind: "input" | "textarea" | "datePicker" }>): UiNode {
+  function textControl(c: TextControl): UiNode {
     const range = c.kind === "datePicker" && c.mode === "range";
     const initial = (
       range ? (typeof base === "object" ? base : { start: "", end: "" }) : typeof base === "string" ? base : ""
@@ -98,7 +97,7 @@ export function renderField(
       const next = read();
       const text = part === "value" ? String(next) : (next as DateRange)[part];
       const editorKey = JSON.stringify([key, part]);
-      const editor = local.editors.get(ctx.ctx, editorKey, text, {
+      const editor = local.editors.get(ctx.windowCtx, editorKey, text, {
         change: enabled
           ? (updated) => {
               if (!active()) return;
@@ -143,7 +142,7 @@ export function renderField(
     return ui.col({ gap: 4 }, widgets);
   }
 
-  function tableControl(table: Table): UiNode {
+  function tableControl(table: EditableTableControl): UiNode {
     const rows = base as EditableTableRow[];
     if (model.phase === "failed" && local.submittedRow) {
       local.row ??= local.submittedRow;
@@ -252,7 +251,7 @@ export function renderField(
             : ui.field({
                 key: editorKey,
                 label: col.header,
-                editor: local.editors.get(ctx.ctx, editorKey, text, { change, cancel: close, blur }),
+                editor: local.editors.get(ctx.windowCtx, editorKey, text, { change, cancel: close, blur }),
                 disabled: !enabled,
                 keys: ["Escape"],
                 invalid: !!err,

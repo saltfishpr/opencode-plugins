@@ -22,16 +22,29 @@ import type { BranchItem, DataChangeKind, SessionData, SessionStatusLabel, SyncS
 
 export type Scope = "all" | "current" | "hidden";
 
-export type Row =
-  | { readonly kind: "project"; readonly key: string; readonly group: ProjectGroup; readonly expanded: boolean }
-  | {
-      readonly kind: "session";
-      readonly key: string;
-      readonly entry: Entry;
-      readonly group: ProjectGroup;
-      readonly current: boolean;
-    }
-  | { readonly kind: "more"; readonly key: string; readonly group: ProjectGroup; readonly remaining: number };
+export type ProjectRow = {
+  readonly kind: "project";
+  readonly key: string;
+  readonly group: ProjectGroup;
+  readonly expanded: boolean;
+};
+
+export type SessionRow = {
+  readonly kind: "session";
+  readonly key: string;
+  readonly entry: Entry;
+  readonly group: ProjectGroup;
+  readonly current: boolean;
+};
+
+export type MoreRow = {
+  readonly kind: "more";
+  readonly key: string;
+  readonly group: ProjectGroup;
+  readonly remaining: number;
+};
+
+export type Row = ProjectRow | SessionRow | MoreRow;
 
 export type InlineError = { readonly entryKey: string; readonly message: string };
 export type Banner = "backfillFailed" | "unavailable" | "failed";
@@ -102,8 +115,6 @@ export type NavigatorController = {
   deactivate(): void;
   dispose(): void;
 };
-
-type ProjectRow = Extract<Row, { kind: "project" }>;
 
 type StructureProjection = {
   readonly key: string;
@@ -653,7 +664,7 @@ export function createNavigator(
 
   function primary(row: Row | undefined, searching: boolean, currentProject: string | undefined): void {
     if (!row) return;
-    if (row.kind === "session") actions.open(row.entry);
+    if (row.kind === "session") actions.openSession(row.entry);
     else if (row.kind === "project" && row.group.entries.length) toggleGroup(row, searching, currentProject);
     else if (row.kind === "more") {
       prefs.updateNavigation((draft) => {
@@ -856,7 +867,7 @@ export function createNavigator(
 
     createSession(group) {
       interact();
-      actions.create(group);
+      actions.createSession(group);
     },
 
     hideProject(group) {
@@ -876,12 +887,12 @@ export function createNavigator(
 
     archiveSession(entry) {
       interact();
-      void actions.archive(entry);
+      void actions.archiveSession(entry);
     },
 
     deleteSession(entry) {
       interact();
-      void actions.remove(entry);
+      void actions.deleteSession(entry);
     },
 
     saveHotState: () => ({

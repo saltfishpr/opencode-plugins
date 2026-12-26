@@ -1,11 +1,9 @@
 import ui from "@opencode/ui";
 
 import { prepareAction, type Action, type SelectedItem } from "../shared/actions";
-import type { DisplayNode } from "../shared/display";
+import type { FormNode } from "../shared/display";
 import type { CardViewContext } from "./card-views";
 import { hasDirtyFields, reviewForm } from "./field-state";
-
-export type FormNode = Extract<DisplayNode, { kind: "form" }>;
 
 class ActionBlocked extends Error {}
 
@@ -13,24 +11,24 @@ let reviewID = 0;
 
 /** Called only by a user gesture. All drafts remain editable; no step sends a message. */
 export async function runAction(
-  view: CardViewContext,
+  cardView: CardViewContext,
   action: Action,
   form?: FormNode,
   selectedItem?: SelectedItem,
   includeData = true,
 ): Promise<void> {
-  const { ctx, state, t } = view;
-  if (state.actionPending || !view.current()) return;
+  const { windowCtx, state, t } = cardView;
+  if (state.actionPending || !cardView.current()) return;
   state.actionPending = true;
-  const i18n = ctx.GetService("I18n");
-  const toast = ctx.GetService("Toast");
+  const i18n = windowCtx.GetService("I18n");
+  const toast = windowCtx.GetService("Toast");
   let completed = 0;
   const check = () => {
     if (
-      !view.current() ||
-      !view.model.interactive ||
-      view.model.phase !== "ready" ||
-      view.callbacks.stillCurrent?.() !== true
+      !cardView.current() ||
+      !cardView.model.interactive ||
+      cardView.model.phase !== "ready" ||
+      cardView.callbacks.stillCurrent?.() !== true
     )
       throw new ActionBlocked("actions.stale");
     if (hasDirtyFields(state.fields)) throw new ActionBlocked("actions.dirty");
@@ -52,8 +50,8 @@ export async function runAction(
       : { steps: action.steps.map((s) => (s.kind === "draft" ? { kind: "draft" as const, message: s.message } : s)) };
     const steps = prepareAction(plan, includeData ? extras : {}, t("actions.data"));
     if (!steps) throw new ActionBlocked("actions.tooLong");
-    const composer = ctx.GetService("Composer"),
-      system = ctx.GetService("System");
+    const composer = windowCtx.GetService("Composer"),
+      system = windowCtx.GetService("System");
     const canAppend = () =>
       !!composer?.Active?.() &&
       typeof composer.Text === "function" &&
@@ -68,15 +66,15 @@ export async function runAction(
         (s, i) =>
           `${i + 1}. ${s.kind === "openUrl" ? t("actions.openUrl") : draftLabel}\n${s.kind === "openUrl" ? s.url : s.text}`,
       );
-      const session = ctx.GetService("Sessions")?.Routed();
+      const session = windowCtx.GetService("Sessions")?.Routed();
       const title = t("actions.review");
       let body = [session?.title || session?.id, ...preview].filter(Boolean).join("\n\n");
       if (body.length > 480 || body.split("\n").length > 18) {
-        if (!(await readLongPreview(view, title, body))) return;
+        if (!(await readLongPreview(cardView, title, body))) return;
         check();
         body = t("actions.confirmReviewed");
       }
-      const ok = await ctx.GetService("Dialog").ConfirmAsync({
+      const ok = await windowCtx.GetService("Dialog").ConfirmAsync({
         title,
         body,
         confirmLabel:
@@ -116,7 +114,7 @@ export async function runAction(
       }
       completed++;
     }
-    if (previousDraft !== undefined && view.current() && view.callbacks.stillCurrent?.()) composer.Focus();
+    if (previousDraft !== undefined && cardView.current() && cardView.callbacks.stillCurrent?.()) composer.Focus();
     toast?.Success(
       t(
         copied
@@ -129,27 +127,27 @@ export async function runAction(
       ),
     );
   } catch (error) {
-    if (view.current())
+    if (cardView.current())
       toast?.Error(
         t(error instanceof ActionBlocked ? error.message : "actions.failed"),
         i18n.T("actions.progress", { completed, remaining: action.steps.length - completed }),
       );
   } finally {
     state.actionPending = false;
-    if (view.current()) view.redraw();
+    if (cardView.current()) cardView.redraw();
   }
 }
 
 // ConfirmAsync has a non-scrolling body. Keep long previews readable and its final confirmation reachable.
-async function readLongPreview(view: CardViewContext, title: string, body: string): Promise<boolean> {
-  const { ctx, t } = view;
+async function readLongPreview(cardView: CardViewContext, title: string, body: string): Promise<boolean> {
+  const { windowCtx, t } = cardView;
   const id = `action-review-${++reviewID}`;
-  const dialog = ctx.GetService("Dialog");
+  const dialog = windowCtx.GetService("Dialog");
   let finish!: (proceed: boolean) => void;
   const result = new Promise<boolean>((resolve) => {
     finish = resolve;
   });
-  const panel = ctx.AddDialog({
+  const panel = windowCtx.AddDialog({
     id,
     title,
     size: "large",
@@ -164,7 +162,7 @@ async function readLongPreview(view: CardViewContext, title: string, body: strin
         ]),
       ]),
   });
-  const disposal = ctx.Disposing.Connect(() => finish(false));
+  const disposal = windowCtx.Disposing.Connect(() => finish(false));
   try {
     dialog.Open(id);
     return await result;

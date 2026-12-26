@@ -195,9 +195,8 @@ export class SpeedMonitor {
     if (!event || typeof event.type !== "string") return false;
     if (!isRecord(event.data)) return false;
     const payload = event.data;
-    const rawSessionID = payload.sessionID;
-    if (typeof rawSessionID !== "string" || rawSessionID.length === 0) return false;
-    const sessionID = rawSessionID;
+    const sessionID = payload.sessionID;
+    if (typeof sessionID !== "string" || sessionID.length === 0) return false;
 
     const clock: ClockStamp = {
       server: finiteNumber(event.created) ?? finiteNumber(payload.eventCreated),
@@ -303,11 +302,6 @@ export class SpeedMonitor {
     const after = snapshotOf(state);
     if (!snapshotsEqual(before, after)) this.emit(serverId, sessionID, after);
     return true;
-  }
-
-  snapshot(sessionID: string, serverId = "local"): SpeedSnapshot {
-    const state = this.findSession(serverId, sessionID);
-    return state ? snapshotOf(state) : EMPTY_SNAPSHOT;
   }
 
   activeSnapshot(sessionID: string, serverId = "local"): SpeedSnapshot | undefined {

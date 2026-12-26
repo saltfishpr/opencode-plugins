@@ -1,4 +1,4 @@
-import { isFiniteNumber, isRecord, isString } from "./guards";
+import { isFiniteNumber, isRecord, isSafeKey, isString } from "./guards";
 import { PROTOCOL_LIMITS, RENDER_LIMITS } from "./limits";
 
 export type EditableTableRow = { id: string; values: (string | number)[] };
@@ -16,7 +16,7 @@ export function fieldBinding(formName: string, name: string): string {
   return `field:${encodeURIComponent(formName)}/${encodeURIComponent(name)}`;
 }
 
-export const STATE_NAME_PATTERN = /^\$[A-Za-z_][A-Za-z0-9_]*$/;
+const STATE_NAME_PATTERN = /^\$[A-Za-z_][A-Za-z0-9_]*$/;
 export function isBindingName(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 4615) return false;
   if (STATE_NAME_PATTERN.test(value)) return value.length <= 256;
@@ -41,7 +41,7 @@ export function utf8Length(text: string): number {
   return bytes;
 }
 
-export function isInputValue(v: unknown): v is InputValue {
+function isInputValue(v: unknown): v is InputValue {
   if (isString(v) || typeof v === "boolean") return true;
   if (Array.isArray(v)) {
     if (!v.length) return true;
@@ -65,10 +65,7 @@ export function isInputValue(v: unknown): v is InputValue {
   if (keys.length === 2 && isString(v.start, 128) && isString(v.end, 128)) return true;
   return (
     keys.length <= RENDER_LIMITS.optionsPerField &&
-    keys.every(
-      (k) =>
-        k.length > 0 && k.length <= 256 && !(k in Object.prototype) && k !== "prototype" && typeof v[k] === "boolean",
-    )
+    keys.every((k) => k.length > 0 && k.length <= 256 && isSafeKey(k) && typeof v[k] === "boolean")
   );
 }
 

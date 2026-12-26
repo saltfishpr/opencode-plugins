@@ -1,18 +1,13 @@
 import ui from "@opencode/ui";
 
 import { ageBucket, pathKey, sessionActivityTime } from "./model";
-import type { NavigatorController, Row, Scope } from "./navigator";
+import type { NavigatorController, ProjectRow, Row, Scope, SessionRow } from "./navigator";
 
 export type NavigatorViewDeps = {
   readonly controller: NavigatorController;
   readonly I18n: I18nService;
 };
 
-type SessionRow = Extract<Row, { kind: "session" }>;
-type ProjectRow = Extract<Row, { kind: "project" }>;
-
-const FIELD_KEYS = ["ArrowUp", "ArrowDown", "Escape"];
-const LIST_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Enter"];
 const HINTS = [
   { keys: ["↑", "↓"], label: "selectHint" },
   { keys: ["←", "→"], label: "expandHint" },
@@ -21,7 +16,6 @@ const HINTS = [
 ];
 const SKELETON = [0, 1, 2, 3];
 
-const BODY = Object.freeze({ w: "full", grow: 1, shrink: true, minH: 0, px: 16, pb: 12, gap: 10 } as const);
 // `DialogSize::Tall` uses `Fit::Content` (`max_h` only, no fixed `h`); giving the root `Tall`'s 600pt cap
 // provides a definite viewport for `ui.virtualList` while still shrinking on shorter windows.
 const DIALOG_HEIGHT = 600;
@@ -64,19 +58,11 @@ const MORE_ROW = Object.freeze({
 const COPY = Object.freeze({ grow: 1, shrink: true, minW: 0, gap: 4 });
 const TITLE = Object.freeze({ size: 13, weight: 530, lineHeight: 16, color: "text-chrome", truncate: true } as const);
 const DESCRIPTION = Object.freeze({ size: 13, lineHeight: 16, color: "text-muted", truncate: true } as const);
-const FAINT = Object.freeze({ size: 12, lineHeight: 16, color: "text-faint", tabular: true, noWrap: true } as const);
 const ROW_ICON = Object.freeze({ size: 16, color: "icon-weak" } as const);
 // No semantic token is transparent; the hovered row's trailing text gives its slot to the action buttons.
 const HIDDEN_ON_HOVER = ui.hex("#00000000");
 const RIGHT_SLOT = Object.freeze({ minW: 60, h: 28, shrink: false });
 const ACTIONS = Object.freeze({ pin: { right: 0, top: 0, bottom: 0 }, gap: 4, align: "center" } as const);
-const ACTION_SLOT = Object.freeze({ w: 28, h: 28, center: true });
-const CURRENT_BAR = Object.freeze({
-  pin: { left: 4, top: 9, bottom: 9 },
-  w: 2,
-  radius: 1,
-  fill: "text-muted",
-} as const);
 const META_TEXT = Object.freeze({
   size: 12,
   lineHeight: 16,
@@ -84,24 +70,6 @@ const META_TEXT = Object.freeze({
   tabular: true,
   noWrap: true,
   hoverGroupColor: HIDDEN_ON_HOVER,
-} as const);
-const SCOPE_TAB = Object.freeze({ h: 28, px: 8, radius: 6, center: true, role: "tab" } as const);
-const KEYCAP = Object.freeze({
-  h: 18,
-  minW: 18,
-  px: 5,
-  radius: 4,
-  center: true,
-  fill: "surface-hover",
-  border: "border-weak",
-  borderWidth: 1,
-} as const);
-const KEYCAP_TEXT = Object.freeze({
-  size: 11,
-  weight: 530,
-  lineHeight: 14,
-  color: "text-muted",
-  noWrap: true,
 } as const);
 const SKELETON_LINE = Object.freeze({ h: 12, radius: 4, fill: "surface-2" } as const);
 
@@ -122,7 +90,7 @@ function actionButton(
   onPress: () => void,
 ): UiNode {
   // `ui.iconButton` has no busy state of its own.
-  if (running) return ui.box(ACTION_SLOT, { key, role: "status", label }, [ui.loader({ size: 14 })]);
+  if (running) return ui.box({ key, w: 28, h: 28, center: true, role: "status", label }, [ui.loader({ size: 14 })]);
   return ui.iconButton({ key, icon, label, help: label, variant: "ghost-muted", disabled, onPress });
 }
 
@@ -263,7 +231,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           onPress: () => controller.press(index),
         },
         [
-          row.current ? ui.box(CURRENT_BAR) : null,
+          row.current ? ui.box({ pin: { left: 4, top: 9, bottom: 9 }, w: 2, radius: 1, fill: "text-muted" }) : null,
           ui.col(COPY, [
             ui.text(title, TITLE, { dir: "auto" }),
             description ? ui.text(description.text, DESCRIPTION, { help: description.help, dir: "auto" }) : null,
@@ -334,9 +302,13 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
     function scopeTab(id: Scope, text: string, disabled = false): UiNode {
       const pressed = scope === id;
       return ui.row(
-        SCOPE_TAB,
         {
           key: `scope-${id}`,
+          h: 28,
+          px: 8,
+          radius: 6,
+          center: true,
+          role: "tab",
           label: text,
           selected: pressed,
           fill: pressed ? "surface-selected" : undefined,
@@ -407,7 +379,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           shrink: true,
           minH: 0,
           focusable: true,
-          keys: LIST_KEYS,
+          keys: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Enter"],
           label: T("title"),
           onKey: (event) => {
             if (event.keyName) controller.listKey(event.keyName);
@@ -441,7 +413,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
 
     return ui.col({ w: "full", h: DIALOG_HEIGHT, shrink: true, minH: 0 }, [
       ui.dialogHeader({ title: T("title"), shrink: false }),
-      ui.col(BODY, [
+      ui.col({ w: "full", grow: 1, shrink: true, minH: 0, px: 16, pb: 12, gap: 10 }, [
         ui.field({
           key: "ps-search",
           w: "full",
@@ -452,7 +424,7 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
           icon: "magnifying-glass",
           clearable: queryText !== "",
           size: "large",
-          keys: FIELD_KEYS,
+          keys: ["ArrowUp", "ArrowDown", "Escape"],
           onSubmit: () => controller.submit(),
         }),
         // `ui.button` draws no pressed state, so each scope is a selectable tab.
@@ -511,9 +483,24 @@ export function renderNavigator(view: View, deps: NavigatorViewDeps): UiNode | n
             // `ui.keybind` draws Escape as the macOS ⎋ glyph; these hints spell their keys out.
             ui.row(
               { gap: 3, align: "center" },
-              hint.keys.map((cap) => ui.box(KEYCAP, { key: cap }, [ui.text(cap, KEYCAP_TEXT)])),
+              hint.keys.map((cap) =>
+                ui.box(
+                  {
+                    key: cap,
+                    h: 18,
+                    minW: 18,
+                    px: 5,
+                    radius: 4,
+                    center: true,
+                    fill: "surface-hover",
+                    border: "border-weak",
+                    borderWidth: 1,
+                  },
+                  [ui.text(cap, { size: 11, weight: 530, lineHeight: 14, color: "text-muted", noWrap: true })],
+                ),
+              ),
             ),
-            ui.text(T(hint.label), FAINT),
+            ui.text(T(hint.label), { size: 12, lineHeight: 16, color: "text-faint", tabular: true, noWrap: true }),
           ]),
         ),
       ),

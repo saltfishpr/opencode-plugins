@@ -89,7 +89,7 @@ export function createCardRenderer(ctx: WindowContext, changed: () => void): Car
     syncFieldDocument(state.fields, model.document);
     const current = () => !disposed && cards.get(model.key) === state && (!model.panel || visiblePanel === model.key);
     return renderCardView({
-      ctx,
+      windowCtx: ctx,
       view,
       model,
       callbacks,

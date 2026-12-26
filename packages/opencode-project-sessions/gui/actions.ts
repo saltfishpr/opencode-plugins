@@ -26,13 +26,11 @@ export type Actions = {
   op(): ActiveOp | undefined;
   /** The last visible error belonging to a session or project row. */
   error(): ActionError | undefined;
-  /** True while any action is confirming or running. */
-  locked(): boolean;
-  open(entry: Entry): void;
+  openSession(entry: Entry): void;
   /** Opens a new session draft in the project's directory. */
-  create(group: ProjectGroup): void;
-  archive(entry: Entry): Promise<void>;
-  remove(entry: Entry): Promise<void>;
+  createSession(group: ProjectGroup): void;
+  archiveSession(entry: Entry): Promise<void>;
+  deleteSession(entry: Entry): Promise<void>;
   hideProject(group: ProjectGroup): void;
   restoreProject(group: ProjectGroup): void;
   /** Deletes every session of the project, after a confirmation. */
@@ -214,23 +212,22 @@ export function createActions(
   return {
     op: () => activeOp,
     error: () => error,
-    locked: () => activeOp !== undefined,
-    open: (entry) =>
+    openSession: (entry) =>
       openTab(
         { kind: "session", key: entry.key },
         entry.server,
         { server: entry.server, sessionId: entry.session.id, focus: true },
         "openFailed",
       ),
-    create: (group) =>
+    createSession: (group) =>
       openTab(
         { kind: "project", key: group.key },
         group.server,
         { server: group.server, directory: group.directory, focus: true },
         "createFailed",
       ),
-    archive: (entry) => changeSession(entry, "archive"),
-    remove: (entry) => changeSession(entry, "delete"),
+    archiveSession: (entry) => changeSession(entry, "archive"),
+    deleteSession: (entry) => changeSession(entry, "delete"),
     hideProject: (group) => changeHidden(group, true),
     restoreProject: (group) => changeHidden(group, false),
 

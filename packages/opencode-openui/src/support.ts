@@ -47,7 +47,7 @@ export const desktopChatLibrary = openuiChatLibrary.extend({
 });
 
 // New Chat components and props need a Desktop projector before becoming part of the profile.
-export const displayProps: Record<string, string> = {
+const displayProps: Record<string, string> = {
   Card: "children sources",
   CardHeader: "title subtitle",
   InlineHeader: "heading description",

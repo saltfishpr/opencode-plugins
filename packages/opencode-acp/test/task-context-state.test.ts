@@ -44,7 +44,7 @@ function createFakeCtx(): Plugin.Context {
 }
 
 describe("TaskManager task context state", () => {
-  it("transient getSessionKind='unknown' permanently suppresses task context snapshots", async () => {
+  it("retries task context emission once getSessionKind recovers from 'unknown'", async () => {
     const records = [makeRecord({ status: "completed" })];
     let calls = 0;
     const manager = new TaskManager({
@@ -74,7 +74,7 @@ describe("TaskManager task context state", () => {
     expect(step2).toEqual(expect.stringContaining("acp_1234567890abcdef"));
   });
 
-  it("markTaskContextStale arriving during an in-flight unchanged refresh is erased", async () => {
+  it("preserves markTaskContextStale arriving during an in-flight unchanged refresh", async () => {
     const records = [makeRecord({ status: "running" })];
     let releaseSecondList: (() => void) | undefined;
     let listCalls = 0;

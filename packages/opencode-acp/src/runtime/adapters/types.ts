@@ -22,9 +22,12 @@ export interface LocalImageStore {
   clear(): void;
 }
 
-export interface AdapterSessionContext extends AgentMatchContext {
+export interface AdapterSessionInput extends AgentMatchContext {
   readonly taskId: string;
   readonly cwd: string;
+}
+
+export interface AdapterSessionContext extends AdapterSessionInput {
   getLocalImageStore(): LocalImageStore;
 }
 

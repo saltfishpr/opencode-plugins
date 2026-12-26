@@ -28,16 +28,6 @@ const StoredTaskRecordSchema = z.object({
 
 export type StoredTaskRecord = z.infer<typeof StoredTaskRecordSchema>;
 
-export interface SessionTaskListResult {
-  readonly records: StoredTaskRecord[];
-  readonly normalizedAny: boolean;
-}
-
-interface NormalizedTaskResult {
-  readonly record: StoredTaskRecord;
-  readonly normalized: boolean;
-}
-
 export function toTaskSummary(record: StoredTaskRecord, pendingPermissions = 0): TaskSummary {
   return {
     id: record.id,
@@ -88,19 +78,12 @@ export class TaskStore {
       return undefined;
     }
 
-    const { record } = await this.normalizeZombieRecord(parsed.data);
-    return record;
+    return this.normalizeZombieRecord(parsed.data);
   }
 
   async listBySession(opencodeSessionId: string): Promise<StoredTaskRecord[]> {
-    const { records } = await this.listBySessionWithMeta(opencodeSessionId);
-    return records;
-  }
-
-  async listBySessionWithMeta(opencodeSessionId: string): Promise<SessionTaskListResult> {
     const prefix = sessionPrefix(opencodeSessionId);
     const records: StoredTaskRecord[] = [];
-    let normalizedAny = false;
     let after: string | undefined;
 
     do {
@@ -111,17 +94,13 @@ export class TaskStore {
           logWarn("acp", `ignoring malformed task index record at "${entry.key}"`);
           continue;
         }
-        const normalized = await this.normalizeZombieRecord(parsed.data);
-        if (normalized.normalized) {
-          normalizedAny = true;
-        }
-        records.push(normalized.record);
+        records.push(await this.normalizeZombieRecord(parsed.data));
       }
       after = page.next;
     } while (after !== undefined);
 
     records.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-    return { records, normalizedAny };
+    return records;
   }
 
   put(record: StoredTaskRecord): Promise<void> {
@@ -171,9 +150,9 @@ export class TaskStore {
     return keys.map(({ taskId }) => taskId);
   }
 
-  private async normalizeZombieRecord(record: StoredTaskRecord): Promise<NormalizedTaskResult> {
+  private async normalizeZombieRecord(record: StoredTaskRecord): Promise<StoredTaskRecord> {
     if (!isTaskActive(record.status) || this.isTaskActiveInProcess(record.id)) {
-      return { record, normalized: false };
+      return record;
     }
     const normalized: StoredTaskRecord = {
       ...record,
@@ -183,7 +162,7 @@ export class TaskStore {
     await this.put(normalized).catch((error: unknown) => {
       logWarn("acp", `could not persist normalized status for task "${record.id}": ${error}`);
     });
-    return { record: normalized, normalized: true };
+    return normalized;
   }
 
   private enqueueWrite(key: string, operation: () => Promise<void>): Promise<void> {

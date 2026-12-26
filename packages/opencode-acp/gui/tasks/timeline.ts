@@ -22,13 +22,6 @@ import {
 } from "./timeline-items";
 import { renderToolCall } from "./tool-call";
 
-const HEADER_TITLE = Object.freeze({
-  size: 13,
-  weight: "semibold" as const,
-  color: "text-strong" as const,
-  truncate: true,
-});
-
 function renderTimelineItem(ctx: TimelineRenderContext, item: TimelineItemDto, isLastAndActive: boolean): UiNode {
   switch (item.type) {
     case "user_message":
@@ -69,7 +62,17 @@ export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, a
       help: I18n.T("tasks.backToList"),
       onPress: view.Handler(() => state.clearSelectedTask(target.key)),
     }),
-    ui.text(titleText, HEADER_TITLE, { grow: 1, shrink: true, minW: 0, dir: "auto", help: titleText }),
+    ui.text(titleText, {
+      size: 13,
+      weight: "semibold",
+      color: "text-strong",
+      truncate: true,
+      grow: 1,
+      shrink: true,
+      minW: 0,
+      dir: "auto",
+      help: titleText,
+    }),
   ];
 
   if (task !== undefined) {

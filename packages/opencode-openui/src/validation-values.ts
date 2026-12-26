@@ -1,6 +1,7 @@
 import { evaluate, type ASTNode } from "@openuidev/lang-core";
 
 import type { ActionStep } from "../shared/actions";
+import { isSafeKey } from "../shared/guards";
 import type { Schema } from "./support";
 
 // Tokens represent trusted call sites, never SDK elements or plans reconstructed from JSON.
@@ -33,9 +34,6 @@ export function record(v: unknown): v is Record<string, unknown> {
     !(v instanceof ComponentValue) &&
     !(v instanceof ActionValue)
   );
-}
-export function safeKey(key: string) {
-  return !(key in Object.prototype) && key !== "prototype";
 }
 const astTags = new Set(
   "Comp Ref StateRef RuntimeRef BinOp UnaryOp Ternary Member Index Assign Str Num Bool Null Arr Obj Ph".split(" "),
@@ -79,7 +77,7 @@ export function matches(v: unknown, s: Schema): boolean {
     if (!inertRecord(v)) return false;
     if (
       !Object.keys(v).every((key) => {
-        if (!safeKey(key)) return false;
+        if (!isSafeKey(key)) return false;
         const prop = s.properties?.[key] ?? s.additionalProperties;
         return prop !== false && matches(v[key], typeof prop === "object" ? prop : json);
       })

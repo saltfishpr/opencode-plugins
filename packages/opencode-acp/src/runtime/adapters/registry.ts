@@ -3,6 +3,7 @@ import { logWarn } from "../../log.js";
 import { createLocalImageStore } from "./local-image-store.js";
 import type {
   AdapterSessionContext,
+  AdapterSessionInput,
   AgentAdapter,
   AgentMatchContext,
   LocalImageStore,
@@ -82,11 +83,7 @@ export class AgentAdapterRegistry {
     return undefined;
   }
 
-  createSessionProjector(
-    ctx: Omit<AdapterSessionContext, "getLocalImageStore"> & {
-      readonly getLocalImageStore?: AdapterSessionContext["getLocalImageStore"];
-    },
-  ): ResolvedTimelineProjector {
+  createSessionProjector(ctx: AdapterSessionInput): ResolvedTimelineProjector {
     const adapter = this.resolve(ctx);
     if (adapter === undefined) {
       return createNoopProjector();

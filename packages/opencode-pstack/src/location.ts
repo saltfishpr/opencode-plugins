@@ -5,7 +5,7 @@ import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 import type { SessionContext } from "@opencode/plugin/promise/session";
 
 import type { PstackCatalog } from "./catalog.js";
-import { formatRoleTable, INHERIT_PARENT, parseModelSpec, type AvailableModel, type RoleConfig } from "./config.js";
+import { formatRoleTable, parseModelSpec, type AvailableModel } from "./config.js";
 import { DelegateManager } from "./delegate.js";
 import { logWarn } from "./log.js";
 import { PstackRpc } from "./rpc.js";
@@ -292,14 +292,14 @@ export class PstackLocation {
   private unsubscribeConfig?: () => void;
 
   constructor(
-    private readonly host: PstackServer,
+    private readonly server: PstackServer,
     private readonly ctx: Plugin.Context,
   ) {
-    this.delegateManager = new DelegateManager(ctx, host);
+    this.delegateManager = new DelegateManager(ctx, server);
   }
 
-  static async open(host: PstackServer, ctx: Plugin.Context): Promise<PstackLocation> {
-    const location = new PstackLocation(host, ctx);
+  static async open(server: PstackServer, ctx: Plugin.Context): Promise<PstackLocation> {
+    const location = new PstackLocation(server, ctx);
     try {
       await location.start();
     } catch (error) {
@@ -312,17 +312,17 @@ export class PstackLocation {
   }
 
   private async start(): Promise<void> {
-    await this.host.acquire(this.ctx);
+    await this.server.acquire(this.ctx);
     this.acquired = true;
 
-    const catalog = this.host.getCatalog();
+    const catalog = this.server.getCatalog();
     this.staticRuntimeBlock = buildStaticRuntimeBlock(catalog);
-    this.latestConfig = await this.host.resolveEffectiveConfig(this.ctx).catch((error) => {
+    this.latestConfig = await this.server.resolveEffectiveConfig(this.ctx).catch((error) => {
       logWarn(`could not resolve initial pstack config: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
     });
 
-    this.unsubscribeConfig = this.host.onConfigChanged(() => {
+    this.unsubscribeConfig = this.server.onConfigChanged(() => {
       this.reloadGeneration += 1;
       void this.ensureAgentsReloaded();
     });
@@ -542,15 +542,15 @@ export class PstackLocation {
     });
 
     this.toolRegistration = await registerPstackTools(this.ctx, {
-      server: this.host,
+      server: this.server,
       delegateManager: this.delegateManager,
       reloadAgents: () => this.ensureAgentsReloaded(),
     });
 
     this.rpcRegistration = await this.ctx.rpc.register(PstackRpc, {
-      getSettings: () => this.host.getSettingsView(this.ctx),
-      updateSettings: ({ revision, budget, roles }) => this.host.updateSettings(this.ctx, revision, budget, roles),
-      resetSettings: ({ revision }) => this.host.resetSettings(this.ctx, revision),
+      getSettings: () => this.server.getSettingsView(this.ctx),
+      updateSettings: ({ revision, budget, roles }) => this.server.updateSettings(this.ctx, revision, budget, roles),
+      resetSettings: ({ revision }) => this.server.resetSettings(this.ctx, revision),
     });
 
     this.eventLoopPromise = this.runEventLoop(this.eventAbortController.signal);
@@ -702,7 +702,7 @@ export class PstackLocation {
     const run = (previous ?? Promise.resolve())
       .then(async () => {
         if (this.disposed || this.sessionEpoch(sessionID) !== epoch) return;
-        const effective = await this.host.resolveEffectiveConfig(this.ctx);
+        const effective = await this.server.resolveEffectiveConfig(this.ctx);
         if (this.disposed || this.sessionEpoch(sessionID) !== epoch) return;
         if (effective.modelListFailed) return;
 
@@ -777,7 +777,7 @@ export class PstackLocation {
         (this.completedReloadGeneration < this.reloadGeneration || this.latestConfig === undefined)
       ) {
         const targetGeneration = this.reloadGeneration;
-        this.latestConfig = await this.host.resolveEffectiveConfig(this.ctx);
+        this.latestConfig = await this.server.resolveEffectiveConfig(this.ctx);
         if (this.disposed) return;
         await this.ctx.agent.reload();
         this.completedReloadGeneration = targetGeneration;
@@ -829,13 +829,10 @@ export class PstackLocation {
     this.sessionEpochs.clear();
     this.inFlightStatic.clear();
     this.inFlightModels.clear();
-    if (this.acquired) await release(() => this.host.release(this.ctx));
+    if (this.acquired) await release(() => this.server.release(this.ctx));
 
     if (errors.length > 0) {
       throw new AggregateError(errors, `Could not dispose pstack location: ${errors.map(String).join(", ")}`);
     }
   }
 }
-
-export type { RoleConfig };
-export { INHERIT_PARENT };

@@ -60,6 +60,7 @@ function normalizeNavigation(raw: unknown): NavigationPrefs {
 
 export function createPrefs(Store: StoreService): Prefs {
   const navigationStore = Store.Value<unknown>("navigation", EMPTY_NAVIGATION);
+  // Keep the persisted store name "removedProjects" for compatibility with existing local state.
   const hiddenStore = Store.Value<unknown>("removedProjects", {});
 
   let navigationCache: { version: number; value: NavigationPrefs } | undefined;

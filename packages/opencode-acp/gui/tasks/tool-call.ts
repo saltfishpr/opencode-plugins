@@ -69,7 +69,7 @@ function pickStringField(record: Record<string, unknown>, keys: readonly string[
   return undefined;
 }
 
-/** 统一换行并去掉首尾空行，但保留首行缩进，避免破坏类似 `sed` 输出的排版。 */
+/** Normalizes line endings and trims leading blank lines and trailing whitespace while preserving first-line indentation (e.g. `sed` output). */
 function normalizeShellText(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/^\n+/, "").replace(/\s+$/, "");
 }
@@ -139,54 +139,7 @@ const TOOL_META: Record<ToolKind, { readonly icon: IconName; readonly labelKey: 
   other: { icon: "code", labelKey: "timeline.tool.default" },
 };
 
-const TITLE_TEXT = Object.freeze({ size: 12, weight: "medium" as const, color: "text-base" as const, truncate: true });
-const SUBTITLE_TEXT = Object.freeze({ size: 12, color: "text-muted" as const, truncate: true });
-const SHELL_TITLE_TEXT = Object.freeze({
-  size: 13,
-  color: "text-muted" as const,
-  truncate: true,
-  noWrap: true,
-  shrink: true,
-  minW: 0,
-});
-const SHELL_SUBTITLE_TEXT = Object.freeze({
-  size: 13,
-  mono: true,
-  color: "text-base" as const,
-  truncate: true,
-  noWrap: true,
-  shrink: true,
-  minW: 0,
-});
-const SHELL_SUMMARY_TEXT = Object.freeze({
-  size: 13,
-  color: "text-base" as const,
-  truncate: true,
-  noWrap: true,
-  shrink: true,
-  minW: 0,
-});
 const ARGS_TEXT = Object.freeze({ size: 11, mono: true, color: "text-muted" as const, noWrap: true });
-const DIR_TEXT = Object.freeze({
-  size: 12,
-  color: "text-muted" as const,
-  truncate: true,
-  shrink: true,
-  dir: "ltr" as const,
-});
-const FILE_ROW_STYLE = Object.freeze({
-  w: "full" as const,
-  gap: 6,
-  align: "center" as const,
-  px: 8,
-  py: 5,
-  radius: 5,
-  fill: "surface-1" as const,
-  border: "border-weak" as const,
-  borderWidth: 1,
-  hover: "surface-hover" as const,
-  cursor: "pointer" as const,
-});
 
 function normalizeKind(value: string | null): ToolKind {
   return value !== null && Object.prototype.hasOwnProperty.call(TOOL_META, value) ? (value as ToolKind) : "other";
@@ -293,7 +246,7 @@ function collectBlocks(
         break;
       }
       case "content":
-        // 命令执行类工具的文本输出已合并进 shell 卡片，跳过原始文本块。
+        // Shell tool text output is already rendered inside the shell card; skip raw text blocks.
         if (shellView !== undefined && entry.content.type === "text") continue;
         if (entry.content.type === "text" && entry.content.text.trim().length === 0) continue;
         blocks.push({ type: "content", block: entry.content });
@@ -361,7 +314,9 @@ function openTarget(Links: LinksService, sessionId: string, target: Target | und
 
 function renderFilePath(fileTarget: Target, growName: boolean): (UiNode | null)[] {
   return [
-    fileTarget.directory ? ui.text(fileTarget.directory, DIR_TEXT) : null,
+    fileTarget.directory
+      ? ui.text(fileTarget.directory, { size: 12, color: "text-muted", truncate: true, shrink: true, dir: "ltr" })
+      : null,
     ui.text(fileTarget.name, {
       size: 12,
       weight: "medium",
@@ -512,23 +467,60 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
     active ? ui.loader({ size: 13 }) : ui.icon(headerIcon, { size: 13, color: failed ? "status-danger" : "icon-weak" }),
   ];
   if (collapsedShellSummary) {
-    triggerChildren.push(ui.text(shellSummary, SHELL_SUMMARY_TEXT, { dir: "auto", help: shellSummary }));
+    triggerChildren.push(
+      ui.text(shellSummary, {
+        size: 13,
+        color: "text-base",
+        truncate: true,
+        noWrap: true,
+        shrink: true,
+        minW: 0,
+        dir: "auto",
+        help: shellSummary,
+      }),
+    );
   } else {
     triggerChildren.push(
       shellView !== undefined
-        ? ui.text(title, SHELL_TITLE_TEXT, { dir: "auto", help: title })
-        : ui.text(title, TITLE_TEXT, { dir: "auto", help: title }),
+        ? ui.text(title, {
+            size: 13,
+            color: "text-muted",
+            truncate: true,
+            noWrap: true,
+            shrink: true,
+            minW: 0,
+            dir: "auto",
+            help: title,
+          })
+        : ui.text(title, {
+            size: 12,
+            weight: "medium",
+            color: "text-base",
+            truncate: true,
+            dir: "auto",
+            help: title,
+          }),
     );
-    if (subtitle !== undefined)
+    if (subtitle !== undefined) {
       triggerChildren.push(
-        shellView !== undefined
-          ? ui.text(subtitle, shellSummary === undefined ? SHELL_SUBTITLE_TEXT : SUBTITLE_TEXT, {
-              dir: "auto",
-              help: subtitle,
-              shrink: true,
-            })
-          : ui.text(subtitle, SUBTITLE_TEXT, { dir: "auto", help: subtitle, shrink: true }),
+        ui.text(
+          subtitle,
+          shellView !== undefined && shellSummary === undefined
+            ? {
+                size: 13,
+                mono: true,
+                color: "text-base",
+                truncate: true,
+                noWrap: true,
+                shrink: true,
+                minW: 0,
+                dir: "auto",
+                help: subtitle,
+              }
+            : { size: 12, color: "text-muted", truncate: true, dir: "auto", help: subtitle, shrink: true },
+        ),
       );
+    }
   }
   if (args !== undefined) triggerChildren.push(ui.text(args, ARGS_TEXT));
   if (failed) {
@@ -726,9 +718,19 @@ export function renderToolCall(ctx: TimelineRenderContext, item: TimelineToolCal
             { key: bKey, w: "full", gap: 4 },
             block.targets.map((fileTarget, fIdx) =>
               ui.row(
-                FILE_ROW_STYLE,
                 {
                   key: `${bKey}-file-${fIdx}`,
+                  w: "full",
+                  gap: 6,
+                  align: "center",
+                  px: 8,
+                  py: 5,
+                  radius: 5,
+                  fill: "surface-1",
+                  border: "border-weak",
+                  borderWidth: 1,
+                  hover: "surface-hover",
+                  cursor: "pointer",
                   role: "button",
                   label: fileTarget.display || fileTarget.name || fileTarget.path,
                   help: fileTarget.path,

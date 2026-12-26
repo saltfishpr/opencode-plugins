@@ -1,13 +1,12 @@
-import type { TaskStatus, TaskSummary, TimelinePatchEvent, TimelineSnapshotDto } from "../../src/rpc";
-import { createTimelineResources } from "../resources";
+import type { TaskSummary, TimelinePatchEvent, TimelineSnapshotDto } from "../../src/rpc";
+import { isTaskActive } from "../../src/shared";
+import { createTimelineResources, type TimelineResources } from "../resources";
 import { callAcpRpc, parseAcpEvent, type AcpEventData, type ParsedAcpEvent } from "../rpc-client";
 import { applyPatch, replayBufferedPatches } from "./timeline-reducer";
 
 export const ACP_PANEL_ID = "acp";
 
-export function isTaskActive(status: TaskStatus): boolean {
-  return status === "running" || status === "waiting_permission";
-}
+export { isTaskActive };
 
 export type TaskListError = "unavailable" | "loadFailed";
 export type TimelineStatus = "loading" | "ready" | "error";
@@ -35,6 +34,39 @@ export interface ActiveTimeline {
 
 export interface AcpHotState {
   readonly selectedBySession: Record<string, string>;
+}
+
+export interface AcpState {
+  readonly resources: TimelineResources;
+  tasksVersion(): number;
+  timelineVersion(): number;
+  resolveSession(sessionId: string, directoryHint?: string): SessionTarget | null;
+  serverStatus(serverId: string): { connected: boolean; compatible: boolean };
+  allTasks(sessionKey: string): readonly TaskSummary[];
+  runningTasks(sessionKey: string): readonly TaskSummary[];
+  getTask(sessionKey: string, taskId: string): TaskSummary | undefined;
+  isLoading(sessionKey: string): boolean;
+  isLoaded(sessionKey: string): boolean;
+  error(sessionKey: string): TaskListError | undefined;
+  isStopping(sessionKey: string, taskId: string): boolean;
+  selectedTaskId(sessionKey: string): string | null;
+  selectTask(sessionKey: string, taskId: string): void;
+  clearSelectedTask(sessionKey: string): void;
+  openTask(sessionId: string, taskId: string): void;
+  openTaskList(sessionId: string): void;
+  needsSessionLoad(target: SessionTarget): boolean;
+  ensureSessionLoaded(target: SessionTarget): void;
+  refresh(target: SessionTarget): Promise<void>;
+  stopTask(target: SessionTarget, taskId: string): Promise<boolean>;
+  getTimeline(target: SessionTarget, taskId: string): ActiveTimeline;
+  retryTimeline(target: SessionTarget, taskId: string): void;
+  teardownTimeline(): void;
+  bumpItem(seq: number): void;
+  itemVersion(seq: number): number;
+  isExpanded(key: string, defaultValue: boolean): boolean;
+  toggleExpanded(seq: number, key: string, defaultValue: boolean): void;
+  saveHotState(): AcpHotState;
+  loadHotState(raw: unknown): void;
 }
 
 interface SessionTasksRecord {
@@ -84,7 +116,7 @@ function isSafeHotString(value: unknown): value is string {
   );
 }
 
-export function createAcpState(ctx: WindowContext) {
+export function createAcpState(ctx: WindowContext): AcpState {
   const I18n = ctx.GetService("I18n");
   const Server = ctx.GetService("Server");
   const Servers = ctx.GetService("Servers");
@@ -674,5 +706,3 @@ export function createAcpState(ctx: WindowContext) {
     },
   };
 }
-
-export type AcpState = ReturnType<typeof createAcpState>;

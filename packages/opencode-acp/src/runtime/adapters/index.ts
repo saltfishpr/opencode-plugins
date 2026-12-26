@@ -6,6 +6,7 @@ export { createLocalImageStore } from "./local-image-store.js";
 export { AgentAdapterRegistry } from "./registry.js";
 export type {
   AdapterSessionContext,
+  AdapterSessionInput,
   AgentAdapter,
   AgentAdapterMatchSpec,
   AgentMatchContext,

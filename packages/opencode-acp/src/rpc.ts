@@ -1,9 +1,9 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
 
-import { LOG_LEVELS } from "./log.js";
+import { AGENT_ID, isTaskActive, LOG_LEVELS, PRESETS, TASK_STATUSES, type TaskStatus } from "./shared.js";
 
-export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
+export { AGENT_ID, isTaskActive, PRESETS, type TaskStatus };
 
 /** Optimistic-concurrency / monotonic revision counter shared by settings views and timeline snapshots. */
 const RevisionSchema = z.number().int().min(0);
@@ -11,12 +11,7 @@ const SeqSchema = z.number().int().min(1);
 const TurnSchema = z.number().int().min(0);
 const MetaSchema = z.record(z.string(), z.unknown()).readonly();
 
-export const TaskStatusSchema = z.enum(["running", "waiting_permission", "completed", "failed", "cancelled"]);
-export type TaskStatus = z.infer<typeof TaskStatusSchema>;
-
-export function isTaskActive(status: TaskStatus): boolean {
-  return status === "running" || status === "waiting_permission";
-}
+export const TaskStatusSchema = z.enum(TASK_STATUSES);
 
 export const UsageSummarySchema = z
   .strictObject({
@@ -511,10 +506,6 @@ export const ProbeAgentOutputSchema = z.discriminatedUnion("status", [
   }),
 ]);
 export type ProbeAgentResult = z.infer<typeof ProbeAgentOutputSchema>;
-
-export const PRESETS = [
-  { id: "agy", name: "Antigravity", command: "agy", args: ["acp", "--process-per-session"], env: {} },
-] as const satisfies readonly AgentInput[];
 
 export const AcpRpc = Rpc.define({
   id: "acp",

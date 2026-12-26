@@ -1,9 +1,9 @@
 import ui from "@opencode/ui";
 
 import type { Action, SelectedItem } from "../shared/actions";
-import type { ButtonNode, DisplayNode } from "../shared/display";
+import type { ButtonNode, DisplayNode, FormNode } from "../shared/display";
 import { PROTOCOL_LIMITS } from "../shared/limits";
-import { runAction, type FormNode } from "./action-runner";
+import { runAction } from "./action-runner";
 import type { CalloutTimers } from "./callouts";
 import type { CardRenderCallbacks, CardRenderModel } from "./card";
 import { hostIcon, iconButton, image, inline, surface, tag, toneColor } from "./card-parts";
@@ -19,7 +19,7 @@ export interface CardViewState {
 }
 
 export interface CardViewContext {
-  ctx: WindowContext;
+  windowCtx: WindowContext;
   view: View;
   model: CardRenderModel;
   callbacks: CardRenderCallbacks;

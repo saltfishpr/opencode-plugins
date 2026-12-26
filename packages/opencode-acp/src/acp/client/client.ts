@@ -6,6 +6,7 @@ import type {
   InitializeResponse,
   McpServer,
   NewSessionResponse,
+  Notice,
   SessionConfigOption,
   SessionInfo,
   SessionModeState,
@@ -634,7 +635,7 @@ export class AcpClient {
   }
 
   /** @internal */
-  handleNotice(session: AcpSession, notice: import("@agentclientprotocol/sdk").Notice): void {
+  handleNotice(session: AcpSession, notice: Notice): void {
     const handler = this.options.host?.notice;
     if (!handler) {
       return;

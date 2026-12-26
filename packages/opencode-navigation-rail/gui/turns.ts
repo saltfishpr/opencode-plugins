@@ -16,7 +16,7 @@ export interface RailTurns {
   readonly indexByMessage: ReadonlyMap<string, number>;
 }
 
-export interface RailTurnMessagesBuilder {
+export interface HistoryTurnsBuilder {
   add(message: unknown): void;
   build(): RailTurns;
 }
@@ -111,7 +111,7 @@ export function buildRailTurns(summaries: readonly TurnSummary[]): RailTurns {
  * Streams server message pages into rail turns without retaining raw message bodies.
  * Maps every assistant message id to its owning user turn; empty prompts remain `""`.
  */
-export function createRailTurnMessagesBuilder(): RailTurnMessagesBuilder {
+export function createHistoryTurnsBuilder(): HistoryTurnsBuilder {
   const turns: MutableRailTurn[] = [];
   const indexByMessage = new Map<string, number>();
   let current: MutableRailTurn | undefined;

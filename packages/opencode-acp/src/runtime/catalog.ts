@@ -1,4 +1,4 @@
-import type { ConfigOption } from "../acp/index.js";
+import { findSelectOptionByCategory, type SelectConfigOption } from "../acp/index.js";
 import { delay } from "../async.js";
 import type { AgentConfig } from "../config.js";
 import { logDebug, logWarn } from "../log.js";
@@ -72,24 +72,7 @@ interface ProbeOutcome {
   readonly thinkingLevelsProbed: boolean;
 }
 
-function findSelectOption(
-  options: readonly ConfigOption[],
-  category: string,
-): Extract<ConfigOption, { type: "select" }> | undefined {
-  const byCategory = options.find(
-    (option): option is Extract<ConfigOption, { type: "select" }> =>
-      option.type === "select" && option.category === category,
-  );
-  if (byCategory !== undefined) {
-    return byCategory;
-  }
-  return options.find(
-    (option): option is Extract<ConfigOption, { type: "select" }> =>
-      option.type === "select" && option.category === null && option.id === category,
-  );
-}
-
-function toProbedOptions(option: Extract<ConfigOption, { type: "select" }> | undefined): ProbedOption[] {
+function toProbedOptions(option: SelectConfigOption | undefined): ProbedOption[] {
   if (option === undefined) return [];
   return option.options.map((entry) => ({
     id: entry.value,
@@ -289,9 +272,9 @@ export class AgentCatalogService {
       try {
         // Capture initial snapshot before calling setModel() so switching away and back cannot pollute defaults.
         const initialSnapshot = session.getSnapshot();
-        const modelOption = findSelectOption(initialSnapshot.configOptions, "model");
-        const initialThoughtOption = findSelectOption(initialSnapshot.configOptions, "thought_level");
-        const modeOption = findSelectOption(initialSnapshot.configOptions, "mode");
+        const modelOption = findSelectOptionByCategory(initialSnapshot.configOptions, "model");
+        const initialThoughtOption = findSelectOptionByCategory(initialSnapshot.configOptions, "thought_level");
+        const modeOption = findSelectOptionByCategory(initialSnapshot.configOptions, "mode");
 
         const initialModelId = initialSnapshot.model ?? modelOption?.currentValue ?? null;
         const initialThoughtLevels = toProbedOptions(initialThoughtOption);
@@ -334,7 +317,7 @@ export class AgentCatalogService {
             try {
               await session.setModel(entry.value);
               const nextSnapshot = session.getSnapshot();
-              const nextThoughtOption = findSelectOption(nextSnapshot.configOptions, "thought_level");
+              const nextThoughtOption = findSelectOptionByCategory(nextSnapshot.configOptions, "thought_level");
               models.push({
                 id: entry.value,
                 name: entry.name,

@@ -36,16 +36,25 @@ export type ButtonNode = {
   size?: "extra-small" | "small" | "medium" | "large";
 };
 
+export type CardNode = {
+  kind: "card";
+  children: DisplayNode[];
+  sources?: Source[];
+  media?: ImageData;
+  selectedItem?: SelectedItem;
+  layout?: "vertical" | "horizontal";
+  surface?: "plain" | "card" | "sunk";
+};
+
+export type FormNode = {
+  kind: "form";
+  name: string;
+  fields: FormField[];
+  actions: DisplayNode[];
+};
+
 export type DisplayNode =
-  | {
-      kind: "card";
-      children: DisplayNode[];
-      sources?: Source[];
-      media?: ImageData;
-      selectedItem?: SelectedItem;
-      layout?: "vertical" | "horizontal";
-      surface?: "plain" | "card" | "sunk";
-    }
+  | CardNode
   | {
       kind: "stack";
       direction: "vertical" | "horizontal";
@@ -93,11 +102,9 @@ export type DisplayNode =
   | { kind: "separator"; orientation?: "horizontal" | "vertical"; decorative?: boolean }
   | { kind: "chart"; chart: ChartSpec }
   | { kind: "table"; columns: TableColumn[]; rows: TableRow[] }
-  | { kind: "form"; name: string; fields: FormField[]; actions: DisplayNode[] }
+  | FormNode
   | { kind: "buttons"; direction: "row" | "column"; items: ButtonNode[] }
   | ButtonNode;
-
-export type CardNode = Extract<DisplayNode, { kind: "card" }>;
 
 export type CardDocument = {
   v: typeof OPENUI_PROTOCOL_VERSION;

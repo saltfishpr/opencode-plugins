@@ -37,7 +37,7 @@ export default plugin.defineWindow((ctx) => {
 
   // Leaving a row keeps the last hovered index so the wave stays stable across row gaps;
   // leaving the whole rail clears it in handleRailHoverChange.
-  function handleHoverChange(index: number): void {
+  function handleTurnHover(index: number): void {
     let dirty = false;
     if (!pointerInRail) {
       pointerInRail = true;
@@ -99,7 +99,6 @@ export default plugin.defineWindow((ctx) => {
     render(view, props) {
       const sessionId = props.sessionId;
       const server = props.server || undefined;
-      const sessionKey = `${server ?? ""}\0${sessionId ?? ""}`;
 
       if (sessionId == null || sessionId === "") {
         store.leave();
@@ -107,6 +106,8 @@ export default plugin.defineWindow((ctx) => {
         lastSessionKey = undefined;
         return null;
       }
+
+      const sessionKey = `${server ?? ""}\0${sessionId}`;
 
       if (Layout.Narrow() || settingsOpen() || Dialog.AnyOpen()) {
         resetTransientState();
@@ -164,7 +165,7 @@ export default plugin.defineWindow((ctx) => {
           pointerInRail,
           pinRight,
           labels,
-          onHoverChange: handleHoverChange,
+          onTurnHover: handleTurnHover,
           onRailHoverChange: handleRailHoverChange,
           onNavigate: (action) => handleNavigate(sessionId, action),
         }),

@@ -5,10 +5,10 @@
 ## 特性
 
 - **78 个内置 Skill（54 个工作流 + 24 个工程原则）**：整合 pstack 与 `cursor-team-kit`，按需加载；用户或项目已定义同名 Skill 时优先保留。
-- **5 个原生 Agent**：主 Agent `Poteto` 与子 Agent `poteto-agent`、`comment-sicko`、`ci-watcher`、`thermo-nuclear-code-quality-review`，模型随角色配置自动同步。
-- **工作流斜杠命令**：内置工作流以斜杠命令触发。
+- **5 个原生 Agent**：主 Agent `Poteto`，以及模型随角色配置自动同步的 4 个子 Agent（`poteto-agent`、`comment-sicko`、`ci-watcher`、`thermo-nuclear-code-quality-review`）。
+- **工作流斜杠命令与按需生效**：内置工作流以斜杠命令触发，非 pstack 会话不注入额外提示词。
 - **3 个原生工具**：`pstack_delegate`、`pstack_config`、`pstack_sessions`，用于多模型子任务委派、角色模型配置与工作区会话记录读取。
-- **Desktop 配置页（`Settings › pstack`）**：多服务器切换，以及单模型角色与评审面板（Panel）的模型与 Variant 配置；非 pstack 会话不注入额外提示词。
+- **Desktop 配置页（`Settings › pstack`）**：支持多服务器切换，统一或按角色配置单模型角色与多模型面板的模型与 Variant。
 
 ## 安装
 
@@ -35,18 +35,18 @@ opencode plugin add @saltfishpr/opencode-pstack@latest
 - `inherit-parent`：继承当前父会话使用的模型与 Variant。
 - `<providerID>/<modelID>` 或 `<providerID>/<modelID>#<variant>`：指定 OpenCode 中实际启用的模型及可选推理档位（Variant）。
 
-| 选项                              | 类型     | 默认值               | 说明                                                                 |
-| --------------------------------- | -------- | -------------------- | -------------------------------------------------------------------- |
-| `budget`                          | string   | `"large"`            | 推理预算档位：`large`（高）、`medium`（降一档）、`small`（降两档）。 |
-| `roles["feature, refactoring"]`   | string   | 按可用模型动态推导   | 新功能开发与重构子 Agent 模型，同时同步至 `poteto-agent`。           |
-| `roles["bug-fix"]`                | string   | 按可用模型动态推导   | 缺陷复现、根因定位与修复角色模型。                                   |
-| `roles["perf-issue"]`             | string   | 按可用模型动态推导   | 性能分析与优化角色模型。                                             |
-| `roles["hillclimb"]`              | string   | 按可用模型动态推导   | 指标迭代优化（hillclimb）角色模型。                                  |
-| `roles["judgment and prose"]`     | string   | 按可用模型动态推导   | 审校、评审判断与技术写作模型，同时同步至 `comment-sicko`。           |
-| `roles["swarm workers"]`          | string   | 按可用模型动态推导   | `/swarm` 并行工作子 Agent 默认模型。                                 |
-| `roles["arena runners"]`          | string[] | 跨厂商多模型动态推导 | `/arena` 竞赛并行实现的候选模型列表。                                |
-| `roles["arena cross-judge pool"]` | string[] | 跨厂商多模型动态推导 | `/arena` 交叉评审模型池，**列表顺序决定评审优先级**。                |
-| `roles["interrogate reviewers"]`  | string[] | 跨厂商多模型动态推导 | `/interrogate` 多视角代码审查模型列表。                              |
+| 选项                              | 类型     | 默认值               | 说明                                                                                               |
+| --------------------------------- | -------- | -------------------- | -------------------------------------------------------------------------------------------------- |
+| `budget`                          | string   | `"large"`            | 推理预算档位：`large`（高）、`medium`（降一档）、`small`（降两档）。                               |
+| `roles["feature, refactoring"]`   | string   | 按可用模型动态推导   | 新功能开发与重构子 Agent 模型，同时同步至 `poteto-agent`。                                         |
+| `roles["bug-fix"]`                | string   | 按可用模型动态推导   | 缺陷复现、根因定位与修复角色模型。                                                                 |
+| `roles["perf-issue"]`             | string   | 按可用模型动态推导   | 性能分析与优化角色模型。                                                                           |
+| `roles["hillclimb"]`              | string   | 按可用模型动态推导   | 指标迭代优化（hillclimb）角色模型。                                                                |
+| `roles["judgment and prose"]`     | string   | 按可用模型动态推导   | 审校、评审判断与技术写作模型，同时同步至 `comment-sicko` 与 `thermo-nuclear-code-quality-review`。 |
+| `roles["swarm workers"]`          | string   | 按可用模型动态推导   | `/swarm` 并行工作子 Agent 默认模型，同时同步至 `ci-watcher`。                                      |
+| `roles["arena runners"]`          | string[] | 跨厂商多模型动态推导 | `/arena` 竞赛并行实现的候选模型列表。                                                              |
+| `roles["arena cross-judge pool"]` | string[] | 跨厂商多模型动态推导 | `/arena` 交叉评审模型池，**列表顺序决定评审优先级**。                                              |
+| `roles["interrogate reviewers"]`  | string[] | 跨厂商多模型动态推导 | `/interrogate` 多视角代码审查模型列表。                                                            |
 
 可在 `opencode.json(c)` 中通过插件 `options` 提供初始配置（适合无 Desktop 的远端服务器或统一团队基线）：
 
@@ -123,13 +123,13 @@ opencode plugin add @saltfishpr/opencode-pstack@latest
 
 ## 常见问题
 
-| 现象                         | 解决方法                                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------------------------ |
-| 提示部分角色模型不可用       | 对应 Provider 未连接或模型已下线；在 **Settings › pstack** 或 `/setup-pstack` 重新选择。   |
-| 提示设置已在别处修改（冲突） | 多个窗口或 `/setup-pstack` 同时写入配置导致版本冲突，刷新 Settings 页后重新保存即可。      |
-| 远端服务器未生效或看不到配置 | 配置按服务器独立存储，请确认目标服务器也已安装本插件，并在 Settings 顶部切换到该服务器。   |
-| 子 Agent 委派被权限拒绝      | 确认当前 Agent 允许 `subagent` 权限，或在权限审批弹窗中放行目标子 Agent。                  |
-| 同名自定义 Skill 未被覆盖    | 这是预期行为：插件保留用户或项目已定义的同名 Skill，如需使用内置版本请移除或重命名本地项。 |
+| 现象                         | 解决方法                                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 提示部分角色模型不可用       | 对应 Provider 未连接或模型已下线；在 **Settings › pstack** 或 `/setup-pstack` 重新选择。                            |
+| 提示设置已在别处修改（冲突） | 多个窗口或 `/setup-pstack` 同时写入配置导致版本冲突；页面会自动放弃旧草稿并载入最新配置，核对后重新修改并保存即可。 |
+| 远端服务器未生效或看不到配置 | 配置按服务器独立存储，请确认目标服务器也已安装本插件，并在 Settings 顶部切换到该服务器。                            |
+| 子 Agent 委派被权限拒绝      | 确认当前 Agent 允许 `subagent` 权限，或在权限审批弹窗中放行目标子 Agent。                                           |
+| 同名自定义 Skill 未被覆盖    | 这是预期行为：插件保留用户或项目已定义的同名 Skill，如需使用内置版本请移除或重命名本地项。                          |
 
 调试方法：在 OpenCode Server 日志中搜索 `[opencode-pstack]` 查看配置读写、模型解析、委派状态与错误详情。
 

@@ -12,29 +12,6 @@ import {
 } from "./format";
 import { renderTaskTimeline } from "./timeline";
 
-const HEADER_TITLE = Object.freeze({ size: 13, weight: "semibold" as const, color: "text-strong" as const });
-const ROW_CARD = Object.freeze({
-  direction: "row" as const,
-  w: "full" as const,
-  px: 10,
-  py: 9,
-  radius: 8,
-  gap: 8,
-  align: "center" as const,
-  fill: "surface-1" as const,
-  border: "border-weak" as const,
-  borderWidth: 1,
-  hover: "surface-hover" as const,
-  cursor: "pointer" as const,
-});
-const ROW_TITLE = Object.freeze({
-  size: 13,
-  weight: "medium" as const,
-  color: "text-strong" as const,
-  truncate: true,
-});
-const ROW_ERR = Object.freeze({ size: 11, color: "status-danger" as const, truncate: true, role: "alert" as const });
-
 function renderTaskList(I18n: I18nService, view: View, target: SessionTarget, state: AcpState): UiNode {
   const tasks = state.allTasks(target.key);
   const loading = state.isLoading(target.key);
@@ -53,7 +30,7 @@ function renderTaskList(I18n: I18nService, view: View, target: SessionTarget, st
   const header = ui.col({ key: "acp-list-header", w: "full", shrink: false }, [
     ui.row({ w: "full", align: "center", justify: "between", px: 12, py: 8, gap: 8 }, [
       ui.row({ gap: 6, align: "center", minW: 0, shrink: true }, [
-        ui.text(I18n.T("panel.newTabEntry"), HEADER_TITLE),
+        ui.text(I18n.T("panel.newTabEntry"), { size: 13, weight: "semibold", color: "text-strong" }),
         tasks.length > 0 ? ui.badge({ text: String(tasks.length) }) : null,
       ]),
       ui.iconButton({
@@ -143,21 +120,51 @@ function renderTaskList(I18n: I18nService, view: View, target: SessionTarget, st
 
       const mainColChildren: UiNode[] = [
         ui.row({ w: "full", align: "center", justify: "between", gap: 8 }, [
-          ui.text(title, ROW_TITLE, { grow: 1, shrink: true, minW: 0, dir: "auto", help: title }),
+          ui.text(title, {
+            size: 13,
+            weight: "medium",
+            color: "text-strong",
+            truncate: true,
+            grow: 1,
+            shrink: true,
+            minW: 0,
+            dir: "auto",
+            help: title,
+          }),
           renderStatusBadge(taskItem.status, I18n),
         ]),
         ui.row({ w: "full", align: "center", gap: 5 }, metaItems),
       ];
 
       if (taskItem.status === "failed" && taskItem.error) {
-        mainColChildren.push(ui.text(taskItem.error, ROW_ERR, { dir: "auto", help: taskItem.error }));
+        mainColChildren.push(
+          ui.text(taskItem.error, {
+            size: 11,
+            color: "status-danger",
+            truncate: true,
+            role: "alert",
+            dir: "auto",
+            help: taskItem.error,
+          }),
+        );
       }
 
       listChildren.push(
         ui.frame(
-          ROW_CARD,
           {
             key: `acp-task-row-${taskItem.id}`,
+            direction: "row",
+            w: "full",
+            px: 10,
+            py: 9,
+            radius: 8,
+            gap: 8,
+            align: "center",
+            fill: "surface-1",
+            border: "border-weak",
+            borderWidth: 1,
+            hover: "surface-hover",
+            cursor: "pointer",
             role: "button",
             label: title,
             onPress: view.Handler(() => {

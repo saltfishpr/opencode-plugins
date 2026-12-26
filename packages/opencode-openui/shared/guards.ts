@@ -8,6 +8,10 @@ export function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly st
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
+export function isSafeKey(key: string): boolean {
+  return !(key in Object.prototype) && key !== "prototype";
+}
+
 export function isString(value: unknown, max: number = RENDER_LIMITS.textChars): value is string {
   return typeof value === "string" && value.length <= max;
 }

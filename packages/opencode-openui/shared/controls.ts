@@ -8,6 +8,7 @@ import {
   isOneOf,
   isOptionalString,
   isRecord,
+  isSafeKey,
   isString,
 } from "./guards";
 import { isInlineRun, type InlineRun } from "./inline";
@@ -24,6 +25,36 @@ export type ControlRules = {
   minLength?: number;
   maxLength?: number;
   pattern?: string;
+};
+
+export type TextControl =
+  | {
+      kind: "input";
+      bind: string;
+      inputType: "text" | "email" | "number" | "url";
+      value?: string;
+      placeholder?: string;
+    }
+  | { kind: "input"; inputType: "password"; placeholder?: string; bind?: never; value?: never }
+  | { kind: "textarea"; bind: string; value?: string; placeholder?: string; rows?: number }
+  | {
+      kind: "datePicker";
+      bind: string;
+      mode?: "single" | "range";
+      value?: string | { start: string; end: string };
+    };
+
+export type EditableTableControl = {
+  kind: "editableTable";
+  bind: string;
+  columns: {
+    key: string;
+    header: string;
+    type: "text" | "number" | "date" | "select" | "url";
+    width?: number;
+    options?: { value: string; label: string }[];
+  }[];
+  rows: EditableTableRow[];
 };
 
 export type ControlNode =
@@ -45,21 +76,7 @@ export type ControlNode =
       size?: "small" | "medium" | "large";
       options: { value: string; label: string }[];
     }
-  | {
-      kind: "input";
-      bind: string;
-      inputType: "text" | "email" | "number" | "url";
-      value?: string;
-      placeholder?: string;
-    }
-  | { kind: "input"; inputType: "password"; placeholder?: string; bind?: never; value?: never }
-  | { kind: "textarea"; bind: string; value?: string; placeholder?: string; rows?: number }
-  | {
-      kind: "datePicker";
-      bind: string;
-      mode?: "single" | "range";
-      value?: string | { start: string; end: string };
-    }
+  | TextControl
   | {
       kind: "checkboxGroup";
       bind: string;
@@ -93,18 +110,7 @@ export type ControlNode =
       value?: string | string[];
       items: { value: string; title: string; subtitle?: string; top?: InlineRun; disabled?: boolean }[];
     }
-  | {
-      kind: "editableTable";
-      bind: string;
-      columns: {
-        key: string;
-        header: string;
-        type: "text" | "number" | "date" | "select" | "url";
-        width?: number;
-        options?: { value: string; label: string }[];
-      }[];
-      rows: EditableTableRow[];
-    };
+  | EditableTableControl;
 
 export type FormField = {
   name: string;
@@ -142,9 +148,7 @@ function isControlShape(value: unknown): value is ControlNode {
     v === undefined ||
     (isRecord(v) &&
       Object.keys(v).length <= RENDER_LIMITS.optionsPerField &&
-      Object.keys(v).every(
-        (k) => k.length > 0 && k.length <= 256 && !(k in Object.prototype) && k !== "prototype" && isBoolean(v[k]),
-      ));
+      Object.keys(v).every((k) => k.length > 0 && k.length <= 256 && isSafeKey(k) && isBoolean(v[k])));
   switch (value.kind) {
     case "slider":
       return (

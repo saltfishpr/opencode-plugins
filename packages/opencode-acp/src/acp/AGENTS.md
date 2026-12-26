@@ -18,7 +18,7 @@
 7. **reducer 同步执行并按值判别 patch。** `session/update` 处理不能 await；因 SDK Zod `defaultOnError` 会生成 `{ key: undefined }`，所有 patch 字段按值判别（`!= null` / `!== undefined`）而非属性存在性判别（详见 `docs/protocol-semantics.md`）。
 8. **`configOptions` 优先于 `modes`。** `configOptions != null`（包括 `[]`）时走配置项路径，仅在为 `null`/缺失时回退旧 `modes`；`mode` / `model` / `thought_level` 查找规则见 `docs/protocol-semantics.md`。
 9. **回放隔离与顺序。** `loadSession` / `resumeSession` / `forkSession`（及新建子会话）在回放期置 `replaying = true` 抑制逐条事件，完成时先应用响应与缓冲的 config/mode 更新、级联结束子会话再原子交付；失败时清除 `replaying` 并丢弃未完成回放状态（详见 `docs/timeline-and-replay.md`）。
-10. **子会话只读。** 子会话拒绝 `prompt` / `close` / `delete` / `setMode` / `setModel` / `setThoughtLevel` / `setConfigOption` / `session/options` / `setTitle`；仅允许只读 `status`。
+10. **子会话只读。** 子会话拒绝 `prompt` / `close` / `delete` / `setMode` / `setModel` / `setThoughtLevel` / `setConfigOption` / `session/options` / `setTitle`；仅允许只读 `status`，以及在子会话能力声明支持时的 `cancel`。
 11. **乐观用户消息状态机。** `prompt()` 追加乐观 `user_message` 并由 `pendingUser` 独立承接回显，仅由回显、本轮回复类条目或 `endPrompt` 确认；立即失败且无回显/回复时移除该条目并发 `timeline-remove`（详见 `docs/timeline-and-replay.md`）。
 12. **错误保留协议信息。** 协议错误统一经 `mapRequestError`；实验性会话方法的 `-32002` 映射为 `AcpSessionNotFoundError`。
 13. **不记录敏感内容。** 日志只记录生命周期、方法名和错误，不输出 prompt 内容、文件内容、env 或 token。

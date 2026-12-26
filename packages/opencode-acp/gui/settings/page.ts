@@ -7,28 +7,14 @@ import {
   type ServerSettingsMutationResult,
 } from "@saltfishpr/opencode-shared-gui";
 
-import type { AgentInput, AgentView, MutationResult, SettingsView } from "../../src/rpc";
+import type { AgentView, MutationResult, SettingsView } from "../../src/rpc";
+import { LOG_LEVELS, PRESETS, type AgentPreset, type LogLevel } from "../../src/shared";
 import { callAcpRpc, type RpcCallResult } from "../rpc-client";
 import { registerAgentDialog } from "./agent-dialog";
 import { createAgentProbes } from "./agent-probe";
 import { renderAgentRow } from "./agent-row";
 
-type LogLevel = SettingsView["logLevel"];
 type LoadError = "unavailable" | "updatePlugin" | "loadFailed";
-
-const LOG_LEVELS = ["silent", "error", "warn", "info", "debug"] as const satisfies readonly LogLevel[];
-
-const PRESETS: readonly AgentInput[] = [
-  { id: "agy", name: "Antigravity", command: "agy", args: ["acp", "--process-per-session"], env: {} },
-];
-
-const SECTION_TITLE = Object.freeze({
-  size: 13,
-  weight: "medium" as const,
-  lineHeight: 16,
-  color: "text-chrome" as const,
-  noWrap: true,
-});
 
 export function registerSettingsPage(ctx: WindowContext, selection: ServerSelection): void {
   const I18n = ctx.GetService("I18n");
@@ -128,7 +114,7 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
     return result.ok ? result.value : { status: "saveFailed" };
   });
 
-  function openAgentForm(serverKey: string, revision: number, initial?: AgentInput | AgentView): void {
+  function openAgentForm(serverKey: string, revision: number, initial?: AgentPreset | AgentView): void {
     if (!isCurrentReadyServer(serverKey) || isBusy(serverKey)) return;
     agentDialog.open(serverKey, revision, initial);
   }
@@ -371,7 +357,13 @@ export function registerSettingsPage(ctx: WindowContext, selection: ServerSelect
             ui.col({ key: "acp-agents-section", w: "full", gap: 16 }, [
               ui.col({ key: "acp-agents-card-group", w: "full", gap: 8 }, [
                 ui.row({ w: "full", align: "center", justify: "between", gap: 12 }, [
-                  ui.text(I18n.T("agents"), SECTION_TITLE),
+                  ui.text(I18n.T("agents"), {
+                    size: 13,
+                    weight: "medium",
+                    lineHeight: 16,
+                    color: "text-chrome",
+                    noWrap: true,
+                  }),
                   ui.row({ gap: 8, align: "center" }, headingActions),
                 ]),
                 ui.settingsList({ key: "acp-agents-list", catalog: true, w: "full" }, listRows),

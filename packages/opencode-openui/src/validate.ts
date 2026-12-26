@@ -3,6 +3,7 @@ import type { ASTNode } from "@openuidev/lang-core";
 import { isAction, isActionData } from "../shared/actions";
 import { isControlRules } from "../shared/control-rules";
 import type { EvaluateFailure } from "../shared/display";
+import { isSafeKey } from "../shared/guards";
 import { fieldBinding, isBindingName, isValidInputs, utf8Length, type OpenUIInputs } from "../shared/inputs";
 import { EVALUATION_LIMITS, PROTOCOL_LIMITS, RENDER_LIMITS } from "../shared/limits";
 import { isWebUrl } from "../shared/url";
@@ -24,7 +25,6 @@ import {
   pureCall,
   record,
   ref,
-  safeKey,
   scalar,
   stepSlot,
   str,
@@ -45,8 +45,7 @@ const reserved = new Set([
   "ToAssistant",
   ...builtins,
 ]);
-const safeName = (name: string) =>
-  !(name in Object.prototype) && name !== "prototype" && !reserved.has(name) && !Object.hasOwn(definitions, name);
+const safeName = (name: string) => isSafeKey(name) && !reserved.has(name) && !Object.hasOwn(definitions, name);
 const identifier = /^[a-zA-Z_][a-zA-Z_0-9]*$/;
 const controls = new Set(
   "Input TextArea Slider Select DatePicker RadioGroup SwitchGroup CheckBoxGroup OptionCards Chips EditableTable".split(
@@ -207,13 +206,7 @@ export function validateProgram(statements: Declaration[], inputs: OpenUIInputs)
     if (reachable && place.slot !== "control")
       fail("unsupported_binding", "Place the control in FormControl inside Form");
     const fieldName = constantString(args.name);
-    if (
-      !fieldName.length ||
-      fieldName.length > 256 ||
-      fieldName in Object.prototype ||
-      fieldName === "prototype" ||
-      /[\ud800-\udfff]/u.test(fieldName)
-    )
+    if (!fieldName.length || fieldName.length > 256 || !isSafeKey(fieldName) || /[\ud800-\udfff]/u.test(fieldName))
       fail("unsupported_binding", "Invalid field name");
     const site = fieldBinding(place.form ?? "", fieldName);
     const value = args.value;
@@ -318,7 +311,7 @@ export function validateProgram(statements: Declaration[], inputs: OpenUIInputs)
         if (node.entries.length > 128) fail("limit", "Too many object keys");
         const result: Record<string, unknown> = Object.create(null);
         for (const [key, v] of node.entries) {
-          if (!safeKey(key)) fail("unsupported_expression", "Reserved object key");
+          if (!isSafeKey(key)) fail("unsupported_expression", "Reserved object key");
           if ((key === "k" || key === "steps") && !["Str", "Num", "Null", "Bool", "Arr"].includes(constant(v)?.k ?? ""))
             fail("unsupported_expression", "Reserved SDK markers cannot be computed");
           if (Object.hasOwn(result, key)) fail("invalid_argument", `Duplicate object key: ${key}`);
@@ -347,7 +340,10 @@ export function validateProgram(statements: Declaration[], inputs: OpenUIInputs)
       case "Index": {
         const obj = child(node.obj);
         const index = node.k === "Member" ? node.field : child(node.index);
-        if (typeof index === "string" && (!safeKey(index) || (node.k === "Index" && constant(node.index)?.k !== "Str")))
+        if (
+          typeof index === "string" &&
+          (!isSafeKey(index) || (node.k === "Index" && constant(node.index)?.k !== "Str"))
+        )
           fail("unsupported_expression", "Object keys must be safe constants");
         if (
           index !== unknownItem &&
@@ -458,7 +454,7 @@ export function validateProgram(statements: Declaration[], inputs: OpenUIInputs)
           if (pathCall) {
             const path = constantString(args[1]);
             const parts = path === "" ? [] : path.split(".");
-            if (parts.length > 8 || parts.some((p) => !identifier.test(p) || !safeKey(p)))
+            if (parts.length > 8 || parts.some((p) => !identifier.test(p) || !isSafeKey(p)))
               fail("unsupported_expression", "Unsafe field path");
             values.push(child(args[1], str));
             if (Array.isArray(values[0]))

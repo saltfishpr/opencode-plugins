@@ -486,30 +486,19 @@ function isInsideBrowserExports(
   });
 }
 
-function hasEffectiveAllowRule(
+function effectiveRuleEffect(
   rules: readonly PermissionRule[] | undefined,
   action: string,
   resource: string,
-): boolean {
-  if (!rules || rules.length === 0) return false;
+): PermissionRule["effect"] | undefined {
+  if (!rules || rules.length === 0) return undefined;
   let effect: PermissionRule["effect"] | undefined;
   for (const rule of rules) {
     if (rule.action === action && rule.resource === resource) {
       effect = rule.effect;
     }
   }
-  return effect === "allow";
-}
-
-function hasExplicitDenyRule(rules: readonly PermissionRule[] | undefined, action: string, resource: string): boolean {
-  if (!rules || rules.length === 0) return false;
-  let effect: PermissionRule["effect"] | undefined;
-  for (const rule of rules) {
-    if (rule.action === action && rule.resource === resource) {
-      effect = rule.effect;
-    }
-  }
-  return effect === "deny";
+  return effect;
 }
 
 function rulesEqual(a: readonly PermissionRule[], b: readonly PermissionRule[]): boolean {
@@ -523,16 +512,7 @@ function rulesEqual(a: readonly PermissionRule[], b: readonly PermissionRule[]):
 function applyDesiredRules(current: readonly PermissionRule[], desired: readonly PermissionRule[]): PermissionRule[] {
   const next: PermissionRule[] = [...current];
   for (const rule of desired) {
-    const lastMatching = (() => {
-      for (let i = next.length - 1; i >= 0; i -= 1) {
-        const candidate = next[i]!;
-        if (candidate.action === rule.action && candidate.resource === rule.resource) {
-          return candidate;
-        }
-      }
-      return undefined;
-    })();
-    if (lastMatching !== undefined && lastMatching.effect === rule.effect) {
+    if (effectiveRuleEffect(next, rule.action, rule.resource) === rule.effect) {
       continue;
     }
     next.push(rule);
@@ -685,7 +665,7 @@ export class BrowserService implements BrowserMcpService {
   }
 
   async isRootBrowserAttached(ctx: Plugin.Context, rootSession: SessionInfo): Promise<boolean> {
-    if (!hasEffectiveAllowRule(rootSession.permissions, "browser", "*")) {
+    if (effectiveRuleEffect(rootSession.permissions, "browser", "*") !== "allow") {
       return false;
     }
     const loc = this.locations.get(ctx);
@@ -726,7 +706,7 @@ export class BrowserService implements BrowserMcpService {
     const current: readonly PermissionRule[] = session.permissions ?? [];
     const desired: PermissionRule[] = [];
 
-    if (attached && !hasExplicitDenyRule(current, "browser", "*")) {
+    if (attached && effectiveRuleEffect(current, "browser", "*") !== "deny") {
       desired.push(
         { action: "browser", resource: "*", effect: "allow" },
         { action: "skill", resource: "browser", effect: "allow" },
@@ -777,7 +757,8 @@ export class BrowserService implements BrowserMcpService {
     if (loc === undefined) return;
     if (event.source?.type !== "tool") return;
     if (event.effect === "deny") return;
-    if (event.action !== "edit" && event.action !== "external_directory") return;
+    const action = event.action;
+    if (action !== "edit" && action !== "external_directory") return;
 
     const inflight = loc.inFlightExports.get(event.source.id);
     if (inflight === undefined) return;
@@ -785,7 +766,7 @@ export class BrowserService implements BrowserMcpService {
     if (event.resources.length === 0) return;
 
     const allInsideExportRoot = event.resources.every((resource) =>
-      isInsideBrowserExports(resource, inflight.expectedHash, event.action as "edit" | "external_directory"),
+      isInsideBrowserExports(resource, inflight.expectedHash, action),
     );
     if (allInsideExportRoot) {
       event.effect = "allow";
@@ -1063,14 +1044,13 @@ export class BrowserService implements BrowserMcpService {
         if (isRecord(tab) && typeof tab.id === "string") liveTabIds.add(tab.id);
       }
       const removed = await this.store.reconcileWithLiveTabs(loc.ctx, caller.rootSessionID, liveTabIds);
-      if (removed.length > 0) {
-        if (
-          loc.activeTraceOwner !== undefined &&
-          loc.activeTraceOwner.rootSessionID === caller.rootSessionID &&
-          removed.some((r) => r.tabID === loc.activeTraceOwner?.tabID)
-        ) {
-          loc.activeTraceOwner = undefined;
-        }
+      if (
+        removed.length > 0 &&
+        loc.activeTraceOwner !== undefined &&
+        loc.activeTraceOwner.rootSessionID === caller.rootSessionID &&
+        removed.some((r) => r.tabID === loc.activeTraceOwner?.tabID)
+      ) {
+        loc.activeTraceOwner = undefined;
       }
       return this.filterBrowserState(loc, caller, result);
     }

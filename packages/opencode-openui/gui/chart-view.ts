@@ -1,6 +1,6 @@
 import ui from "@opencode/ui";
 
-import type { ChartSpec } from "../shared/chart";
+import type { BarChartSpec, ChartSpec } from "../shared/chart";
 import type { Tone } from "../shared/inline";
 import { RENDER_LIMITS } from "../shared/limits";
 import { toneColor } from "./card-parts";
@@ -178,7 +178,6 @@ export function chartView(chart: ChartSpec, key: string, ctx?: ChartContext): Ui
 }
 
 type XY = [number, number];
-type Bars = Extract<ChartSpec, { type: "bar" | "horizontalBar" }>;
 
 const palette = [
   "avatar-blue",
@@ -344,7 +343,7 @@ function plot(chart: ChartSpec, key: string, message: (name: Message) => string)
   ]);
 }
 
-function bars(chart: Bars, magnitude: number, height: number): CanvasOp[] {
+function bars(chart: BarChartSpec, magnitude: number, height: number): CanvasOp[] {
   const horizontal = chart.type === "horizontalBar";
   const groups = new Map(Object.entries(chart.type === "bar" ? (chart.stackGroups ?? {}) : {}));
   const slots = new Map<string | number, number[]>();

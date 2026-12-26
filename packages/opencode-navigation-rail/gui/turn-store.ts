@@ -1,10 +1,4 @@
-import {
-  buildRailTurns,
-  createRailTurnMessagesBuilder,
-  mergeRailTurns,
-  parseHistoryPage,
-  type RailTurns,
-} from "./turns";
+import { buildRailTurns, createHistoryTurnsBuilder, mergeRailTurns, parseHistoryPage, type RailTurns } from "./turns";
 
 const HISTORY_PAGE_LIMIT = 200;
 // Safety bound for unusually long sessions: 200 pages * 200 messages = 40,000 messages.
@@ -15,26 +9,26 @@ export type TurnStoreSnapshot =
   { readonly status: "loading" } | { readonly status: "ready"; readonly turns: RailTurns; readonly version: number };
 
 export interface TurnStore {
-  /** 可见会话在 render 中调用：同 key 复用/返回；新会话取消旧任务并开始加载。 */
+  /** Called during render for a visible session: reuses matching key or cancels prior work and starts loading. */
   sync(sessionId: string, server?: string): TurnStoreSnapshot;
-  /** 离开会话（sessionId 为空/Home）时调用：取消在途任务并重置为 idle，避免返回后使用过期历史或触发幽灵重试。 */
+  /** Called when leaving a session (empty sessionId / Home): cancels in-flight work and resets to idle. */
   leave(): void;
-  /** 无副作用读取当前会话已就绪的 RailTurns（供键盘 step/edge 导航使用）。 */
+  /** Reads ready turns for the current session without starting a load (used by keyboard navigation). */
   current(sessionId: string): RailTurns | undefined;
   dispose(): void;
 }
 
+interface HistorySessionTarget {
+  readonly key: string;
+  readonly sessionId: string;
+  readonly server?: string;
+}
+
+type SettledHistoryState = HistorySessionTarget &
+  ({ readonly status: "ready"; readonly turns: RailTurns } | { readonly status: "error" });
+
 type HistoryState =
-  | { readonly status: "idle" }
-  | { readonly status: "loading"; readonly key: string; readonly sessionId: string; readonly server?: string }
-  | {
-      readonly status: "ready";
-      readonly key: string;
-      readonly sessionId: string;
-      readonly server?: string;
-      readonly turns: RailTurns;
-    }
-  | { readonly status: "error"; readonly key: string; readonly sessionId: string; readonly server?: string };
+  { readonly status: "idle" } | (HistorySessionTarget & { readonly status: "loading" }) | SettledHistoryState;
 
 function makeSessionKey(sessionId: string, server?: string): string {
   return `${server ?? ""}\0${sessionId}`;
@@ -94,7 +88,7 @@ export function createTurnStore(ctx: WindowContext, onChange: () => void): TurnS
     currentSeq: number,
   ): Promise<void> {
     try {
-      const builder = createRailTurnMessagesBuilder();
+      const builder = createHistoryTurnsBuilder();
       const encodedSession = Server.EncodeUri(sessionId);
       const seenCursors = new Set<string>();
       const requestOptions: ServerRequestOptions = server
@@ -150,7 +144,7 @@ export function createTurnStore(ctx: WindowContext, onChange: () => void): TurnS
     });
   }
 
-  function buildMerged(current: Extract<HistoryState, { status: "ready" | "error" }>): RailTurns {
+  function buildMerged(current: SettledHistoryState): RailTurns {
     const live = buildRailTurns(Timeline.Turns(current.sessionId));
     const next = current.status === "ready" ? mergeRailTurns(current.turns, live) : live;
     mergedCache = next;

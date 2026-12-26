@@ -1,5 +1,5 @@
 import type { ControlNode, ControlRules } from "./controls";
-import { isFiniteNumber, isInteger, isRecord } from "./guards";
+import { isFiniteNumber, isInteger, isRecord, isSafeKey } from "./guards";
 import { RENDER_LIMITS } from "./limits";
 import { isWebUrl } from "./url";
 
@@ -133,10 +133,7 @@ export function validControlConfig(c: ControlNode): boolean {
       return unique(c.items.map((i) => i.value));
     case "checkboxGroup":
     case "switchGroup":
-      return (
-        unique(c.items.map((i) => i.name)) &&
-        c.items.every((i) => i.name && !(i.name in Object.prototype) && i.name !== "prototype")
-      );
+      return unique(c.items.map((i) => i.name)) && c.items.every((i) => i.name && isSafeKey(i.name));
     case "editableTable":
       return (
         unique(c.columns.map((col) => col.key)) &&

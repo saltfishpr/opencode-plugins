@@ -1,6 +1,11 @@
-import type { SessionConfigOption, SessionConfigSelectGroup, SessionModeState } from "@agentclientprotocol/sdk";
+import type {
+  SessionConfigOption,
+  SessionConfigSelectGroup,
+  SessionConfigSelectOption,
+  SessionModeState,
+} from "@agentclientprotocol/sdk";
 
-import type { ConfigOption, ConfigSelectGroup, ConfigSelectOption } from "../types/public.js";
+import type { ConfigOption, ConfigSelectGroup, ConfigSelectOption, SelectConfigOption } from "../types/public.js";
 
 function textOrNull(value: string | null | undefined): string | null {
   return value ?? null;
@@ -66,9 +71,7 @@ export function normalizeConfigOptions(options: readonly SessionConfigOption[] |
       category: option.category ?? null,
       type: "select",
       currentValue: option.currentValue,
-      options: (option.options as import("@agentclientprotocol/sdk").SessionConfigSelectOption[]).map((entry) =>
-        normalizeSelectOption(entry, null),
-      ),
+      options: (option.options as SessionConfigSelectOption[]).map((entry) => normalizeSelectOption(entry, null)),
       groups: null,
     });
   }
@@ -76,31 +79,19 @@ export function normalizeConfigOptions(options: readonly SessionConfigOption[] |
   return normalized;
 }
 
-export function findConfigOption(options: readonly ConfigOption[], configId: string): ConfigOption | undefined {
-  return options.find((option) => option.id === configId);
-}
-
-export function findConfigOptionByCategory(
-  options: readonly ConfigOption[],
-  category: string,
-): ConfigOption | undefined {
-  return options.find((option) => option.category === category);
-}
-
 export function findSelectOptionByCategory(
   options: readonly ConfigOption[],
   category: string,
-): Extract<ConfigOption, { type: "select" }> | undefined {
+): SelectConfigOption | undefined {
   const byCategory = options.find(
-    (option): option is Extract<ConfigOption, { type: "select" }> =>
-      option.type === "select" && option.category === category,
+    (option): option is SelectConfigOption => option.type === "select" && option.category === category,
   );
   if (byCategory) {
     return byCategory;
   }
   // 兼容省略 category 仅以标准语义名作为 id 的 Agent，绝不覆盖显式声明了其他 category 的选项。
   return options.find(
-    (option): option is Extract<ConfigOption, { type: "select" }> =>
+    (option): option is SelectConfigOption =>
       option.type === "select" && option.category === null && option.id === category,
   );
 }

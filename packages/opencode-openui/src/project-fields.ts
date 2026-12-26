@@ -153,7 +153,7 @@ function declaredControl({ typeName, props: p }: ElementNode, bind: string): unk
   }
 }
 
-export function field(value: unknown, store: Store, formName: string, inputs: OpenUIInputs): FormField {
+export function projectField(value: unknown, store: Store, formName: string, inputs: OpenUIInputs): FormField {
   const wrapper = element(value);
   const el = wrapper.typeName === "FormControl" ? element(wrapper.props.input) : wrapper;
   const p = el.props;

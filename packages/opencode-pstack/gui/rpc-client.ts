@@ -2,7 +2,7 @@ import type { Rpc } from "@opencode/plugin/rpc";
 
 import type { PstackRpc } from "../src/rpc";
 
-export const PSTACK_RPC_ID: (typeof PstackRpc)["id"] = "opencode-pstack";
+const PSTACK_RPC_ID: (typeof PstackRpc)["id"] = "opencode-pstack";
 
 type PstackMethods = (typeof PstackRpc)["methods"];
 export type PstackMethod = keyof PstackMethods;

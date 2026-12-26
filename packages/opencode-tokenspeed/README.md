@@ -25,7 +25,7 @@ opencode plugin add @saltfishpr/opencode-tokenspeed@latest
 安装后自动生效，无需额外配置：
 
 1. 在 TUI 或 OpenCode Desktop 中向任意模型发送消息。
-2. Agent 处理该会话期间，TUI 的 prompt footer 状态区会显示 `TTFT 1.2s ↯ 42 tok/s`；Desktop 会话标题栏最左侧直接显示速度，紧凑模式下只显示图标，悬停可查看 TTFT 与速度。
+2. Agent 处理该会话期间，TUI 的 prompt footer 状态区会显示 `TTFT 1.2s ↯ 42 tok/s`；Desktop 会话标题栏会直接显示速度，紧凑模式下只显示图标，悬停可查看 TTFT 与速度。
 3. 当前会话没有可用测量数据时显示 `↯ - tok/s`（Desktop 为 `- tok/s`）；会话回到 idle 后指示器自动隐藏。
 
 ## 数据与隐私

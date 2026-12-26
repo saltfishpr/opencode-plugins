@@ -10,7 +10,7 @@
 
 ## 宿主约束与前置事实
 
-下表按仓库锁定的 `@opencode/plugin` **2.6.6** 接口和插件实际调用核对。包内 `README.md` 声明核心 Server 能力最低支持 OpenCode 2.5.0；该最低版本不是这里的接口核对基线。根 `AGENTS.md` 规定 Desktop 最低支持 2.6.6。
+下表按仓库锁定的 `@opencode/plugin` **2.6.6** 接口和插件实际调用核对。包内 `README.md` 声明核心 Server 能力最低支持 OpenCode 2.5.0；该最低版本不是这里的接口核对基线。Desktop 设置页按 `gui/plugin.toml` 声明的 `contract = "1.22"` 实现，并与上述 2.6.6 宿主接口一并核对。
 
 | 主题                | OpenCode 2.6.6 接口与约束                                                                                                                | 对设计的影响                                                                                                                                                         |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -42,14 +42,14 @@ flowchart LR
 
 ### 模块职责
 
-| 模块                                                 | 职责                                                                             |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `src/index.ts`、`src/location.ts`                    | 管理 Server 与 Location 各自的生命周期，注册扩展，按需注入运行时提示词。         |
-| `src/catalog.ts`、`pstack/`                          | 从随包资源构造 Skill 和 Agent 目录，提供适配文档的位置与上游版本。               |
-| `src/config.ts`、`src/server.ts`                     | 定义角色模型规格和预算规则，解析有效配置，串行持久化并通知各 Location。          |
-| `src/tools.ts`、`src/delegate.ts`、`src/sessions.ts` | 分别负责工具入参契约、委派执行与回报、会话记录的范围检查和分页。                 |
-| `src/rpc.ts`、`gui/rpc-client.ts`                    | 定义 `PstackRpc` 的输入输出，在 Desktop 侧区分传输失败和 Server 返回的业务结果。 |
-| `gui/init.ts`、`gui/settings.ts`、`gui/state.ts`     | 在 Desktop 窗口注册设置页，按服务器分隔表单草稿，通过 RPC 读取或提交配置。       |
+| 模块                                                                    | 职责                                                                                         |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `src/index.ts`、`src/location.ts`                                       | 管理 Server 与 Location 各自的生命周期，注册扩展，按需注入运行时提示词。                     |
+| `src/catalog.ts`、`pstack/`                                             | 从随包资源构造 Skill 和 Agent 目录，提供适配文档的位置与上游版本。                           |
+| `src/config.ts`、`src/server.ts`                                        | 定义角色模型规格和预算规则，解析有效配置，串行持久化并通知各 Location。                      |
+| `src/tools.ts`、`src/delegate.ts`、`src/sessions.ts`                    | 分别负责工具入参契约、委派执行与回报、会话记录的范围检查和分页。                             |
+| `src/rpc.ts`、`gui/rpc-client.ts`                                       | 定义 `PstackRpc` 的输入输出，在 Desktop 侧区分传输失败和 Server 返回的业务结果。             |
+| `gui/init.ts`、`gui/settings.ts`、`gui/model-picker.ts`、`gui/state.ts` | 在 Desktop 窗口注册设置页与可搜索模型选择器，按服务器分隔表单草稿，通过 RPC 读取或提交配置。 |
 
 ### 跨包协作边界
 
@@ -117,7 +117,7 @@ sequenceDiagram
 
 普通会话在调用 pstack 工具或加载 pstack Skill 后写入 `pstack-runtime` entry，触发点是 `tool.hook("execute.after")`。用户消息附带 pstack Skill 时，`session.hook("prompt")` 也会写入该 entry。工作流命令会把对应 Skill 附加到 prompt。这类命令同样通过 `prompt` hook 激活。
 
-pstack 为所有已激活 pstack 的会话写入独立的 `pstack-models` entry，用它同步动态角色表和不可用模型告警。触发点包括会话激活、切换到 pstack Agent、每次 `prompt` 边界，以及 `pstack_config` 写入完成后的当前会话。
+pstack 为所有已激活 pstack 的会话写入独立的 `pstack-models` entry，用它同步动态角色表和不可用模型告警。触发点包括会话激活、切换到 pstack Agent、每次 `prompt` 边界，以及 `pstack_config` 写入完成后的当前会话。为避免模型列表抖动破坏 prompt cache，模型查询失败或已激活会话遇到空模型列表时跳过覆盖；角色表未变、仅不可用模型告警变化时，需连续两次观测到相同内容才写回。收到 `session.deleted` 时清理会话缓存并递增会话 epoch，防止在途异步写入回填已删除会话。
 
 `context` hook 只做只读检测。发现历史或系统引用过 pstack 但缺少 entry 时，hook 异步补写 entry，不修改当前请求的 `event`。
 

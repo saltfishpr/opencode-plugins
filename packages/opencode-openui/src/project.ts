@@ -11,9 +11,9 @@ import { isCardDocument } from "../shared/display-guard";
 import { isRecord } from "../shared/guards";
 import type { OpenUIInputs } from "../shared/inputs";
 import { PROTOCOL_LIMITS, RENDER_LIMITS } from "../shared/limits";
-import { projectAction, selectedItem } from "./project-actions";
-import { chart } from "./project-chart";
-import { field } from "./project-fields";
+import { projectAction, projectSelectedItem } from "./project-actions";
+import { projectChart } from "./project-chart";
+import { projectField } from "./project-fields";
 import {
   array,
   choice,
@@ -182,12 +182,12 @@ export function project(
       case "PieChart":
       case "RadialChart":
       case "SingleStackedBarChart":
-        return { kind: "chart", chart: chart(el) };
+        return { kind: "chart", chart: projectChart(el) };
       case "Form":
         return {
           kind: "form",
           name: text(p.name),
-          fields: array(p.fields ?? []).map((f) => field(f, store, text(p.name), inputs)),
+          fields: array(p.fields ?? []).map((f) => projectField(f, store, text(p.name), inputs)),
           actions: [node(p.buttons)],
         };
       case "Buttons":
@@ -315,7 +315,8 @@ export function project(
         const cards = array(p.items).map((item, index) => {
           const el = element(item, itemName);
           const card = node(el);
-          if (action && card.kind === "card") card.selectedItem = needsItemData ? selectedItem(el, index) : { index };
+          if (action && card.kind === "card")
+            card.selectedItem = needsItemData ? projectSelectedItem(el, index) : { index };
           return card;
         });
         let gap;

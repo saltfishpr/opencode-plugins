@@ -3,10 +3,10 @@ import { callAcpRpc } from "../rpc-client";
 
 const MAX_CONCURRENT_PROBES = 3;
 
+export type AgentProbeOkState = Extract<ProbeAgentResult, { status: "ok" }>;
+
 export type AgentProbeUiState =
-  | { readonly status: "probing" }
-  | Extract<ProbeAgentResult, { status: "ok" }>
-  | { readonly status: "error"; readonly error: string };
+  { readonly status: "probing" } | AgentProbeOkState | { readonly status: "error"; readonly error: string };
 
 interface ProbeEntry {
   readonly state: AgentProbeUiState;

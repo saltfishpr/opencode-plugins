@@ -36,7 +36,7 @@ export class UnknownBrowserMcpToolError extends Error {
   }
 }
 
-export function formatServerInstructions(skillContent?: string): string {
+function formatServerInstructions(skillContent?: string): string {
   const body = skillContent?.trim();
   if (!body) return SERVER_INSTRUCTIONS;
 

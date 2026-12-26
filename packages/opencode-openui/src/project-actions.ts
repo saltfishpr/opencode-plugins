@@ -57,7 +57,7 @@ function caption(part: unknown): string | undefined {
   );
 }
 
-export function selectedItem({ typeName, props: p }: ElementNode, index: number): SelectedItem {
+export function projectSelectedItem({ typeName, props: p }: ElementNode, index: number): SelectedItem {
   const data: SelectedItem = { index };
   if (typeof p.id === "string") data.id = p.id;
   switch (typeName) {

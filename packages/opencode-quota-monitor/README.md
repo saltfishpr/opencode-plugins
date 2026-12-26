@@ -1,6 +1,6 @@
 # OpenCode Quota Monitor
 
-在 OpenCode Desktop 的 Performance Meter 右侧实时显示当前选中 provider 的订阅剩余额度或账户余额（订阅显示进度环与剩余比例如 `5h 82%`，余额显示钱包图标与币种金额）。
+在 OpenCode Desktop 的会话标题栏实时显示当前选中 provider 的订阅剩余额度或账户余额（订阅显示进度环与剩余比例如 `5h 82%`，余额显示卡片图标与币种金额）。
 
 ## 特性
 
@@ -24,13 +24,13 @@ opencode plugin add @saltfishpr/opencode-quota-monitor@latest
 
 安装并连接到受支持的 provider 后自动生效：
 
-| Provider       | 支持的登录方式                       | 显示内容                     |
-| -------------- | ------------------------------------ | ---------------------------- |
-| OpenAI         | 旧版 Codex OAuth                     | 订阅剩余额度                 |
-| Anthropic      | OAuth（现有连接需有 usage 接口权限） | 订阅剩余额度                 |
-| GitHub Copilot | OpenCode 现有连接（不含 Enterprise） | 订阅剩余额度                 |
-| OpenCode Go    | OpenCode Console 账号 OAuth          | 订阅额度（不含 Extra Usage） |
-| DeepSeek       | API key                              | 账户余额（CNY / USD）        |
+| Provider       | 支持的登录方式                            | 显示内容                     |
+| -------------- | ----------------------------------------- | ---------------------------- |
+| OpenAI         | 旧版 Codex OAuth                          | 订阅剩余额度                 |
+| Anthropic      | OAuth（现有连接需有 usage 接口权限）      | 订阅剩余额度                 |
+| GitHub Copilot | OpenCode 现有连接（不含 Enterprise）      | 订阅剩余额度                 |
+| OpenCode Go    | OpenCode Console 账号（OAuth 或 API key） | 订阅额度（不含 Extra Usage） |
+| DeepSeek       | API key                                   | 账户余额（CNY / USD）        |
 
 交互方式：
 
@@ -55,7 +55,7 @@ opencode plugin add @saltfishpr/opencode-quota-monitor@latest
 | 看不到额度或余额组件         | 确认当前 provider 和登录方式在支持列表中（如 OpenAI 新版 token-sharing、普通 API key 暂不支持）；远端会话确认目标服务器已安装插件并连接账号 |
 | 悬停提示「读取失败」或需重试 | 检查 OpenCode Server 所在环境的网络连通性与当前账号授权状态，点击组件按钮立即重试                                                           |
 
-调试方法：查看 OpenCode Server 日志中 `opencode-quota-monitor` 的错误信息。
+调试方法：悬停组件可查看当前失败原因；也可查看 OpenCode Server 日志中的相关错误。
 
 ## License
 

@@ -3,24 +3,6 @@ import ui from "@opencode/ui";
 import type { AcpState } from "../store/acp-state";
 import { formatTaskElapsed, formatTaskStatus, formatTaskTitle } from "./format";
 
-const ROW_STYLE = Object.freeze({
-  w: "full" as const,
-  px: 8,
-  py: 6,
-  radius: 6,
-  gap: 8,
-  align: "center" as const,
-  hover: "surface-hover" as const,
-  cursor: "pointer" as const,
-});
-const TITLE_STYLE = Object.freeze({
-  size: 13,
-  weight: "medium" as const,
-  color: "text-strong" as const,
-  truncate: true,
-});
-const TIME_STYLE = Object.freeze({ size: 11, mono: true, tabular: true, color: "text-muted" as const, noWrap: true });
-
 export function registerComposerPill(ctx: WindowContext, state: AcpState): void {
   const I18n = ctx.GetService("I18n");
   const Popover = ctx.GetService("Popover");
@@ -68,9 +50,16 @@ export function registerComposerPill(ctx: WindowContext, state: AcpState): void 
           const isWaiting = taskItem.status === "waiting_permission";
 
           return ui.row(
-            ROW_STYLE,
             {
               key: `acp-pill-row-${taskItem.id}`,
+              w: "full",
+              px: 8,
+              py: 6,
+              radius: 6,
+              gap: 8,
+              align: "center",
+              hover: "surface-hover",
+              cursor: "pointer",
               role: "button",
               label: title,
               opacity: stopping ? 0.6 : 1,
@@ -81,7 +70,14 @@ export function registerComposerPill(ctx: WindowContext, state: AcpState): void 
             },
             [
               ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
-                ui.text(title, TITLE_STYLE, { dir: "auto", help: title }),
+                ui.text(title, {
+                  size: 13,
+                  weight: "medium",
+                  color: "text-strong",
+                  truncate: true,
+                  dir: "auto",
+                  help: title,
+                }),
                 isWaiting
                   ? ui.text(formatTaskStatus(taskItem.status, I18n), {
                       size: 11,
@@ -91,7 +87,12 @@ export function registerComposerPill(ctx: WindowContext, state: AcpState): void 
                   : null,
               ]),
               ui.row({ gap: 4, align: "center", shrink: false }, [
-                ui.text(formatTaskElapsed(taskItem.startedAt ?? taskItem.createdAt, now, I18n), TIME_STYLE, {
+                ui.text(formatTaskElapsed(taskItem.startedAt ?? taskItem.createdAt, now, I18n), {
+                  size: 11,
+                  mono: true,
+                  tabular: true,
+                  color: "text-muted",
+                  noWrap: true,
                   dir: "ltr",
                 }),
                 ui.iconButton({

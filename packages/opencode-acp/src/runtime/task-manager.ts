@@ -93,7 +93,7 @@ interface PendingSteer {
   prompts: string[];
   title?: string;
   model?: string;
-  thinking_level?: string;
+  thinkingLevel?: string;
   agentConfig: AgentConfig;
 }
 
@@ -421,7 +421,7 @@ export class TaskManager {
   private readonly runtimeTasks = new Map<string, RuntimeTask>();
   private readonly deletedSessions = new Set<string>();
   private readonly taskContextStates = new Map<string, TaskContextState>();
-  private readonly syncedSessions = new Set<string>();
+  private readonly cleanedLegacyInstructionSessions = new Set<string>();
   private readonly adapters: AgentAdapterRegistry;
   private events?: RpcEvents;
   private disposed = false;
@@ -452,10 +452,14 @@ export class TaskManager {
   }
 
   cleanupLegacyTaskInstructions(opencodeSessionId: string): void {
-    if (this.disposed || this.deletedSessions.has(opencodeSessionId) || this.syncedSessions.has(opencodeSessionId)) {
+    if (
+      this.disposed ||
+      this.deletedSessions.has(opencodeSessionId) ||
+      this.cleanedLegacyInstructionSessions.has(opencodeSessionId)
+    ) {
       return;
     }
-    this.syncedSessions.add(opencodeSessionId);
+    this.cleanedLegacyInstructionSessions.add(opencodeSessionId);
 
     void (async () => {
       const entries = await this.deps.ctx.session.instructions.entry.list({ sessionID: opencodeSessionId });
@@ -467,7 +471,7 @@ export class TaskManager {
       });
     })().catch((error: unknown) => {
       if (isSessionNotFoundError(error) || this.disposed || this.deletedSessions.has(opencodeSessionId)) return;
-      this.syncedSessions.delete(opencodeSessionId);
+      this.cleanedLegacyInstructionSessions.delete(opencodeSessionId);
       logWarn(
         "acp",
         `could not remove legacy "${ACP_TASKS_INSTRUCTION_KEY}" instructions for session "${opencodeSessionId}": ${formatError(error)}`,
@@ -728,14 +732,14 @@ export class TaskManager {
           currentTask.pendingSteer.prompts.push(prompt);
           if (trimmedTitle !== undefined) currentTask.pendingSteer.title = trimmedTitle;
           if (trimmedModel !== undefined) currentTask.pendingSteer.model = trimmedModel;
-          if (trimmedThinking !== undefined) currentTask.pendingSteer.thinking_level = trimmedThinking;
+          if (trimmedThinking !== undefined) currentTask.pendingSteer.thinkingLevel = trimmedThinking;
           currentTask.pendingSteer.agentConfig = agentConfig;
         } else {
           currentTask.pendingSteer = {
             prompts: [prompt],
             title: trimmedTitle,
             model: trimmedModel,
-            thinking_level: trimmedThinking,
+            thinkingLevel: trimmedThinking,
             agentConfig,
           };
         }
@@ -1025,7 +1029,7 @@ export class TaskManager {
     options?: { readonly onlyCurrentLocation?: boolean },
   ): Promise<void> {
     this.deletedSessions.add(opencodeSessionId);
-    this.syncedSessions.delete(opencodeSessionId);
+    this.cleanedLegacyInstructionSessions.delete(opencodeSessionId);
     this.taskContextStates.delete(opencodeSessionId);
     this.deps.permissionBridge.cancelAllForSession(opencodeSessionId);
 
@@ -1185,7 +1189,7 @@ export class TaskManager {
           // If steered during session startup before Turn 1 was sent, preserve the unsent initial prompt.
           const combinedPrompt = !promptDispatched ? `${currentInput.prompt}\n\n${steeredPrompt}` : steeredPrompt;
           const nextModel = steer.model ?? (!promptDispatched ? currentInput.model : undefined);
-          const nextThinking = steer.thinking_level ?? (!promptDispatched ? currentInput.thinking_level : undefined);
+          const nextThinking = steer.thinkingLevel ?? (!promptDispatched ? currentInput.thinking_level : undefined);
           currentAgentConfig = steer.agentConfig;
           currentInput = {
             agent: task.record.agentId,

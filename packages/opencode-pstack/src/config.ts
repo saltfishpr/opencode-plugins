@@ -145,10 +145,6 @@ export function isListRoleKey(key: string): key is ListRoleKey {
   return (LIST_ROLE_KEYS as readonly string[]).includes(key);
 }
 
-export function isRoleKey(key: string): key is RoleKey {
-  return isSingleRoleKey(key) || isListRoleKey(key);
-}
-
 export function targetEffortForRole(role: RoleKey, budget: Budget): EffortLevel {
   const baseIdx = EFFORT_LADDER.indexOf(ROLE_BASE_EFFORT[role]);
   const shifted = Math.min(EFFORT_LADDER.length - 1, baseIdx + BUDGET_STEP_OFFSET[budget]);
@@ -372,16 +368,6 @@ export function applyBudgetToRoles(
       retargetSpec(spec, "interrogate reviewers", budget, index),
     ),
   };
-}
-
-export function isModelSpecAvailable(spec: string, availableModels: readonly AvailableModel[]): boolean {
-  const parsed = parseModelSpec(spec);
-  if (parsed === null) return true;
-  if (parsed === undefined) return false;
-  const match = availableModels.find((m) => m.providerID === parsed.providerID && m.modelID === parsed.modelID);
-  if (match === undefined) return false;
-  if (parsed.variant !== undefined && !match.variants.includes(parsed.variant)) return false;
-  return true;
 }
 
 /** Returns deduplicated real model specs in `roles` that are not currently available on the server. */

@@ -1,6 +1,7 @@
 import ui from "@opencode/ui";
 import { renderServerSwitcher, type ServerSelection } from "@saltfishpr/opencode-shared-gui";
 
+import { createModelPicker, type ModelPickerOption } from "./model-picker";
 import {
   INHERIT_PARENT,
   joinModelSpec,
@@ -19,12 +20,11 @@ type RoleKey = (typeof ALL_ROLE_KEYS)[number];
 
 interface ModelCatalog {
   readonly source: readonly AvailableModel[];
-  readonly localeId: string;
   readonly byBase: Map<string, AvailableModel>;
   readonly models: AvailableModel[];
 }
 
-function buildCatalog(source: readonly AvailableModel[], localeId: string): ModelCatalog {
+function buildCatalog(source: readonly AvailableModel[]): ModelCatalog {
   const models = [...source].sort((a, b) => {
     const providerCmp = a.providerID.localeCompare(b.providerID);
     if (providerCmp !== 0) return providerCmp;
@@ -34,7 +34,7 @@ function buildCatalog(source: readonly AvailableModel[], localeId: string): Mode
   for (const model of models) {
     byBase.set(modelBase(model), model);
   }
-  return { source, localeId, byBase, models };
+  return { source, byBase, models };
 }
 
 function roleEntryId(role: RoleKey): string {
@@ -55,78 +55,11 @@ const SECTION_COL_STYLE = Object.freeze({
   gap: 16,
 } as const);
 
-const STATUS_ROW_STYLE = Object.freeze({
-  w: "full",
-  py: 16,
-  gap: 12,
-  align: "center",
-  role: "status",
-} as const);
-
-const LOAD_ERROR_ROW_STYLE = Object.freeze({
-  w: "full",
-  gap: 12,
-  align: "center",
-} as const);
-
-const OVERVIEW_ROW_STYLE = Object.freeze({
-  w: "full",
-  py: 20,
-  gap: 16,
-  align: "center",
-  justify: "between",
-} as const);
-
-const OVERVIEW_LEFT_STYLE = Object.freeze({
-  grow: 1,
-  shrink: true,
-  minW: 0,
-  gap: 4,
-} as const);
-
 const CONTROLS_ROW_STYLE = Object.freeze({
   gap: 12,
   align: "center",
   justify: "end",
   wrap: true,
-} as const);
-
-const WARN_BANNER_STYLE = Object.freeze({
-  direction: "row",
-  w: "full",
-  px: 12,
-  py: 10,
-  gap: 12,
-  align: "start",
-  radius: 6,
-  fill: "status-warning-bg",
-  border: "status-warning",
-  borderWidth: 1,
-  role: "alert",
-} as const);
-
-const WARN_ICON_STYLE = Object.freeze({
-  size: 14,
-  color: "status-warning",
-  mt: 1,
-  shrink: false,
-} as const);
-
-const WARN_TEXT_COL_STYLE = Object.freeze({
-  grow: 1,
-  shrink: true,
-  minW: 0,
-  gap: 2,
-} as const);
-
-const PANEL_BLOCK_STYLE = Object.freeze({
-  w: "full",
-  pb: 16,
-} as const);
-
-const PANEL_ENTRIES_STYLE = Object.freeze({
-  w: "full",
-  gap: 12,
 } as const);
 
 const PANEL_ITEM_FRAME_STYLE = Object.freeze({
@@ -166,62 +99,12 @@ const MUTED = Object.freeze({
   wrap: true,
 } as const);
 
-const ROW_TITLE = Object.freeze({
-  size: 13,
-  weight: "medium",
-  lineHeight: 16,
-  tracking: -0.04,
-  color: "text-chrome",
-  noWrap: true,
-} as const);
-
-const META_TEXT = Object.freeze({
-  size: 12,
-  weight: "regular",
-  lineHeight: 16,
-  color: "text-muted",
-  tabular: true,
-  noWrap: true,
-} as const);
-
-const WARN_TITLE = Object.freeze({
-  size: 12,
-  weight: "medium",
-  lineHeight: 16,
-  color: "status-warning",
-  wrap: true,
-} as const);
-
-const WARN_DESC = Object.freeze({
-  size: 12,
-  weight: "regular",
-  lineHeight: 16,
-  color: "status-warning",
-  wrap: true,
-} as const);
-
-const EMPTY_TEXT = Object.freeze({
-  size: 12,
-  weight: "regular",
-  lineHeight: 16,
-  color: "text-faint",
-  wrap: true,
-} as const);
-
 const ERROR_TEXT = Object.freeze({
   size: 12,
   weight: "regular",
   lineHeight: 16,
   color: "status-danger",
   role: "alert",
-  wrap: true,
-} as const);
-
-const HINT_TEXT = Object.freeze({
-  size: 12,
-  weight: "regular",
-  lineHeight: 16,
-  color: "text-muted",
   wrap: true,
 } as const);
 
@@ -243,13 +126,6 @@ const MODEL_CONTROLS_START_STYLE = Object.freeze({
   wrap: true,
   shrink: true,
   minW: 0,
-} as const);
-
-const MODEL_WARN_ICON_STYLE = Object.freeze({
-  size: 14,
-  color: "status-warning",
-  shrink: false,
-  helpSide: "top",
 } as const);
 
 const MODEL_TRIGGER_STYLE = Object.freeze({
@@ -282,30 +158,6 @@ const MODEL_TRIGGER_CHEVRON = Object.freeze({
   shrink: false,
 } as const);
 
-const MODEL_PICKER_POPOVER_ID = "pstack-model-picker";
-const PICKER_OPTION_ROW_HEIGHT = 32;
-const PICKER_LIST_MAX_HEIGHT = 260;
-
-const PICKER_PANEL_STYLE = Object.freeze({
-  w: 360,
-  pad: 6,
-  gap: 6,
-  radius: 10,
-  fill: "surface-1",
-  shadow: "floating",
-} as const);
-
-const PICKER_OPTION_LABEL = Object.freeze({
-  size: 13,
-  weight: "regular",
-  lineHeight: 18,
-  color: "text-chrome",
-  truncate: true,
-  shrink: true,
-  minW: 0,
-  dir: "ltr",
-} as const);
-
 interface ModelPickerRequest {
   readonly title: string;
   readonly anchorKey: string;
@@ -319,21 +171,6 @@ interface ModelControlContext {
   readonly openPicker: (request: ModelPickerRequest) => void;
   readonly notice: string | undefined;
   readonly onNotice: (variant: string | undefined) => void;
-}
-
-interface ModelPickerSession {
-  readonly id: number;
-  readonly serverKey: string;
-  readonly title: string;
-  readonly options: readonly ModelPickerOption[];
-  readonly onPick: (base: string) => void;
-}
-
-interface ModelPickerOption {
-  readonly value: string;
-  readonly label: string;
-  readonly searchText: string;
-  readonly isCurrent: boolean;
 }
 
 function formatModelLabel(model: Pick<AvailableModel, "providerID" | "modelID" | "name">): string {
@@ -375,15 +212,6 @@ function buildModelPickerOptions(
   }
 
   return options;
-}
-
-function filterPickerOptions(options: readonly ModelPickerOption[], query: string): ModelPickerOption[] {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return [...options];
-  return options.filter((option) => {
-    const haystack = `${option.label}\n${option.searchText}`.toLocaleLowerCase();
-    return terms.every((term) => haystack.includes(term));
-  });
 }
 
 function renderModelTrigger(
@@ -472,9 +300,13 @@ function renderModelSpecControls(
       ? I18n.T("model.unavailableOption", { model: rawSpec })
       : I18n.T("variant.unavailableOption", { variant: parsed.variant ?? "" });
     items.push(
-      ui.icon("warning", MODEL_WARN_ICON_STYLE, {
+      ui.icon("warning", {
         key: `${keyPrefix}-warn`,
+        size: 14,
+        color: "status-warning",
+        shrink: false,
         help: unavailableHint,
+        helpSide: "top",
       }),
     );
   }
@@ -544,16 +376,21 @@ function renderModelSpecControls(
 
   return ui.col(
     {
+      key: `${keyPrefix}-spec`,
       gap: 4,
       align: alignEnd ? "end" : "start",
       shrink: true,
       minW: 0,
     },
-    { key: `${keyPrefix}-spec` },
     [
       controlsRow,
-      ui.text(I18n.T("variant.resetNotice", { variant: context.notice }), HINT_TEXT, {
+      ui.text(I18n.T("variant.resetNotice", { variant: context.notice }), {
         key: `${keyPrefix}-notice`,
+        size: 12,
+        weight: "regular",
+        lineHeight: 16,
+        color: "text-muted",
+        wrap: true,
         role: "status",
         maxW: 360,
       }),
@@ -564,18 +401,12 @@ function renderModelSpecControls(
 export function registerPstackSettings(ctx: WindowContext, selection: ServerSelection, state: PstackState): void {
   const I18n = ctx.GetService("I18n");
   const Theme = ctx.GetService("Theme");
-  const Popover = ctx.GetService("Popover");
   let catalog: ModelCatalog | undefined;
   let disposed = false;
   let pageContribution: Contribution | undefined;
   const variantNotices = new Map<string, Map<string, string>>();
   let batchTarget: { readonly serverKey: string; readonly base: string; readonly variant: string } | undefined;
-  const pickerEditor = ctx.CreateEditor("");
-  const pickerSignal = ctx.CreateSignal();
-  let pickerSession: ModelPickerSession | undefined;
-  let pickerSessionSeq = 0;
-  let pickerQuery = "";
-  let pickerActive = 0;
+  const picker = createModelPicker(ctx);
 
   function getVariantNotice(serverKey: string, keyPrefix: string): string | undefined {
     return variantNotices.get(serverKey)?.get(keyPrefix);
@@ -598,82 +429,17 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
     variantNotices.delete(serverKey);
   }
 
-  function isPickerOpen(): boolean {
-    return pickerSession !== undefined && Popover.IsOpen(MODEL_PICKER_POPOVER_ID);
-  }
-
-  function resetPickerActive(session: ModelPickerSession): void {
-    if (pickerQuery.trim() !== "") {
-      pickerActive = 0;
-      return;
-    }
-    const currentIndex = session.options.findIndex((option) => option.isCurrent);
-    pickerActive = currentIndex >= 0 ? currentIndex : 0;
-  }
-
-  function movePickerActive(delta: number): void {
-    if (pickerSession === undefined) return;
-    const filtered = filterPickerOptions(pickerSession.options, pickerQuery);
-    if (filtered.length === 0) return;
-    const current = Math.min(Math.max(pickerActive, 0), filtered.length - 1);
-    pickerActive = (current + delta + filtered.length) % filtered.length;
-    pickerSignal.Fire();
-  }
-
-  function closeModelPicker(): void {
-    if (pickerSession === undefined) return;
-    pickerSession = undefined;
-    pickerEditor.Blur();
-    Popover.Close();
-  }
-
-  function pickPickerValue(value: string): void {
-    const session = pickerSession;
-    if (session === undefined) return;
-    pickerSession = undefined;
-    pickerEditor.Blur();
-    Popover.Close();
-    if (disposed) return;
-    if (state.currentForm()?.serverKey !== session.serverKey) return;
-    session.onPick(value);
-  }
-
-  function choosePickerActive(): void {
-    const session = pickerSession;
-    if (session === undefined) return;
-    const filtered = filterPickerOptions(session.options, pickerQuery);
-    if (filtered.length === 0) return;
-    const chosen = filtered[Math.min(Math.max(pickerActive, 0), filtered.length - 1)];
-    if (chosen !== undefined) pickPickerValue(chosen.value);
-  }
-
   function openModelPicker(serverKey: string, request: ModelPickerRequest): void {
     if (catalog === undefined) return;
     const options = buildModelPickerOptions(I18n, catalog, request.currentBase, request.currentSpec);
-    const session: ModelPickerSession = {
-      id: ++pickerSessionSeq,
-      serverKey,
+    picker.open({
       title: request.title,
-      options,
-      onPick: request.onPick,
-    };
-    pickerEditor.SetText("");
-    pickerSession = session;
-    pickerQuery = "";
-    resetPickerActive(session);
-    Popover.Open({
-      id: MODEL_PICKER_POPOVER_ID,
       anchorKey: request.anchorKey,
-      triggerKey: request.anchorKey,
-      side: "bottom",
       align: request.align,
-      gap: 4,
-    });
-    pickerSignal.Fire();
-    pickerEditor.Focus();
-    task.defer(() => {
-      if (disposed || pickerSession !== session || !Popover.IsOpen(MODEL_PICKER_POPOVER_ID)) return;
-      if (!pickerEditor.Focused()) pickerEditor.Focus();
+      options,
+      onPick(value) {
+        if (state.currentForm()?.serverKey === serverKey) request.onPick(value);
+      },
     });
   }
 
@@ -685,149 +451,40 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
     };
   }
 
-  function renderModelPickerPanel(): UiNode | null {
-    const session = pickerSession;
-    if (session === undefined) return null;
-    const filtered = filterPickerOptions(session.options, pickerQuery);
-    const active = filtered.length === 0 ? 0 : Math.min(Math.max(pickerActive, 0), filtered.length - 1);
-    const totalHeight = filtered.length * PICKER_OPTION_ROW_HEIGHT;
-    const children: UiNode[] = [
-      ui.field({
-        key: "pstack-model-picker-search",
-        editor: pickerEditor,
-        w: "full",
-        shrink: false,
-        icon: "magnifying-glass",
-        clearable: pickerQuery !== "",
-        placeholder: I18n.T("model.searchPlaceholder"),
-        label: I18n.T("model.searchLabel"),
-        keys: ["ArrowDown", "ArrowUp", "Escape"],
-      }),
-    ];
-
-    if (filtered.length === 0) {
-      children.push(
-        ui.text(I18n.T("model.empty"), HINT_TEXT, {
-          key: "pstack-model-picker-empty",
-          role: "status",
-          px: 8,
-          py: 8,
-        }),
-      );
-    } else {
-      children.push(
-        ui.listbox(
-          {
-            key: "pstack-model-picker-list",
-            label: session.title,
-            w: "full",
-            shrink: true,
-            minH: 0,
-            maxH: PICKER_LIST_MAX_HEIGHT,
-          },
-          [
-            ui.virtualList({
-              key: "pstack-model-picker-rows",
-              w: "full",
-              h: Math.min(totalHeight, PICKER_LIST_MAX_HEIGHT),
-              shrink: true,
-              minH: 0,
-              count: filtered.length,
-              estimatedRowHeight: PICKER_OPTION_ROW_HEIGHT,
-              version: `${session.id}|${pickerQuery}|${active}`,
-              rowKey: (index) => `option-${filtered[index]?.value ?? String(index)}`,
-              scrollToIndex: active,
-              renderRow: (index) => {
-                const option = filtered[index];
-                if (option === undefined) return ui.box({ key: `pstack-model-picker-row-${index}` });
-                const current = option.isCurrent ? `, ${I18n.T("model.currentBadge")}` : "";
-                return ui.option(
-                  {
-                    key: `option-${option.value}`,
-                    selected: index === active,
-                    focusable: false,
-                    label: `${option.label}${current}`,
-                    w: "full",
-                    h: PICKER_OPTION_ROW_HEIGHT,
-                    px: 8,
-                    gap: 8,
-                    radius: 6,
-                    direction: "row",
-                    align: "center",
-                    hover: "surface-hover",
-                    hoverTransition: "instant",
-                    onPress: () => {
-                      pickPickerValue(option.value);
-                    },
-                  },
-                  [
-                    ui.text(option.label, PICKER_OPTION_LABEL, { key: `option-${option.value}-name`, grow: 1 }),
-                    option.isCurrent
-                      ? ui.icon("check", {
-                          key: `option-${option.value}-check`,
-                          size: 14,
-                          color: "icon-base",
-                          shrink: false,
-                        })
-                      : null,
-                  ],
-                );
-              },
-            }),
-          ],
-        ),
-      );
-    }
-
-    return ui.col(PICKER_PANEL_STYLE, { key: "pstack-model-picker-card" }, children);
-  }
-
-  ctx.AddPopover({
-    id: MODEL_PICKER_POPOVER_ID,
-    render: () => renderModelPickerPanel(),
-  });
-
-  pickerEditor.Changed.Connect((text) => {
-    if (!isPickerOpen() || pickerSession === undefined) return;
-    pickerQuery = text;
-    resetPickerActive(pickerSession);
-    pickerSignal.Fire();
-  });
-
-  pickerEditor.KeyPressed.Connect((key) => {
-    if (!isPickerOpen()) return;
-    if (key === "ArrowDown") {
-      movePickerActive(1);
-      return;
-    }
-    if (key === "ArrowUp") {
-      movePickerActive(-1);
-      return;
-    }
-    if (key === "Escape") closeModelPicker();
-  });
-
-  pickerEditor.Submitted.Connect(() => {
-    if (isPickerOpen()) choosePickerActive();
-  });
-
   function renderOverviewSection(current: SettingsView): UiNode {
-    const overviewRow = ui.row(OVERVIEW_ROW_STYLE, { key: "pstack-overview-row" }, [
-      ui.col(OVERVIEW_LEFT_STYLE, [
-        ui.row({ gap: 12, align: "center" }, [
-          ui.text(I18n.T("overview.version"), ROW_TITLE),
-          ui.badge({ key: "pstack-version-badge", text: `v${current.upstreamVersion}` }),
+    const overviewRow = ui.row(
+      { key: "pstack-overview-row", w: "full", py: 20, gap: 16, align: "center", justify: "between" },
+      [
+        ui.col({ grow: 1, shrink: true, minW: 0, gap: 4 }, [
+          ui.row({ gap: 12, align: "center" }, [
+            ui.text(I18n.T("overview.version"), {
+              size: 13,
+              weight: "medium",
+              lineHeight: 16,
+              tracking: -0.04,
+              color: "text-chrome",
+              noWrap: true,
+            }),
+            ui.badge({ key: "pstack-version-badge", text: `v${current.upstreamVersion}` }),
+          ]),
+          ui.text(
+            I18n.T("overview.bundle", {
+              skills: I18n.T("overview.bundle.skills", { count: current.skillCount }),
+              commands: I18n.T("overview.bundle.commands", { count: current.workflowCommandCount }),
+            }),
+            MUTED,
+          ),
         ]),
-        ui.text(
-          I18n.T("overview.bundle", {
-            skills: I18n.T("overview.bundle.skills", { count: current.skillCount }),
-            commands: I18n.T("overview.bundle.commands", { count: current.workflowCommandCount }),
-          }),
-          MUTED,
-        ),
-      ]),
-      ui.text(I18n.T("overview.modelsCount", { count: current.availableModels.length }), META_TEXT),
-    ]);
+        ui.text(I18n.T("overview.modelsCount", { count: current.availableModels.length }), {
+          size: 12,
+          weight: "regular",
+          lineHeight: 16,
+          color: "text-muted",
+          tabular: true,
+          noWrap: true,
+        }),
+      ],
+    );
 
     const sectionItems: UiNode[] = [
       ui.settingsList({ key: "pstack-overview-list", title: I18n.T("overview") }, [overviewRow]),
@@ -835,18 +492,46 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
 
     if (current.unavailableModels.length > 0) {
       sectionItems.push(
-        ui.frame(WARN_BANNER_STYLE, { key: "pstack-unavailable-banner" }, [
-          ui.icon("warning", WARN_ICON_STYLE),
-          ui.col(WARN_TEXT_COL_STYLE, [
-            ui.text(I18n.T("overview.unavailableTitle"), WARN_TITLE),
-            ui.text(
-              I18n.T("overview.unavailableDescription", {
-                models: I18n.List([...current.unavailableModels]),
+        ui.frame(
+          {
+            key: "pstack-unavailable-banner",
+            direction: "row",
+            w: "full",
+            px: 12,
+            py: 10,
+            gap: 12,
+            align: "start",
+            radius: 6,
+            fill: "status-warning-bg",
+            border: "status-warning",
+            borderWidth: 1,
+            role: "alert",
+          },
+          [
+            ui.icon("warning", { size: 14, color: "status-warning", mt: 1, shrink: false }),
+            ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
+              ui.text(I18n.T("overview.unavailableTitle"), {
+                size: 12,
+                weight: "medium",
+                lineHeight: 16,
+                color: "status-warning",
+                wrap: true,
               }),
-              WARN_DESC,
-            ),
-          ]),
-        ]),
+              ui.text(
+                I18n.T("overview.unavailableDescription", {
+                  models: I18n.List([...current.unavailableModels]),
+                }),
+                {
+                  size: 12,
+                  weight: "regular",
+                  lineHeight: 16,
+                  color: "status-warning",
+                  wrap: true,
+                },
+              ),
+            ]),
+          ],
+        ),
       );
     }
 
@@ -1133,7 +818,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
         },
       );
 
-      return ui.col(PANEL_BLOCK_STYLE, { key: `${id}-block` }, [
+      return ui.col({ key: `${id}-block`, w: "full", pb: 16 }, [
         ui.settingsRow(
           {
             id,
@@ -1154,9 +839,19 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
           }),
         ),
         ui.col(
-          PANEL_ENTRIES_STYLE,
-          { key: `${id}-entries` },
-          entryNodes.length ? entryNodes : [ui.text(I18n.T("panel.empty"), EMPTY_TEXT, { key: `${id}-empty` })],
+          { key: `${id}-entries`, w: "full", gap: 12 },
+          entryNodes.length
+            ? entryNodes
+            : [
+                ui.text(I18n.T("panel.empty"), {
+                  key: `${id}-empty`,
+                  size: 12,
+                  weight: "regular",
+                  lineHeight: 16,
+                  color: "text-faint",
+                  wrap: true,
+                }),
+              ],
         ),
       ]);
     });
@@ -1236,7 +931,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
 
     if (form.reloadError) {
       sectionItems.push(
-        ui.row(LOAD_ERROR_ROW_STYLE, { key: "pstack-load-error" }, [
+        ui.row({ key: "pstack-load-error", w: "full", gap: 12, align: "center" }, [
           ui.text(I18n.T(form.reloadError), ERROR_TEXT, { grow: 1, shrink: true, minW: 0 }),
           retryButton(view, form.reloading || form.mutating),
         ]),
@@ -1250,7 +945,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
     return ui.col(SECTION_COL_STYLE, { key: "pstack-actions-section" }, sectionItems);
   }
 
-  function renderPage(view: View, localeId: string, look: string): UiNode {
+  function renderPage(view: View, look: string): UiNode {
     const form = state.currentForm();
     if (!form?.settings) {
       const msg = state.statusMessage();
@@ -1268,14 +963,17 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
 
       return ui.col(PAGE_COL_STYLE, { key: "pstack-page-loading" }, [
         ui.settingsList({ key: "pstack-loading-list", title: I18n.T("overview") }, [
-          ui.row(STATUS_ROW_STYLE, { key: "pstack-status-row" }, statusItems),
+          ui.row(
+            { key: "pstack-status-row", w: "full", py: 16, gap: 12, align: "center", role: "status" },
+            statusItems,
+          ),
         ]),
       ]);
     }
 
     const current = form.settings;
-    if (catalog?.source !== current.availableModels || catalog.localeId !== localeId) {
-      catalog = buildCatalog(current.availableModels, localeId);
+    if (catalog?.source !== current.availableModels) {
+      catalog = buildCatalog(current.availableModels);
     }
     const activeRoles = form.draft?.roles ?? current.roles;
     const busy = form.mutating || form.reloading || form.reloadError !== undefined;
@@ -1331,7 +1029,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
         state.ensureLoaded();
         const localeId = I18n.Locale().id;
         const look = `${localeId}|${Theme.Current().id}|${view.dark}`;
-        return view.Memo("page", `${state.version()}|${look}`, () => renderPage(view, localeId, look));
+        return view.Memo("page", `${state.version()}|${look}`, () => renderPage(view, look));
       },
     });
   }
@@ -1346,7 +1044,7 @@ export function registerPstackSettings(ctx: WindowContext, selection: ServerSele
 
   ctx.Disposing.Connect(() => {
     disposed = true;
-    pickerSession = undefined;
+    picker.dispose();
     i18nConn.Disconnect();
     pageContribution = undefined;
   });

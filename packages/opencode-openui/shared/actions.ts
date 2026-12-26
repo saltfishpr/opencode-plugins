@@ -1,4 +1,4 @@
-import { isFiniteNumber, isRecord } from "./guards";
+import { isFiniteNumber, isRecord, isSafeKey } from "./guards";
 import { utf8Length } from "./inputs";
 import { PROTOCOL_LIMITS, RENDER_LIMITS } from "./limits";
 import { isWebUrl } from "./url";
@@ -37,11 +37,7 @@ export function isActionData(value: unknown, maxBytes: number = PROTOCOL_LIMITS.
     if (proto !== null && proto !== Object.prototype) return false;
     const keys = Object.keys(v);
     return (
-      keys.length <= 128 &&
-      keys.every(
-        (key) =>
-          !(key in Object.prototype) && key !== "prototype" && (left -= key.length) >= 0 && visit(v[key], depth + 1),
-      )
+      keys.length <= 128 && keys.every((key) => isSafeKey(key) && (left -= key.length) >= 0 && visit(v[key], depth + 1))
     );
   }
   return visit(value, 0) && utf8Length(JSON.stringify(value)) <= maxBytes;

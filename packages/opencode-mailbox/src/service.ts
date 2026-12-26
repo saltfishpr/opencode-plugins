@@ -493,9 +493,9 @@ export class MailboxService {
       };
     });
 
-    let bridgeUrl: string;
+    let mcpUrl: string;
     try {
-      bridgeUrl = await this.ensureMcpEndpoint();
+      mcpUrl = await this.ensureMcpEndpoint();
     } catch (error) {
       this.store.closeMailbox(reserved.mailboxId, nowMs(), "mcp_start_failed");
       throw new MailboxDomainError("mcp_endpoint_unavailable", errorMessage(error));
@@ -510,7 +510,7 @@ export class MailboxService {
       mcp: {
         type: "http",
         name: "opencode-mailbox",
-        url: bridgeUrl,
+        url: mcpUrl,
         headers: [{ name: "Authorization", value: `Bearer ${reserved.secret}` }],
       },
     };

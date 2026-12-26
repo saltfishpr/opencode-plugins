@@ -19,18 +19,6 @@ const TICK_OPACITY_DIM = 0.29;
 const TICK_ROW_HEIGHT = 12;
 const TICK_ROW_GAP = 1;
 
-const RAIL_CONTAINER_BASE: UiFrameProps = Object.freeze({
-  direction: "col",
-  w: RAIL_WIDTH,
-  minH: 0,
-  maxH: RAIL_MAX_HEIGHT,
-  shrink: true,
-  px: RAIL_PADDING_X,
-  py: RAIL_PADDING_Y,
-  focusable: true,
-  role: "region",
-});
-
 const TICK_ROW_BASE: UiBoxProps = Object.freeze({
   w: RAIL_TICK_WIDTH,
   h: TICK_ROW_HEIGHT,
@@ -84,7 +72,7 @@ export interface RailRenderOptions {
   readonly pointerInRail: boolean;
   readonly pinRight: number;
   readonly labels: RailLabels;
-  readonly onHoverChange: (index: number) => void;
+  readonly onTurnHover: (index: number) => void;
   readonly onRailHoverChange: (entered: boolean) => void;
   readonly onNavigate: (action: RailNavAction) => void;
 }
@@ -137,10 +125,10 @@ function buildRowVersions(count: number, activeIndex: number, hoveredIndex: numb
 }
 
 function renderTurnItem(view: View, turn: RailTurn, index: number, options: RailRenderOptions): UiNode {
-  const { activeIndex, hoveredIndex, previewVersion, labels, onHoverChange, onNavigate } = options;
+  const { activeIndex, hoveredIndex, previewVersion, labels, onTurnHover, onNavigate } = options;
   const promptText = turn.prompt || labels.emptyPrompt;
   const onHover = view.Handler((ev) => {
-    if (ev.entered === true) onHoverChange(index);
+    if (ev.entered === true) onTurnHover(index);
   });
 
   const onPress = view.Handler(() => {
@@ -241,9 +229,17 @@ export function renderNavigationRail(view: View, options: RailRenderOptions): Ui
 
   // `ui.frame` is required for keyboard handling (`keys` / `onKey`); `ui.box` does not accept them.
   const rail = ui.frame(
-    RAIL_CONTAINER_BASE,
     {
       key: "nav-rail-card",
+      direction: "col",
+      w: RAIL_WIDTH,
+      minH: 0,
+      maxH: RAIL_MAX_HEIGHT,
+      shrink: true,
+      px: RAIL_PADDING_X,
+      py: RAIL_PADDING_Y,
+      focusable: true,
+      role: "region",
       label: labels.rail,
       keys: ["ArrowUp", "ArrowDown", "Home", "End"],
       onKey: view.Handler((ev) => {

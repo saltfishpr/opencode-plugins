@@ -5,7 +5,7 @@ import { isRecord } from "../shared/guards";
 import { RENDER_LIMITS } from "../shared/limits";
 import { array, choice, element, invalid, number, optional, optionalFields, text } from "./project-parts";
 
-export function chart({ typeName, props: p }: ElementNode): ChartSpec {
+export function projectChart({ typeName, props: p }: ElementNode): ChartSpec {
   let remaining: number = RENDER_LIMITS.chartPoints;
   function spend(count: number) {
     remaining -= count;

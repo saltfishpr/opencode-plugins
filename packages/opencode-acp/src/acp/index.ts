@@ -1,5 +1,6 @@
 export { AcpClient } from "./client/client.js";
 export { AcpSession } from "./session/session.js";
+export { findSelectOptionByCategory } from "./session/config.js";
 export { content } from "./session/content.js";
 export {
   AcpAuthRequiredError,
@@ -28,9 +29,11 @@ export {
   AcpUnsupportedContentError,
   isAuthRequiredError,
 } from "./errors.js";
+export type { AcpLogger } from "./logger.js";
 export type {
   AcpClientOptions,
   AcpHost,
+  BooleanConfigOption,
   ClientEvent,
   ClientSnapshot,
   ClientState,
@@ -45,6 +48,7 @@ export type {
   NewSessionOptions,
   PromptInput,
   ResumeSessionOptions,
+  SelectConfigOption,
   SessionCloseInfo,
   SessionCloseReason,
   SessionEvent,

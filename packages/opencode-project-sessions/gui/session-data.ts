@@ -346,7 +346,7 @@ export function createSessionData(
   }
 
   function onSessionChanged(session: Session): void {
-    // Subagent sessions are no longer aggregated into root rows.
+    // Only root sessions are listed; ignore subagent status updates.
     if (session.parentId) return;
     const signature = `${session.status ?? ""}|${session.busy}`;
     const key = entryKey(normalizeServerKey(session.serverId) ?? "local", session.id);

@@ -70,15 +70,15 @@ export type StorageContext = { readonly storage: StorageDomain };
 
 const TAB_KEY_PREFIX = "tab/";
 
-export function tabKeyPrefix(rootSessionID: string): string {
+function tabKeyPrefix(rootSessionID: string): string {
   return `${TAB_KEY_PREFIX}${rootSessionID}/`;
 }
 
-export function tabStorageKey(rootSessionID: string, tabID: string): string {
+function tabStorageKey(rootSessionID: string, tabID: string): string {
   return `${TAB_KEY_PREFIX}${rootSessionID}/${tabID}`;
 }
 
-export function hashToken(token: string): string {
+function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 

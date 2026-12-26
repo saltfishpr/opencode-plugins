@@ -100,25 +100,27 @@ export interface ConfigSelectGroup {
   readonly options: readonly ConfigSelectOption[];
 }
 
-export type ConfigOption =
-  | {
-      readonly id: string;
-      readonly name: string;
-      readonly description: string | null;
-      readonly category: string | null;
-      readonly type: "select";
-      readonly currentValue: string;
-      readonly options: readonly ConfigSelectOption[];
-      readonly groups: readonly ConfigSelectGroup[] | null;
-    }
-  | {
-      readonly id: string;
-      readonly name: string;
-      readonly description: string | null;
-      readonly category: string | null;
-      readonly type: "boolean";
-      readonly currentValue: boolean;
-    };
+export interface SelectConfigOption {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly category: string | null;
+  readonly type: "select";
+  readonly currentValue: string;
+  readonly options: readonly ConfigSelectOption[];
+  readonly groups: readonly ConfigSelectGroup[] | null;
+}
+
+export interface BooleanConfigOption {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly category: string | null;
+  readonly type: "boolean";
+  readonly currentValue: boolean;
+}
+
+export type ConfigOption = SelectConfigOption | BooleanConfigOption;
 
 export interface UsageSnapshot {
   readonly used: number;

@@ -1,7 +1,7 @@
 import ui from "@opencode/ui";
 
 import type { AgentInfoSummary, AgentView, ProbedModelSummary } from "../../src/rpc";
-import type { AgentProbeUiState } from "./agent-probe";
+import type { AgentProbeOkState, AgentProbeUiState } from "./agent-probe";
 
 const MAX_TOOLTIP_MODELS = 12;
 
@@ -26,27 +26,9 @@ function formatAgentInfo(info: AgentInfoSummary | null): string | undefined {
   return info.version ? `${label} v${info.version}` : label;
 }
 
-const AGENT_NAME = Object.freeze({
-  size: 13,
-  weight: "medium" as const,
-  lineHeight: 16,
-  tracking: -0.04,
-  color: "text-chrome" as const,
-  truncate: true,
-});
-const AGENT_CMD = Object.freeze({ size: 12, mono: true, color: "text-muted" as const, truncate: true });
-const STATUS_TEXT = Object.freeze({ size: 12, color: "text-muted" as const, noWrap: true });
-const PROBE_ERR_TEXT = Object.freeze({
-  size: 12,
-  color: "status-danger" as const,
-  truncate: true,
-  role: "alert" as const,
-});
-const TOOLTIP_HEADER = Object.freeze({ size: 12, weight: "medium" as const, color: "text-chrome" as const });
-const TOOLTIP_ITEM = Object.freeze({ size: 12, color: "text-base" as const });
 const TOOLTIP_MUTED = Object.freeze({ size: 11, color: "text-faint" as const });
 
-function renderProbeTooltipContent(I18n: I18nService, ok: Extract<AgentProbeUiState, { status: "ok" }>): UiNode {
+function renderProbeTooltipContent(I18n: I18nService, ok: AgentProbeOkState): UiNode {
   if (ok.models.length === 0) {
     return ui.text(I18n.T("probe.noModelsHint"), TOOLTIP_MUTED, { wrap: true, maxW: 240 });
   }
@@ -54,12 +36,12 @@ function renderProbeTooltipContent(I18n: I18nService, ok: Extract<AgentProbeUiSt
   const { visible, remaining } = selectTooltipModels(ok.models, ok.defaultModel);
   const lines: UiNode[] = [];
   if (header !== undefined) {
-    lines.push(ui.text(header, TOOLTIP_HEADER));
+    lines.push(ui.text(header, { size: 12, weight: "medium", color: "text-chrome" }));
   }
   for (const model of visible) {
     const isDefault = model.id === ok.defaultModel;
     const text = isDefault ? `${model.name || model.id} · ${I18n.T("probe.defaultModel")}` : model.name || model.id;
-    lines.push(ui.text(text, TOOLTIP_ITEM, { truncate: true }));
+    lines.push(ui.text(text, { size: 12, color: "text-base", truncate: true }));
   }
   if (remaining > 0) {
     lines.push(ui.text(I18n.T("probe.modelsMore", { count: remaining }), TOOLTIP_MUTED));
@@ -82,12 +64,40 @@ export function renderAgentRow(view: View, I18n: I18nService, props: AgentRowPro
   const probeError = agent.enabled && probe?.status === "error" ? probe.error : undefined;
 
   const leftChildren: UiNode[] = [
-    ui.text(agent.name, AGENT_NAME, { dir: "auto", help: agent.name, helpSide: "bottom" }),
-    ui.text(command, AGENT_CMD, { dir: "auto", help: command, helpSide: "bottom" }),
+    ui.text(agent.name, {
+      size: 13,
+      weight: "medium",
+      lineHeight: 16,
+      tracking: -0.04,
+      color: "text-chrome",
+      truncate: true,
+      dir: "auto",
+      help: agent.name,
+      helpSide: "bottom",
+    }),
+    ui.text(command, {
+      size: 12,
+      mono: true,
+      color: "text-muted",
+      truncate: true,
+      dir: "auto",
+      help: command,
+      helpSide: "bottom",
+    }),
   ];
 
   if (probeError !== undefined) {
-    leftChildren.push(ui.text(probeError, PROBE_ERR_TEXT, { dir: "auto", help: probeError, helpSide: "bottom" }));
+    leftChildren.push(
+      ui.text(probeError, {
+        size: 12,
+        color: "status-danger",
+        truncate: true,
+        role: "alert",
+        dir: "auto",
+        help: probeError,
+        helpSide: "bottom",
+      }),
+    );
   }
 
   const actionChildren: UiNode[] = [];
@@ -96,7 +106,10 @@ export function renderAgentRow(view: View, I18n: I18nService, props: AgentRowPro
     actionChildren.push(ui.badge({ text: I18n.T("probe.disabled") }));
   } else if (probe?.status === "probing") {
     actionChildren.push(
-      ui.row({ gap: 6, align: "center" }, [ui.loader({ size: 12 }), ui.text(I18n.T("probe.checking"), STATUS_TEXT)]),
+      ui.row({ gap: 6, align: "center" }, [
+        ui.loader({ size: 12 }),
+        ui.text(I18n.T("probe.checking"), { size: 12, color: "text-muted", noWrap: true }),
+      ]),
     );
   } else if (probe?.status === "ok") {
     actionChildren.push(ui.badge({ text: I18n.T("probe.ready"), variant: "success", icon: "circle-check" }));

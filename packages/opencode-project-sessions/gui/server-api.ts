@@ -28,7 +28,7 @@ export type ServerApi = {
 };
 
 export const NOT_FOUND = 404;
-export const PAGE_SIZE = 500;
+const PAGE_SIZE = 500;
 const MALFORMED: ApiFailure = { ok: false, status: 0 };
 const TIMEOUT_SECONDS = 15;
 const VCS_TIMEOUT_SECONDS = 10;
@@ -37,7 +37,7 @@ function unwrapData(json: unknown): unknown {
   return isRecord(json) && "data" in json ? json.data : json;
 }
 
-export function extractBranch(json: unknown): string | null {
+function extractBranch(json: unknown): string | null {
   if (!isRecord(json)) return null;
   const body = "data" in json ? json.data : json;
   if (!isRecord(body) || !isRecord(body.branch)) return null;

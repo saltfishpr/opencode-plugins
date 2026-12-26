@@ -112,27 +112,22 @@ export async function callAcpRpc<M extends AcpMethod>(
   }
 }
 
-export type ParsedAcpEvent =
-  | { readonly type: "taskUpdated"; readonly data: AcpEventData<"taskUpdated">; readonly directory?: string }
-  | { readonly type: "taskRemoved"; readonly data: AcpEventData<"taskRemoved">; readonly directory?: string }
-  | { readonly type: "timelinePatch"; readonly data: AcpEventData<"timelinePatch">; readonly directory?: string };
-
 export type AcpEventType = keyof AcpEvents & string;
 
+export interface ParsedAcpEventOf<K extends AcpEventType> {
+  readonly type: K;
+  readonly data: AcpEventData<K>;
+  readonly directory?: string;
+}
+
+export type ParsedAcpEvent =
+  ParsedAcpEventOf<"taskUpdated"> | ParsedAcpEventOf<"taskRemoved"> | ParsedAcpEventOf<"timelinePatch">;
+
 /** Narrows a typed `rpc.acp.*` `ServerEvent` into a strongly-typed discriminated union. */
-export function parseAcpEvent(
-  type: "taskUpdated",
-  event: ServerEvent<AcpEventData<"taskUpdated">>,
-): Extract<ParsedAcpEvent, { readonly type: "taskUpdated" }> | undefined;
-export function parseAcpEvent(
-  type: "taskRemoved",
-  event: ServerEvent<AcpEventData<"taskRemoved">>,
-): Extract<ParsedAcpEvent, { readonly type: "taskRemoved" }> | undefined;
-export function parseAcpEvent(
-  type: "timelinePatch",
-  event: ServerEvent<AcpEventData<"timelinePatch">>,
-): Extract<ParsedAcpEvent, { readonly type: "timelinePatch" }> | undefined;
-export function parseAcpEvent(type: AcpEventType, event: ServerEvent<unknown>): ParsedAcpEvent | undefined {
+export function parseAcpEvent<K extends AcpEventType>(
+  type: K,
+  event: ServerEvent<AcpEventData<K>>,
+): ParsedAcpEventOf<K> | undefined {
   if (typeof event.data !== "object" || event.data === null || Array.isArray(event.data)) {
     return undefined;
   }
@@ -144,11 +139,5 @@ export function parseAcpEvent(type: AcpEventType, event: ServerEvent<unknown>): 
       : undefined;
   const directory = typeof event.directory === "string" && event.directory !== "" ? event.directory : locationDir;
 
-  if (type === "taskUpdated") {
-    return { type, data: event.data as AcpEventData<"taskUpdated">, directory };
-  }
-  if (type === "taskRemoved") {
-    return { type, data: event.data as AcpEventData<"taskRemoved">, directory };
-  }
-  return { type: "timelinePatch", data: event.data as AcpEventData<"timelinePatch">, directory };
+  return { type, data: event.data, directory };
 }

@@ -52,7 +52,7 @@ export type CurrentSession = {
   readonly projectID?: string;
 };
 
-export const GLOBAL_PROJECT = "global";
+const GLOBAL_PROJECT = "global";
 const MAX_PARENT_DEPTH = 32;
 
 export function isServerReady(info: ServerInfo | undefined, health: ServerHealth | null | undefined): boolean {
@@ -120,7 +120,7 @@ export function parseProject(raw: unknown): ProjectRecord | undefined {
 }
 
 /** Only unarchived root sessions are listed; subagent sessions belong to their root. */
-export function isListed(session: SessionRecord): boolean {
+function isListed(session: SessionRecord): boolean {
   return !session.parentID && session.time.archived === undefined;
 }
 

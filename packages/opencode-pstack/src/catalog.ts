@@ -8,11 +8,9 @@ export interface BundledSkill {
   readonly id: string;
   readonly name: string;
   readonly description?: string;
-  readonly disableModelInvocation: boolean;
   readonly autoinvoke: boolean;
   readonly isPrinciple: boolean;
   readonly path: string;
-  readonly dir: string;
   readonly content: string;
 }
 
@@ -31,7 +29,6 @@ export interface PstackCatalog {
   readonly skills: readonly BundledSkill[];
   readonly skillIds: ReadonlySet<string>;
   readonly workflowSkills: readonly BundledSkill[];
-  readonly principleSkills: readonly BundledSkill[];
   readonly agents: {
     readonly potetoAgent: BundledAgent;
     readonly commentSicko: BundledAgent;
@@ -39,7 +36,6 @@ export interface PstackCatalog {
     readonly thermoNuclearCodeQualityReview: BundledAgent;
   };
   readonly harnessDocPath: string;
-  readonly harnessDoc: string;
 }
 
 interface ParsedFrontmatter {
@@ -75,7 +71,7 @@ function unquoteYamlScalar(raw: string): string {
  * Parses YAML frontmatter used in bundled pstack markdown files.
  * Supports single-line scalars, booleans, quoted strings, and folded/literal blocks (`>`, `>-`, `|`, `|-`).
  */
-export function parseFrontmatter(raw: string): ParsedFrontmatter {
+function parseFrontmatter(raw: string): ParsedFrontmatter {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
   if (match === null) {
     return { data: {}, body: raw };
@@ -203,8 +199,7 @@ function loadBundledSkills(pstackRoot: string): BundledSkill[] {
         logWarn(`skipped duplicate bundled skill ${id} in ${skillsDir}`);
         continue;
       }
-      const dir = path.join(skillsDir, id);
-      const skillPath = path.join(dir, "SKILL.md");
+      const skillPath = path.join(skillsDir, id, "SKILL.md");
       let raw: string;
       try {
         raw = readFileSync(skillPath, "utf8");
@@ -224,11 +219,9 @@ function loadBundledSkills(pstackRoot: string): BundledSkill[] {
         id,
         name,
         description,
-        disableModelInvocation,
         autoinvoke: !disableModelInvocation,
         isPrinciple,
         path: skillPath,
-        dir,
         content: body.trimStart(),
       });
     }
@@ -255,7 +248,7 @@ function loadBundledAgent(pstackRoot: string, id: string, fileName: string): Bun
 
 let cachedCatalog: PstackCatalog | undefined;
 
-export function resolvePstackRoot(): string {
+function resolvePstackRoot(): string {
   return fileURLToPath(new URL("../pstack", import.meta.url));
 }
 
@@ -268,9 +261,7 @@ export function loadPstackCatalog(): PstackCatalog {
   const skills = loadBundledSkills(root);
   const skillIds = new Set(skills.map((skill) => skill.id));
   const workflowSkills = skills.filter((skill) => !skill.isPrinciple);
-  const principleSkills = skills.filter((skill) => skill.isPrinciple);
   const harnessDocPath = path.join(root, "docs", "harness", "opencode.md");
-  const harnessDoc = readOptionalText(harnessDocPath).trim();
 
   cachedCatalog = {
     root,
@@ -279,7 +270,6 @@ export function loadPstackCatalog(): PstackCatalog {
     skills,
     skillIds,
     workflowSkills,
-    principleSkills,
     agents: {
       potetoAgent: loadBundledAgent(root, "poteto-agent", "poteto-agent.md"),
       commentSicko: loadBundledAgent(root, "comment-sicko", "comment-sicko.md"),
@@ -291,7 +281,6 @@ export function loadPstackCatalog(): PstackCatalog {
       ),
     },
     harnessDocPath,
-    harnessDoc,
   };
 
   return cachedCatalog;

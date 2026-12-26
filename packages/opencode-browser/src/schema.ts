@@ -6,7 +6,7 @@ interface EffectSchemaDocument {
   readonly definitions: Record<string, unknown>;
 }
 
-export interface EffectSchemaLike {
+interface EffectSchemaLike {
   readonly isSchema: (value: unknown) => boolean;
   readonly toJsonSchemaDocument: (
     schema: unknown,
@@ -57,7 +57,7 @@ function extractSchema(mod: unknown): EffectSchemaLike | undefined {
  * Lazily loads the host-shared `effect` `Schema` module without bundling a duplicate copy.
  * Tries dynamic ESM import first, then resolves `effect` relative to `@opencode/plugin`.
  */
-export async function loadEffectSchema(): Promise<EffectSchemaLike> {
+async function loadEffectSchema(): Promise<EffectSchemaLike> {
   if (effectSchemaPromise !== undefined) return effectSchemaPromise;
   effectSchemaPromise = (async () => {
     try {

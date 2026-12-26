@@ -52,17 +52,20 @@ function rpcError(id: unknown, code: number, message: string) {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function handleRpc(
   service: MailboxService,
   auth: Exclude<CredentialAuthResult, { readonly state: "unauthenticated" }>,
-  message: any,
+  message: unknown,
 ): unknown {
-  if (message === null || typeof message !== "object" || Array.isArray(message)) {
+  if (!isRecord(message)) {
     return rpcError(null, -32600, "Invalid Request");
   }
-  const id = message.id;
-  const method = message.method;
-  const params = message.params ?? {};
+  const { id, method } = message;
+  const params = isRecord(message.params) ? message.params : {};
 
   if (method === "notifications/initialized" || method === "notifications/cancelled") {
     return undefined;
@@ -178,7 +181,7 @@ export async function startMailboxMcpServer(service: MailboxService): Promise<Ma
       if (responded) return;
       responded = true;
       const raw = Buffer.concat(chunks).toString("utf8");
-      let payload: any;
+      let payload: unknown;
       try {
         payload = JSON.parse(raw);
       } catch {
@@ -188,7 +191,8 @@ export async function startMailboxMcpServer(service: MailboxService): Promise<Ma
 
       const auth = service.authenticateCredential(token);
       if (auth.state === "unauthenticated") {
-        jsonResponse(res, 401, rpcError(payload?.id ?? null, -32001, "Unauthenticated"));
+        const requestId = isRecord(payload) ? (payload.id ?? null) : null;
+        jsonResponse(res, 401, rpcError(requestId, -32001, "Unauthenticated"));
         return;
       }
 

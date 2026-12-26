@@ -12,19 +12,26 @@ import { isTone, type Tone } from "./inline";
 import { RENDER_LIMITS } from "./limits";
 
 type ChartAxes = { xLabel?: string; yLabel?: string };
+type CategoryChartBase = { labels: string[]; series: { name: string; values: (number | null)[] }[]; trimmed?: number };
+
+export type BarChartSpec = CategoryChartBase &
+  (
+    | ({
+        type: "bar";
+        height?: number;
+        variant?: "grouped" | "stacked";
+        stackGroups?: Record<string, string>;
+      } & ChartAxes)
+    | ({ type: "horizontalBar"; variant?: "grouped" | "stacked" } & ChartAxes)
+  );
 
 export type ChartSpec =
-  | ({ labels: string[]; series: { name: string; values: (number | null)[] }[]; trimmed?: number } & (
-      | ({
-          type: "bar";
-          height?: number;
-          variant?: "grouped" | "stacked";
-          stackGroups?: Record<string, string>;
-        } & ChartAxes)
-      | ({ type: "horizontalBar"; variant?: "grouped" | "stacked" } & ChartAxes)
-      | ({ type: "line" | "area"; height?: number; variant?: "linear" | "step" | "natural" } & ChartAxes)
-      | { type: "radar" }
-    ))
+  | BarChartSpec
+  | (CategoryChartBase &
+      (
+        | ({ type: "line" | "area"; height?: number; variant?: "linear" | "step" | "natural" } & ChartAxes)
+        | { type: "radar" }
+      ))
   | ({
       type: "scatter";
       series: { name: string; points: { x: number; y: number; z?: number; label?: string }[] }[];

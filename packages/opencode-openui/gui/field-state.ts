@@ -1,11 +1,10 @@
 import { isISODate, validateRules } from "../shared/control-rules";
-import type { ControlNode, FormField } from "../shared/controls";
-import type { CardDocument, DisplayNode } from "../shared/display";
+import type { ControlNode, EditableTableControl, FormField } from "../shared/controls";
+import type { CardDocument, DisplayNode, FormNode } from "../shared/display";
 import type { EditableTableRow, InputValue, OpenUIInputs } from "../shared/inputs";
 import { RENDER_LIMITS } from "../shared/limits";
 import { isWebUrl } from "../shared/url";
 
-export type Table = Extract<ControlNode, { kind: "editableTable" }>;
 export type DateRange = { start: string; end: string };
 type RowDraft = {
   id: string;
@@ -153,10 +152,7 @@ export function valueProblem(field: FormField, value: InputValue | undefined): s
   return rule && `rules.${rule}`;
 }
 
-export function reviewForm(
-  form: Extract<DisplayNode, { kind: "form" }>,
-  state: FieldState,
-): { valid: boolean; fields: Record<string, unknown> } {
+export function reviewForm(form: FormNode, state: FieldState): { valid: boolean; fields: Record<string, unknown> } {
   const entries: [string, unknown][] = [];
   let valid = true;
   for (const field of form.fields) {
@@ -170,11 +166,11 @@ export function reviewForm(
   return { valid, fields: Object.fromEntries(entries) };
 }
 
-export function createRowDraft(row: EditableTableRow, columns: Table["columns"]): RowDraft {
+export function createRowDraft(row: EditableTableRow, columns: EditableTableControl["columns"]): RowDraft {
   return { id: row.id, original: JSON.stringify(row.values), columns: JSON.stringify(columns), changes: new Map() };
 }
 
-export function unchangedRow(draft: RowDraft, rows: EditableTableRow[], columns: Table["columns"]) {
+export function unchangedRow(draft: RowDraft, rows: EditableTableRow[], columns: EditableTableControl["columns"]) {
   const row = rows.find((r) => r.id === draft.id);
   if (row && draft.original === JSON.stringify(row.values) && draft.columns === JSON.stringify(columns)) return row;
 }
@@ -188,7 +184,7 @@ export function updateRowDraft(draft: RowDraft, key: string, original: string | 
 export function submitRowDraft(
   local: LocalField,
   draft: RowDraft,
-  columns: Table["columns"],
+  columns: EditableTableControl["columns"],
   row: EditableTableRow,
   rows: EditableTableRow[],
 ) {
@@ -206,7 +202,10 @@ export function submitRowDraft(
   return rows.map((r) => (r.id === row.id ? { ...r, values } : r));
 }
 
-function tableCell(column: Table["columns"][number], text: string): { value: string | number } | { message: string } {
+function tableCell(
+  column: EditableTableControl["columns"][number],
+  text: string,
+): { value: string | number } | { message: string } {
   if (text.length > RENDER_LIMITS.textChars) return { message: "fields.tooLong" };
   switch (column.type) {
     case "number": {

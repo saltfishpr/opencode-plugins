@@ -9,16 +9,9 @@ import { BrowserService } from "./service.js";
 const PLUGIN_ID = "opencode-browser";
 const stateKey = Symbol.for("opencode-browser/server-state/v1");
 
-interface LocationRegistrations {
-  readonly disposables: Registration[];
-  readonly rpc?: RpcRegistration<typeof BrowserRpc>;
-  readonly stopEvents: () => Promise<void>;
-}
-
 interface SharedState {
   readonly service: BrowserService;
   refs: number;
-  readonly registrations: Map<Plugin.Context, LocationRegistrations>;
 }
 
 const scope = globalThis as typeof globalThis & { [stateKey]?: SharedState };
@@ -27,7 +20,7 @@ function getState(): SharedState {
   const existing = scope[stateKey];
   if (existing !== undefined) return existing;
   const service = new BrowserService();
-  const state: SharedState = { service, refs: 0, registrations: new Map() };
+  const state: SharedState = { service, refs: 0 };
   scope[stateKey] = state;
   return state;
 }
@@ -140,7 +133,6 @@ export default Plugin.define({
         clearTimeout(deferredRewrapTimer);
         deferredRewrapTimer = undefined;
       }
-      state.registrations.delete(ctx);
       await stopEvents?.().catch(() => {});
       await rpc?.dispose().catch(() => {});
       await promptHook?.dispose().catch(() => {});
@@ -223,7 +215,6 @@ export default Plugin.define({
         },
       });
 
-      state.registrations.set(ctx, { disposables, rpc, stopEvents });
       return cleanup;
     } catch (error) {
       await cleanup();

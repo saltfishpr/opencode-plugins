@@ -18,7 +18,7 @@ const MailboxToolInputSchema = z.object({
   key: z.string().optional().describe("Caller-chosen idempotency key, 1-64 printable ASCII characters."),
   body: z.string().optional().describe("Message body, at most 8 KiB UTF-8."),
   kind: z.enum(["finding", "dependency", "question", "handoff"]).optional().describe("Message kind."),
-  priority: z.enum(["normal", "high"]).optional().describe("Message priority filter."),
+  priority: z.enum(["normal", "high"]).optional().describe("Message priority."),
   ack_required: z.boolean().optional().describe("Ask the recipient to acknowledge the message."),
   reply_to: z.string().optional().describe("Message id you received and are replying to."),
   after_seq: z.number().optional().describe("For inbox: only return messages after this sequence."),

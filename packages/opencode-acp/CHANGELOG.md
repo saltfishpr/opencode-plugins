@@ -1,5 +1,11 @@
 # @saltfishpr/opencode-acp
 
+## 0.5.0
+
+### Minor Changes
+
+- 24fefb6: Add a visible scrollbar and a jump-to-bottom button to the ACP task timeline. The scrollbar tracks the current position while scrolling, and the button returns the timeline to the latest output and resumes automatic bottom-following.
+
 ## 0.4.0
 
 ### Minor Changes

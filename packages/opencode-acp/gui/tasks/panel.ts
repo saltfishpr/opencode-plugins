@@ -351,9 +351,14 @@ export function registerTasksPanel(ctx: WindowContext, state: AcpState): void {
         const appearanceVersion = `${I18n.Locale().id}|${Theme.Current().id}|${view.dark}`;
         const listVersion = `${state.tasksVersion()}|${appearanceVersion}|${target.key}|${target.directory}`;
         if (selectedTaskId !== null) {
-          const memoKey = `detail|${listVersion}|${state.timelineVersion()}|${selectedTaskId}|${state.resources.allImageState()}|${state.resources.diffVersions()}`;
+          const memoKey = `detail|${listVersion}|${state.timelineVersion()}|${selectedTaskId}|${state.resources.allImageState()}|${state.resources.diffVersions()}|${props.height}`;
           return view.Memo(`acp-panel-${props.sessionId}`, memoKey, () =>
-            renderTaskTimeline({ ...timelineServices, view, state, target }, selectedTaskId, appearanceVersion),
+            renderTaskTimeline(
+              { ...timelineServices, view, state, target },
+              selectedTaskId,
+              appearanceVersion,
+              props.height,
+            ),
           );
         }
 

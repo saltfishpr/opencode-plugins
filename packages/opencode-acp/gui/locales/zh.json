@@ -92,6 +92,7 @@
   "timeline.empty": "暂无时间线记录。",
   "timeline.waitingOutput": "正在等待 Agent 输出…",
   "timeline.notFound": "该任务已不存在。",
+  "timeline.jumpToBottom": "到底部",
   "timeline.copy": "复制",
   "timeline.copied": "已复制",
   "timeline.thought": "思考",

@@ -96,6 +96,7 @@
   "timeline.empty": "No timeline events yet.",
   "timeline.waitingOutput": "Waiting for agent output…",
   "timeline.notFound": "This task no longer exists.",
+  "timeline.jumpToBottom": "Jump to bottom",
   "timeline.copy": "Copy",
   "timeline.copied": "Copied",
   "timeline.thought": "Thought",

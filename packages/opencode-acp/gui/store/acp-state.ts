@@ -11,6 +11,13 @@ export { isTaskActive };
 export type TaskListError = "unavailable" | "loadFailed";
 export type TimelineStatus = "loading" | "ready" | "error";
 
+export interface TimelineScrollState {
+  readonly y: number;
+  readonly maxY: number;
+  readonly fy: number;
+  readonly jump: number;
+}
+
 export interface SessionTarget {
   readonly serverId: string;
   readonly sessionId: string;
@@ -61,6 +68,9 @@ export interface AcpState {
   getTimeline(target: SessionTarget, taskId: string): ActiveTimeline;
   retryTimeline(target: SessionTarget, taskId: string): void;
   teardownTimeline(): void;
+  timelineScroll(taskId: string): TimelineScrollState;
+  noteTimelineScroll(taskId: string, y: number, maxY: number): void;
+  jumpTimelineToBottom(taskId: string): void;
   bumpItem(seq: number): void;
   itemVersion(seq: number): number;
   isExpanded(key: string, defaultValue: boolean): boolean;
@@ -86,6 +96,7 @@ interface ActiveTimelineInternal extends ActiveTimeline {
   buffered: TimelinePatchEvent[];
   readonly expanded: Map<string, boolean>;
   readonly itemVer: Map<number, number>;
+  scroll: TimelineScrollState;
   fetchGen: number;
   resyncScheduled: boolean;
   resyncTimer?: TaskHandle;
@@ -95,9 +106,14 @@ const EMPTY_TASKS: readonly TaskSummary[] = [];
 const RESYNC_DELAY_SECONDS = 0.15;
 const MAX_HOT_SELECTED = 64;
 const MAX_HOT_LEN = 512;
+const EMPTY_TIMELINE_SCROLL: TimelineScrollState = Object.freeze({ y: 0, maxY: 0, fy: 0, jump: 0 });
 
 const sessionKeyOf = (serverId: string, sessionId: string) => `${serverId}\n${sessionId}`;
 const stopKeyOf = (sessionKey: string, taskId: string) => `${sessionKey}\n${taskId}`;
+
+function emptyScroll(jump: number): TimelineScrollState {
+  return jump === 0 ? EMPTY_TIMELINE_SCROLL : { y: 0, maxY: 0, fy: 0, jump };
+}
 
 function sortTasks(tasks: readonly TaskSummary[]): TaskSummary[] {
   return [...tasks].sort((a, b) =>
@@ -144,6 +160,29 @@ export function createAcpState(ctx: WindowContext): AcpState {
   function bumpItem(seq: number): void {
     if (activeTimeline === null) return;
     activeTimeline.itemVer.set(seq, (activeTimeline.itemVer.get(seq) ?? 0) + 1);
+    notifyTimeline();
+  }
+
+  function timelineScroll(taskId: string): TimelineScrollState {
+    return activeTimeline !== null && activeTimeline.taskId === taskId ? activeTimeline.scroll : EMPTY_TIMELINE_SCROLL;
+  }
+
+  function noteTimelineScroll(taskId: string, y: number, maxY: number): void {
+    const tl = activeTimeline;
+    if (tl === null || tl.taskId !== taskId) return;
+    const safeMaxY = Number.isFinite(maxY) ? Math.max(0, maxY) : 0;
+    const safeY = Number.isFinite(y) ? Math.min(safeMaxY, Math.max(0, y)) : 0;
+    if (safeY === tl.scroll.y && safeMaxY === tl.scroll.maxY) return;
+    const fy = safeMaxY > 0 ? safeY / safeMaxY : 0;
+    tl.scroll = { y: safeY, maxY: safeMaxY, fy, jump: tl.scroll.jump };
+    notifyTimeline();
+  }
+
+  function jumpTimelineToBottom(taskId: string): void {
+    const tl = activeTimeline;
+    if (tl === null || tl.taskId !== taskId) return;
+    if (tl.scroll.maxY <= 0) return;
+    tl.scroll = { y: tl.scroll.maxY, maxY: tl.scroll.maxY, fy: 1, jump: tl.scroll.jump + 1 };
     notifyTimeline();
   }
 
@@ -268,6 +307,7 @@ export function createAcpState(ctx: WindowContext): AcpState {
         resources.clear();
         tl.expanded.clear();
         tl.itemVer.clear();
+        tl.scroll = emptyScroll(tl.scroll.jump);
       } else if (prevState !== null) {
         // Resync over an existing state: bump item versions so `ui.each` refreshes updated rows.
         for (const item of replayed.state.items) tl.itemVer.set(item.seq, (tl.itemVer.get(item.seq) ?? 0) + 1);
@@ -315,6 +355,7 @@ export function createAcpState(ctx: WindowContext): AcpState {
       buffered: [],
       expanded: new Map(),
       itemVer,
+      scroll: EMPTY_TIMELINE_SCROLL,
       fetchGen: 0,
       resyncScheduled: false,
       itemVersion: (seq) => itemVer.get(seq) ?? 0,
@@ -573,6 +614,7 @@ export function createAcpState(ctx: WindowContext): AcpState {
       resources.clear();
       tl.expanded.clear();
       tl.itemVer.clear();
+      tl.scroll = emptyScroll(tl.scroll.jump);
     }
     tl.state = applied.state;
     for (const seq of applied.changedSeqs) tl.itemVer.set(seq, (tl.itemVer.get(seq) ?? 0) + 1);
@@ -669,6 +711,9 @@ export function createAcpState(ctx: WindowContext): AcpState {
     getTimeline,
     retryTimeline,
     teardownTimeline,
+    timelineScroll,
+    noteTimelineScroll,
+    jumpTimelineToBottom,
     bumpItem,
     itemVersion: (seq: number): number => activeTimeline?.itemVer.get(seq) ?? 0,
     isExpanded: (key: string, defaultValue: boolean): boolean => activeTimeline?.expanded.get(key) ?? defaultValue,

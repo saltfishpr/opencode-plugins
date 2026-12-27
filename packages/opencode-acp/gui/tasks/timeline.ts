@@ -41,10 +41,16 @@ function renderTimelineItem(ctx: TimelineRenderContext, item: TimelineItemDto, i
   }
 }
 
-export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, appearanceVersion: string): UiNode {
+export function renderTaskTimeline(
+  ctx: TimelineRenderContext,
+  taskId: string,
+  appearanceVersion: string,
+  panelHeight: number,
+): UiNode {
   const { I18n, view, state, target } = ctx;
 
   const tl = state.getTimeline(target, taskId);
+  const scroll = state.timelineScroll(taskId);
   const task = state.getTask(target.key, taskId) ?? tl.fetchedTask;
   const active = task !== undefined && isTaskActive(task.status);
   const stopping = state.isStopping(target.key, taskId);
@@ -239,25 +245,91 @@ export function renderTaskTimeline(ctx: TimelineRenderContext, taskId: string, a
     );
   }
 
+  const fy = Math.min(1, Math.max(0, scroll.fy));
+  const viewportEstimate = Math.max(120, panelHeight - 66);
+  const thumbPercent = Math.min(100, Math.max(8, (viewportEstimate / (viewportEstimate + scroll.maxY)) * 100));
+  const thumbHeight = `${thumbPercent.toFixed(2)}%` as `${number}%`;
+
+  const timelineOverlays: UiNode[] = [];
+  if (scroll.maxY > 0.5) {
+    timelineOverlays.push(
+      ui.col(
+        {
+          key: `acp-tl-scrollbar-${taskId}`,
+          pin: { right: 2, top: 8, bottom: 8 },
+          w: 4,
+          align: "center",
+        },
+        [
+          ui.spacer({ grow: Math.max(0.0001, fy) }),
+          ui.box({
+            key: `acp-tl-scrollbar-thumb-${taskId}`,
+            w: 4,
+            h: thumbHeight,
+            radius: 2,
+            fill: "border-weak",
+            hover: "border-strong",
+          }),
+          ui.spacer({ grow: Math.max(0.0001, 1 - fy) }),
+        ],
+      ),
+    );
+  }
+
+  if (scroll.maxY > 0.5 && scroll.maxY - scroll.y > 1) {
+    timelineOverlays.push(
+      ui.box(
+        {
+          key: `acp-tl-jump-bottom-wrap-${taskId}`,
+          pin: { right: 14, bottom: 12 },
+          radius: 13,
+          fill: "surface-2",
+          border: "border-weak",
+          borderWidth: 1,
+          shadow: "floating",
+        },
+        [
+          ui.iconButton({
+            key: `acp-tl-jump-bottom-${taskId}`,
+            icon: "arrow-down-to-line",
+            size: "small",
+            variant: "neutral",
+            label: I18n.T("timeline.jumpToBottom"),
+            help: I18n.T("timeline.jumpToBottom"),
+            onPress: view.Handler(() => {
+              state.jumpTimelineToBottom(taskId);
+            }),
+          }),
+        ],
+      ),
+    );
+  }
+
   return ui.col({ key: `acp-detail-root-${taskId}`, w: "full", h: "full" }, [
     ui.col({ key: "acp-detail-header", w: "full", shrink: false }, [
       ui.row({ w: "full", align: "center", gap: 6, px: 10, py: 8 }, headerChildren),
       metaRow,
       ui.divider(),
     ]),
-    ui.col(
-      {
-        key: `acp-timeline-scroll-${taskId}`,
-        w: "full",
-        grow: 1,
-        minH: 0,
-        scrollY: true,
-        stickBottom: true,
-        px: 12,
-        py: 12,
-        gap: 10,
-      },
-      bodyChildren,
-    ),
+    ui.col({ key: `acp-timeline-viewport-${taskId}`, w: "full", grow: 1, minH: 0 }, [
+      ui.col(
+        {
+          key: `acp-timeline-scroll-${taskId}-${scroll.jump}`,
+          w: "full",
+          grow: 1,
+          minH: 0,
+          scrollY: true,
+          stickBottom: true,
+          px: 12,
+          py: 12,
+          gap: 10,
+          onScroll: view.Handler((ev) => {
+            state.noteTimelineScroll(taskId, ev.y ?? 0, ev.maxY ?? 0);
+          }),
+        },
+        bodyChildren,
+      ),
+      ...timelineOverlays,
+    ]),
   ]);
 }

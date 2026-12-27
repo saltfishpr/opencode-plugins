@@ -731,6 +731,7 @@ export function createNavigator(
         data.metaVersion(),
         prefs.version(),
         queryText,
+        editor.Version(),
         currentKeyOf(current),
         serversKey,
         themeKey,

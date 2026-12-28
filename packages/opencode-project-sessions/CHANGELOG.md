@@ -1,5 +1,11 @@
 # @saltfishpr/opencode-project-sessions
 
+## 0.2.2
+
+### Patch Changes
+
+- 116a66c: Refresh the Project Sessions search field when its editor focus, selection, or IME composition changes, so clicking the search box shows the caret and typing works immediately.
+
 ## 0.2.1
 
 ### Patch Changes

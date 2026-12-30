@@ -21,6 +21,8 @@ import {
 import { logWarn } from "./log.js";
 import type { PstackServer } from "./server.js";
 
+export type DelegateMailboxOption = boolean | { readonly group: string };
+
 export interface DelegateInput {
   readonly prompt: string;
   readonly role?: string;
@@ -33,7 +35,7 @@ export interface DelegateInput {
   readonly files?: readonly string[];
   readonly background?: boolean;
   readonly title?: string;
-  readonly mailbox?: boolean;
+  readonly mailbox?: DelegateMailboxOption;
 }
 
 export interface DelegateCallContext {
@@ -49,7 +51,11 @@ export interface DelegateResult {
   readonly agent: string;
   readonly model: string;
   readonly worktreeDirectory?: string;
-  readonly mailbox?: { readonly address: string; readonly parentAddress: string };
+  readonly mailbox?: {
+    readonly address: string;
+    readonly parentAddress: string;
+    readonly group: string | null;
+  };
   readonly status: "running" | "completed" | "failed" | "interrupted";
   readonly output?: string;
   readonly warning?: string;
@@ -131,12 +137,14 @@ export class DelegateManager {
 
     let mailboxReservation: MailboxSessionReservation | undefined;
     let warning = resolvedModel.warning;
-    if (input.mailbox === true) {
+    const mailboxOption = parseMailboxOption(input.mailbox);
+    if (mailboxOption.enabled) {
       try {
         mailboxReservation = await this.ctx.rpc(MailboxRpc).reserveSession({
           parentSessionID: callCtx.sessionID,
           parentAgent: callCtx.agent,
           ...(isResume && existingSession !== undefined ? { resumeSessionID: existingSession.id } : {}),
+          ...(mailboxOption.group !== undefined ? { group: mailboxOption.group } : {}),
           ...(input.title !== undefined && input.title.trim().length > 0
             ? { alias: input.title.trim(), title: input.title.trim() }
             : { alias: targetAgent }),
@@ -238,6 +246,7 @@ export class DelegateManager {
               mailbox: {
                 address: mailboxReservation.address,
                 parentAddress: mailboxReservation.parentAddress,
+                group: mailboxReservation.group,
               },
             }
           : {}),
@@ -261,6 +270,7 @@ export class DelegateManager {
             mailbox: {
               address: mailboxReservation.address,
               parentAddress: mailboxReservation.parentAddress,
+              group: mailboxReservation.group,
             },
           }
         : {}),
@@ -596,6 +606,16 @@ function truncateText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const omitted = text.length - maxChars;
   return `${text.slice(0, maxChars)}\n\n[truncated ${omitted} characters]`;
+}
+
+function parseMailboxOption(
+  mailbox: DelegateMailboxOption | undefined,
+): { readonly enabled: true; readonly group?: string } | { readonly enabled: false } {
+  if (mailbox === true) return { enabled: true };
+  if (typeof mailbox === "object" && mailbox !== null) {
+    return { enabled: true, group: mailbox.group };
+  }
+  return { enabled: false };
 }
 
 function isRpcUnavailableError(error: unknown): boolean {

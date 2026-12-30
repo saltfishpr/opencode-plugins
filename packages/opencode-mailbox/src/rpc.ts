@@ -1,6 +1,23 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { z } from "zod";
 
+export const MAX_GROUP_NAME_LENGTH = 32;
+
+/**
+ * Normalizes a communication group name to lowercase ASCII letters, digits, and hyphens.
+ * Returns `undefined` when the normalized name is empty or exceeds `MAX_GROUP_NAME_LENGTH`.
+ */
+export function normalizeGroupName(raw: string): string | undefined {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (cleaned.length === 0 || cleaned.length > MAX_GROUP_NAME_LENGTH) return undefined;
+  return cleaned;
+}
+
 const NonEmptyString = z.string().trim().min(1);
 
 export const MailboxErrorCodeSchema = z.enum([
@@ -14,6 +31,11 @@ export const MailboxErrorCodeSchema = z.enum([
   "parent_unavailable",
   "mcp_endpoint_unavailable",
   "invalid_external_ref",
+  "invalid_group",
+  "group_forbidden",
+  "group_mismatch",
+  "group_limit",
+  "group_unavailable",
   "internal_error",
 ]);
 
@@ -63,6 +85,7 @@ export const MailboxSessionReservationSchema = z
     state: z.enum(["pending", "active"]),
     address: z.string(),
     parentAddress: z.string(),
+    group: z.string().nullable(),
     constantBlock: z.string(),
     reused: z.boolean(),
   })
@@ -74,6 +97,7 @@ export const MailboxMcpReservationSchema = z
     state: z.literal("pending"),
     address: z.string(),
     parentAddress: z.string(),
+    group: z.string().nullable(),
     constantBlock: z.string(),
     mcp: MailboxHttpMcpConfigSchema,
   })
@@ -93,6 +117,7 @@ export const ReserveSessionInputSchema = z.strictObject({
   resumeSessionID: NonEmptyString.optional(),
   alias: NonEmptyString.optional(),
   title: NonEmptyString.optional(),
+  group: z.string().optional(),
 });
 
 export const ActivateSessionInputSchema = z.strictObject({
@@ -107,6 +132,7 @@ export const ReserveMcpInputSchema = z.strictObject({
   parentAgent: NonEmptyString.optional(),
   alias: NonEmptyString.optional(),
   title: NonEmptyString.optional(),
+  group: z.string().optional(),
   externalRefs: z.array(MailboxExternalRefSchema).max(8).optional(),
 });
 

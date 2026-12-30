@@ -24,6 +24,16 @@ const AcpAgentsInputSchema = z.object({
   refresh: z.boolean().optional().describe("When true, bypasses the probe cache and re-probes."),
 });
 
+const AcpMailboxOptionSchema = z.union([
+  z.boolean(),
+  z.strictObject({
+    group: z
+      .string()
+      .min(1)
+      .describe("Communication group name (normalized to 1-32 lowercase letters, digits, or hyphens)."),
+  }),
+]);
+
 const AcpDelegateInputSchema = z.object({
   agent: z.string().optional().describe("Target ACP agent ID (required when starting a new task)."),
   task_id: z
@@ -46,12 +56,9 @@ const AcpDelegateInputSchema = z.object({
     .describe(
       "Optional thinking level ID; only set when needed or explicitly requested. Do not guess IDs—inspect supported values with `acp_agents({ agent })` first.",
     ),
-  mailbox: z
-    .boolean()
-    .optional()
-    .describe(
-      "When true, allocate an opencode-mailbox address and inject the local HTTP MCP mailbox server for this new ACP task.",
-    ),
+  mailbox: AcpMailboxOptionSchema.optional().describe(
+    'Enable opencode-mailbox for this new ACP task via the local HTTP MCP server. Pass `true` for default family mode (e.g. `mailbox: true`), or `{ group: "<name>" }` to assign a communication group and shared group board (e.g. `mailbox: { group: "api" }`, root session only).',
+  ),
 });
 
 export interface RegisterAcpToolsDeps {
@@ -223,7 +230,7 @@ export async function registerAcpTools(ctx: Plugin.Context, deps: RegisterAcpToo
         editor.add({
           name: "delegate",
           description:
-            'Delegate a task asynchronously to a configured external ACP agent, or send a follow-up prompt to an existing task by `task_id` (passing an active `task_id` interrupts the in-flight turn and redirects the task). Before delegating a new task, call `acp_agents()` to check currently enabled agents and their default modes; call `acp_agents({ agent })` only when you need to inspect supported `model` or `thinking_level` IDs. New tasks start with fresh context—include all relevant context, file paths, and instructions when `task_id` is omitted. Set `mailbox: true` on a new task to allocate an opencode-mailbox address and configure the local HTTP MCP mailbox server. Returns immediately with a `task_id`; a `<background-result type="acp" task_id="...">` message is delivered back to this session automatically when the task finishes. Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the task\'s progress.',
+            'Delegate a task asynchronously to a configured external ACP agent, or send a follow-up prompt to an existing task by `task_id` (passing an active `task_id` interrupts the in-flight turn and redirects the task). Before delegating a new task, call `acp_agents()` to check currently enabled agents and their default modes; call `acp_agents({ agent })` only when you need to inspect supported `model` or `thinking_level` IDs. New tasks start with fresh context—include all relevant context, file paths, and instructions when `task_id` is omitted. On a new task, pass `mailbox: true` for default family mode or `mailbox: { group: "api" }` to assign a communication group and shared group board (root session only) via the local HTTP MCP mailbox server. Returns immediately with a `task_id`; a `<background-result type="acp" task_id="...">` message is delivered back to this session automatically when the task finishes. Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the task\'s progress.',
           input: AcpDelegateInputSchema,
           options: { namespace: ACP_NAMESPACE, codemode: false },
           execute: async (input, toolCtx) => {

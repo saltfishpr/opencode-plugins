@@ -11,6 +11,7 @@ export interface ResolvedTreeScope {
   readonly projectID: string;
   readonly directory: string;
   readonly parentSessionID: string;
+  readonly isConfirmedRoot: boolean;
 }
 
 export function sessionOwnerKey(sessionID: string): string {
@@ -41,6 +42,7 @@ export async function resolveOpenCodeTreeScope(
   let rootSessionID = parentSessionID;
   let projectID = String(ctx.location.project.id);
   let directory = String(ctx.location.directory);
+  let isConfirmedRoot = false;
   const seen = new Set<string>();
 
   for (let depth = 0; depth < 32; depth += 1) {
@@ -51,8 +53,12 @@ export async function resolveOpenCodeTreeScope(
     rootSessionID = String(session.id);
     projectID = String(session.projectID ?? projectID);
     directory = String(session.location.directory ?? directory);
-    if (session.parentID === undefined) break;
+    if (session.parentID === undefined) {
+      isConfirmedRoot = depth === 0 && rootSessionID === parentSessionID;
+      break;
+    }
     cursor = String(session.parentID);
+    rootSessionID = cursor;
   }
 
   return {
@@ -61,5 +67,6 @@ export async function resolveOpenCodeTreeScope(
     projectID,
     directory,
     parentSessionID,
+    isConfirmedRoot,
   };
 }

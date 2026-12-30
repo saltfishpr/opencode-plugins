@@ -142,6 +142,7 @@ async function handleRequest(message) {
           action: "send",
           to: "parent",
           key: "acp-e2e-1",
+          title: "ACP child hello",
           body: "hello from acp child",
           kind: "finding",
         },

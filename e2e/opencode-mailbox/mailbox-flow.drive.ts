@@ -92,6 +92,7 @@ export default OpenCodeDriver.use(
                     action: "send",
                     to: "parent",
                     key: "native-e2e-1",
+                    title: "Native child hello",
                     body: "hello from native child",
                     kind: "finding",
                   },

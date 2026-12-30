@@ -8,7 +8,7 @@
 
 - 未触发 pstack 的普通会话不附加 pstack 的运行时提示词；用户可以在原有会话中按需调用工作流，也可以切换至 `poteto` 主 Agent 持续生效。
 - CLI、TUI 与 Desktop 消费同一组 Server 注册项，本包没有独立的 TUI 插件入口；Desktop 另提供按服务器生效的设置页，目标服务器未加载 pstack 时显示不可用，绝不把配置写入另一台服务器。
-- `@saltfishpr/opencode-mailbox` 只是提供 `/rpc` 定义的工作区依赖，运行时目标服务器未必启用。目标服务器未加载 `opencode-mailbox` 时，pstack 忽略 `mailbox: true`，返回告警并继续无邮箱委派。
+- `@saltfishpr/opencode-mailbox` 只是提供 `/rpc` 定义的工作区依赖，运行时目标服务器未必启用。目标服务器未加载 `opencode-mailbox` 时，pstack 忽略 `mailbox`（`true` 或 `{ group }`），返回告警并继续无邮箱委派。
 
 ## 宿主约束与前置事实
 
@@ -54,15 +54,15 @@
 
 **`readonly: true` 不是文件系统沙箱**：它仅在创建子会话时拒绝 `edit`，不限制 Shell、MCP 或数据发往外部模型 Provider。恢复已有会话时沿用原目录，不重建 worktree，也不重新应用 `readonly` 或替换宿主会话本身的 Agent。释放 Location 会停止后台完成监听，但不会删除子会话或 worktree。
 
-显式传入 `mailbox: true` 时执行以下三方协议：
+显式传入 `mailbox: true` 或 `mailbox: { group }` 时执行以下三方协议：
 
 ```mermaid
 sequenceDiagram
   participant P as pstack
   participant M as opencode-mailbox
   participant H as OpenCode Server
-  P->>M: reserveSession(resumeSessionID?)
-  M-->>P: mailboxId、state、父子地址、constantBlock、reused
+  P->>M: reserveSession(resumeSessionID?, group?)
+  M-->>P: mailboxId、state、父子地址、group、constantBlock、reused
   P->>H: 新建或复用原生会话
   P->>M: activateSession(mailboxId, sessionID)
   P->>H: 写入邮箱指令，再发送任务 prompt

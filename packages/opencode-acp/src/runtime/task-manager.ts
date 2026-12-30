@@ -6,7 +6,7 @@ import type { McpServer } from "@agentclientprotocol/sdk";
 import type { Plugin } from "@opencode/plugin";
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 import { BrowserRpc, type BrowserHttpMcpConfig } from "@saltfishpr/opencode-browser/rpc";
-import { MailboxRpc, type MailboxMcpReservation } from "@saltfishpr/opencode-mailbox/rpc";
+import { MailboxRpc, normalizeGroupName, type MailboxMcpReservation } from "@saltfishpr/opencode-mailbox/rpc";
 
 import {
   AcpAuthRequiredError,
@@ -63,6 +63,8 @@ interface TaskContextState {
   lastCompactionId: string | null | undefined;
 }
 
+export type DelegateMailboxOption = boolean | { readonly group: string };
+
 export interface DelegateInput {
   readonly agent?: string;
   readonly task_id?: string;
@@ -70,7 +72,7 @@ export interface DelegateInput {
   readonly title?: string;
   readonly model?: string;
   readonly thinking_level?: string;
-  readonly mailbox?: boolean;
+  readonly mailbox?: DelegateMailboxOption;
 }
 
 export interface DelegateToolContext {
@@ -155,6 +157,16 @@ function formatError(error: unknown): string {
     return (error as { message: string }).message;
   }
   return String(error);
+}
+
+function parseMailboxOption(
+  mailbox: DelegateMailboxOption | undefined,
+): { readonly enabled: true; readonly group?: string } | { readonly enabled: false } {
+  if (mailbox === true) return { enabled: true };
+  if (typeof mailbox === "object" && mailbox !== null) {
+    return { enabled: true, group: mailbox.group };
+  }
+  return { enabled: false };
 }
 
 function isRpcUnavailableError(error: unknown): boolean {
@@ -716,10 +728,18 @@ export class TaskManager {
 
       // Re-read after awaiting store/getAgent: a concurrent delegate, hard stop, or turn completion may have raced in.
       const currentTask = this.runtimeTasks.get(taskId);
-      const warning =
-        input.mailbox === true && currentTask?.mailboxReservation === undefined
-          ? "Mailbox cannot be enabled on an existing ACP task; ignored."
-          : undefined;
+      const mailboxOption = parseMailboxOption(input.mailbox);
+      let warning: string | undefined;
+      if (mailboxOption.enabled) {
+        if (currentTask?.mailboxReservation === undefined) {
+          warning = "Mailbox cannot be enabled on an existing ACP task; ignored.";
+        } else if (mailboxOption.group !== undefined) {
+          const normalized = normalizeGroupName(mailboxOption.group);
+          if (normalized !== currentTask.mailboxReservation.group) {
+            warning = "Mailbox group cannot be changed on an existing ACP task; ignored.";
+          }
+        }
+      }
       const currentRecord = currentTask?.record ?? record;
       if (currentTask?.running && currentTask.stopReason !== "none") {
         throw new Error(
@@ -838,13 +858,15 @@ export class TaskManager {
     const title = input.title?.trim() || deriveTaskTitle(prompt);
     let mailboxReservation: MailboxMcpReservation | undefined;
     let warning: string | undefined;
-    if (input.mailbox === true) {
+    const mailboxOption = parseMailboxOption(input.mailbox);
+    if (mailboxOption.enabled) {
       try {
         mailboxReservation = await this.deps.ctx.rpc(MailboxRpc).reserveMcp({
           parentSessionID: toolCtx.sessionID,
           parentAgent: toolCtx.agent,
           alias: input.title?.trim() || agentConfig.id,
           title,
+          ...(mailboxOption.group !== undefined ? { group: mailboxOption.group } : {}),
           externalRefs: [{ namespace: "acp.task", id: taskId }],
         });
       } catch (error) {

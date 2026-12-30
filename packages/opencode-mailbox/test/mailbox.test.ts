@@ -9,7 +9,7 @@ import mailboxPlugin from "../src/index.js";
 import { MailboxRpc } from "../src/rpc.js";
 import { sessionOwnerKey } from "../src/scope.js";
 import { MailboxService } from "../src/service.js";
-import { CHILD_IDLE_TTL_MS } from "../src/store.js";
+import { BODY_TTL_MS, CHILD_IDLE_TTL_MS, MAX_GROUPS_PER_TREE } from "../src/store.js";
 
 interface FakeSession {
   readonly id: string;
@@ -75,6 +75,7 @@ describe("opencode-mailbox service and RPC", () => {
     );
     expect(grant.state).toBe("pending");
     expect(grant.reused).toBe(false);
+    expect(grant.group).toBeNull();
     // Pending child must not inherit parentAgent.
     expect(service.store.getMailbox(grant.mailboxId)?.agent).toBeNull();
 
@@ -110,15 +111,32 @@ describe("opencode-mailbox service and RPC", () => {
     const sent = service.executeForOwner(sessionOwnerKey("child-1"), "send", {
       to: "parent",
       key: "k-1",
+      title: "Schema nullable",
       body: "schema field is nullable",
       kind: "finding",
-    }) as { id: string; seq: number; status: string };
+    }) as { id: string; seq: number; status: string; board_unread_count?: number };
     expect(sent.status).toBe("queued");
     expect(sent.seq).toBe(1);
+    expect(sent.board_unread_count).toBeUndefined();
+
+    const childDir = service.executeForHostSession("child-1", "directory", {}) as {
+      self: { group: string | null };
+      board: unknown;
+      contacts: Array<{ address: string; relation: string }>;
+    };
+    expect(childDir.self.group).toBeNull();
+    expect(childDir.board).toBeNull();
+    expect(childDir.contacts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ address: grant.parentAddress, relation: "parent" }),
+        expect.objectContaining({ address: sibling.address, relation: "sibling" }),
+      ]),
+    );
 
     const duplicate = service.executeForHostSession("child-1", "send", {
       to: "parent",
       key: "k-1",
+      title: "Schema nullable",
       body: "schema field is nullable",
       kind: "finding",
     }) as { duplicate: boolean };
@@ -127,27 +145,63 @@ describe("opencode-mailbox service and RPC", () => {
       service.executeForHostSession("child-1", "send", {
         to: "parent",
         key: "k-1",
+        title: "Schema nullable",
         body: "changed",
         kind: "finding",
       }),
     ).toThrow("idempotency_conflict");
+    expect(() =>
+      service.executeForHostSession("child-1", "send", {
+        to: "parent",
+        key: "k-1",
+        title: "Schema nullable changed",
+        body: "schema field is nullable",
+        kind: "finding",
+      }),
+    ).toThrow("idempotency_conflict");
+    expect(() =>
+      service.executeForHostSession("child-1", "send", {
+        to: "parent",
+        key: "k-no-title",
+        body: "missing title",
+      }),
+    ).toThrow("missing_title");
+    expect(() =>
+      service.executeForHostSession("child-1", "send", {
+        to: "parent",
+        key: "k-long-title",
+        title: "x".repeat(121),
+        body: "title too long",
+      }),
+    ).toThrow("title_too_large");
 
-    const inbox = service.executeForHostSession("parent-1", "inbox", {}) as { messages: Array<{ id: string }> };
+    const inbox = service.executeForHostSession("parent-1", "inbox", {}) as {
+      messages: Array<{ id: string; title: string }>;
+      board_unread_count?: number;
+    };
     expect(inbox.messages).toHaveLength(1);
     expect(inbox.messages[0]?.id).toBe(sent.id);
+    expect(inbox.messages[0]?.title).toBe("Schema nullable");
+    expect(inbox.board_unread_count).toBeUndefined();
     const read = service.executeForHostSession("parent-1", "read", { id: sent.id }) as {
-      message: { body: string; origin: string; body_trust: string };
+      message: { title: string; body: string; origin: string; body_trust: string };
     };
+    expect(read.message.title).toBe("Schema nullable");
     expect(read.message.body).toBe("schema field is nullable");
     expect(read.message.origin).toBe("peer_mail");
     expect(read.message.body_trust).toBe("untrusted_peer_text");
     service.executeForHostSession("parent-1", "ack", { id: sent.id });
-    const status = service.executeForHostSession("child-1", "status", { id: sent.id }) as { acked: boolean };
+    const status = service.executeForHostSession("child-1", "status", { id: sent.id }) as {
+      title: string;
+      acked: boolean;
+    };
+    expect(status.title).toBe("Schema nullable");
     expect(status.acked).toBe(true);
 
     const siblingSent = service.executeForHostSession("child-1", "send", {
       to: sibling.address,
       key: "k-2",
+      title: "Client types",
       body: "please check client types",
     }) as { status: string };
     expect(siblingSent.status).toBe("queued");
@@ -175,6 +229,7 @@ describe("opencode-mailbox service and RPC", () => {
       service.executeForHostSession("child-other", "send", {
         to: grant.address,
         key: "k-cross",
+        title: "Cross tree",
         body: "cross tree",
       }),
     ).toThrow("recipient_unavailable");
@@ -184,6 +239,7 @@ describe("opencode-mailbox service and RPC", () => {
       service.executeForHostSession("parent-1", "send", {
         to: grant.address,
         key: "k-closed",
+        title: "Closed",
         body: "closed",
       }),
     ).toThrow("recipient_unavailable");
@@ -238,9 +294,16 @@ describe("opencode-mailbox service and RPC", () => {
     expect(init.body.result.serverInfo.name).toBe("opencode-mailbox");
     const list = await rpc("tools/list");
     expect(list.body.result.tools[0].name).toBe("mailbox");
+    expect(list.body.result.tools[0].inputSchema.properties.action.enum).toEqual(
+      expect.arrayContaining(["post", "board"]),
+    );
+    expect(list.body.result.tools[0].inputSchema.properties.kind.enum).toContain("decision");
     const notReady = await rpc("tools/call", { name: "mailbox", arguments: { action: "directory" } });
     expect(notReady.body.result.isError).toBe(true);
     expect(JSON.parse(notReady.body.result.content[0].text).error).toBe("mailbox_not_ready");
+    const notReadyBoard = await rpc("tools/call", { name: "mailbox", arguments: { action: "board" } });
+    expect(notReadyBoard.body.result.isError).toBe(true);
+    expect(JSON.parse(notReadyBoard.body.result.content[0].text).error).toBe("mailbox_not_ready");
 
     // Cross-origin request is rejected with 403.
     const cors = await rpc("ping", undefined, token, { origin: "https://example.com" });
@@ -293,7 +356,14 @@ describe("opencode-mailbox service and RPC", () => {
     expect(directory.body.result.isError).toBe(false);
     const sent = await rpc("tools/call", {
       name: "mailbox",
-      arguments: { action: "send", to: "parent", key: "acp-k1", body: "from acp", kind: "finding" },
+      arguments: {
+        action: "send",
+        to: "parent",
+        key: "acp-k1",
+        title: "From ACP",
+        body: "from acp",
+        kind: "finding",
+      },
     });
     expect(sent.body.result.isError).toBe(false);
     expect(JSON.parse(sent.body.result.content[0].text).status).toBe("queued");
@@ -433,6 +503,7 @@ describe("opencode-mailbox service and RPC", () => {
     const sent = service.executeForHostSession("child-2", "send", {
       to: grant.address,
       key: "peer-1",
+      title: "Unread before resume",
       body: "unread before resume",
       kind: "finding",
     }) as { id: string };
@@ -482,10 +553,16 @@ describe("opencode-mailbox service and RPC", () => {
       expect.arrayContaining([grant.parentAddress, sibling.address]),
     );
 
-    const inbox = service.executeForHostSession("child-1", "inbox", {}) as { messages: Array<{ id: string }> };
+    const inbox = service.executeForHostSession("child-1", "inbox", {}) as {
+      messages: Array<{ id: string; title: string }>;
+    };
     expect(inbox.messages).toHaveLength(1);
     expect(inbox.messages[0]?.id).toBe(sent.id);
-    const read = service.executeForHostSession("child-1", "read", { id: sent.id }) as { message: { body: string } };
+    expect(inbox.messages[0]?.title).toBe("Unread before resume");
+    const read = service.executeForHostSession("child-1", "read", { id: sent.id }) as {
+      message: { title: string; body: string };
+    };
+    expect(read.message.title).toBe("Unread before resume");
     expect(read.message.body).toBe("unread before resume");
   });
 
@@ -534,6 +611,610 @@ describe("opencode-mailbox service and RPC", () => {
     service.activateSession({ mailboxId: afterParentClose.mailboxId, sessionID: "child-none", agent: "general" });
     expect(service.store.getMailbox(afterExpiry.mailboxId)?.state).toBe("closed");
     expect(service.store.getMailbox(afterParentClose.mailboxId)?.state).toBe("active");
+  });
+
+  it("enforces group reachability, root-only group assignment, resume mismatch, and group boards", async () => {
+    const addSession = (id: string, parentID?: string) => {
+      sessions.set(id, { id, parentID, projectID: "proj_1", location: { directory: "/repo" } });
+    };
+    addSession("g-alpha-1", "parent-1");
+    addSession("g-alpha-child", "g-alpha-1");
+    addSession("g-alpha-2", "parent-1");
+    addSession("g-beta-1", "parent-1");
+    addSession("g-default-1", "parent-1");
+
+    const alpha1 = await service.reserveSession(
+      { parentSessionID: "parent-1", alias: "alpha-1", group: "  Alpha_Team " },
+      ctx,
+    );
+    expect(alpha1.group).toBe("alpha-team");
+    expect(alpha1.constantBlock).toContain("alpha-team");
+    expect(alpha1.constantBlock).toContain("post");
+    expect(alpha1.constantBlock).toContain("board");
+    service.activateSession({ mailboxId: alpha1.mailboxId, sessionID: "g-alpha-1", agent: "general" });
+
+    // Subagent cannot specify group when delegating.
+    await expect(
+      service.reserveSession({ parentSessionID: "g-alpha-1", alias: "nested", group: "alpha-team" }, ctx),
+    ).rejects.toMatchObject({ code: "group_forbidden" });
+
+    // Invalid group name returns invalid_group.
+    await expect(
+      service.reserveSession({ parentSessionID: "parent-1", alias: "bad", group: "!!!" }, ctx),
+    ).rejects.toMatchObject({ code: "invalid_group" });
+
+    // Cross-branch same-group member (alpha2) and different group (beta1) and default mode (default1).
+    const alpha2 = await service.reserveSession(
+      { parentSessionID: "parent-1", alias: "alpha-2", group: "alpha-team" },
+      ctx,
+    );
+    service.activateSession({ mailboxId: alpha2.mailboxId, sessionID: "g-alpha-2", agent: "general" });
+
+    const beta1 = await service.reserveSession({ parentSessionID: "parent-1", alias: "beta-1", group: "beta" }, ctx);
+    service.activateSession({ mailboxId: beta1.mailboxId, sessionID: "g-beta-1", agent: "general" });
+
+    const default1 = await service.reserveSession({ parentSessionID: "parent-1", alias: "default-1" }, ctx);
+    service.activateSession({ mailboxId: default1.mailboxId, sessionID: "g-default-1", agent: "general" });
+
+    const alphaChild = await service.reserveSession({ parentSessionID: "g-alpha-1", alias: "sub" }, ctx);
+    expect(alphaChild.group).toBeNull();
+    service.activateSession({ mailboxId: alphaChild.mailboxId, sessionID: "g-alpha-child", agent: "general" });
+
+    // Check directory relations match reachability.
+    const alpha1Dir = service.executeForHostSession("g-alpha-1", "directory", {}) as {
+      self: { group: string | null };
+      contacts: Array<{ address: string; relation: string }>;
+      board: { group: string; latest_seq: number; unread_count: number } | null;
+    };
+    expect(alpha1Dir.self.group).toBe("alpha-team");
+    expect(alpha1Dir.board).toEqual({ group: "alpha-team", latest_seq: 0, unread_count: 0 });
+    expect(alpha1Dir.contacts.map((c) => [c.address, c.relation]).sort()).toEqual(
+      [
+        [alpha1.parentAddress, "parent"],
+        [alpha2.address, "group"],
+        [alphaChild.address, "child"],
+      ].sort(),
+    );
+
+    // Send matches directory: alpha1 <-> alpha2 & parent & direct child allowed; beta1 & default1 forbidden.
+    expect(() =>
+      service.executeForHostSession("g-alpha-1", "send", {
+        to: beta1.address,
+        key: "k-beta",
+        title: "Nope",
+        body: "nope",
+      }),
+    ).toThrow("recipient_unavailable");
+    expect(() =>
+      service.executeForHostSession("g-alpha-1", "send", {
+        to: default1.address,
+        key: "k-def",
+        title: "Nope",
+        body: "nope",
+      }),
+    ).toThrow("recipient_unavailable");
+    expect(() =>
+      service.executeForHostSession("g-default-1", "send", {
+        to: alpha1.address,
+        key: "k-d2a",
+        title: "Nope",
+        body: "nope",
+      }),
+    ).toThrow("recipient_unavailable");
+
+    // Resume with matching group reuses; omitting group keeps existing group; different group fails.
+    const reusedSame = await service.reserveSession(
+      { parentSessionID: "parent-1", resumeSessionID: "g-alpha-1", group: "alpha-team" },
+      ctx,
+    );
+    expect(reusedSame.reused).toBe(true);
+    expect(reusedSame.group).toBe("alpha-team");
+    const reusedOmitted = await service.reserveSession(
+      { parentSessionID: "parent-1", resumeSessionID: "g-alpha-1" },
+      ctx,
+    );
+    expect(reusedOmitted.reused).toBe(true);
+    expect(reusedOmitted.group).toBe("alpha-team");
+    await expect(
+      service.reserveSession({ parentSessionID: "parent-1", resumeSessionID: "g-alpha-1", group: "beta" }, ctx),
+    ).rejects.toMatchObject({ code: "group_mismatch" });
+    await expect(
+      service.reserveSession({ parentSessionID: "parent-1", resumeSessionID: "g-default-1", group: "beta" }, ctx),
+    ).rejects.toMatchObject({ code: "group_mismatch" });
+
+    // Default mode cannot post or read board.
+    expect(() => service.executeForHostSession("g-default-1", "board", {})).toThrow("no_group");
+    expect(() =>
+      service.executeForHostSession("g-default-1", "post", {
+        key: "p-no",
+        title: "No group",
+        body: "body",
+      }),
+    ).toThrow("no_group");
+    expect(() => service.executeForHostSession("g-default-1", "board", { group: "alpha-team" })).toThrow(
+      "group_unavailable",
+    );
+
+    // Post validation: rejects ack_required and reply_to.
+    expect(() =>
+      service.executeForHostSession("g-alpha-1", "post", {
+        key: "p-ack",
+        title: "Ack",
+        body: "body",
+        ack_required: true,
+      }),
+    ).toThrow("ack_required_not_supported");
+    expect(() =>
+      service.executeForHostSession("g-alpha-1", "post", {
+        key: "p-reply",
+        title: "Reply",
+        body: "body",
+        reply_to: "msg_1",
+      }),
+    ).toThrow("reply_to_not_supported");
+
+    // Post to board, verify idempotency and conflict.
+    const post1 = service.executeForHostSession("g-alpha-1", "post", {
+      key: "p-1",
+      title: "API Contract",
+      body: "GET /v1/items returns { items }",
+      kind: "decision",
+      priority: "high",
+    }) as { id: string; seq: number; group: string; duplicate: boolean };
+    expect(post1.id).toMatch(/^post_/);
+    expect(post1.seq).toBe(1);
+    expect(post1.group).toBe("alpha-team");
+    expect(post1.duplicate).toBe(false);
+
+    const post1Dup = service.executeForHostSession("g-alpha-1", "post", {
+      key: "p-1",
+      title: "API Contract",
+      body: "GET /v1/items returns { items }",
+      kind: "decision",
+      priority: "high",
+    }) as { duplicate: boolean };
+    expect(post1Dup.duplicate).toBe(true);
+    expect(() =>
+      service.executeForHostSession("g-alpha-1", "post", {
+        key: "p-1",
+        title: "API Contract Changed",
+        body: "GET /v1/items returns { items }",
+        kind: "decision",
+        priority: "high",
+      }),
+    ).toThrow("idempotency_conflict");
+
+    // Posts do not enter inbox or affect pending_count, and surface board_unread_count on inbox/send.
+    const alpha2Inbox = service.executeForHostSession("g-alpha-2", "inbox", {}) as {
+      messages: unknown[];
+      pending_count: number;
+      board_unread_count: number;
+    };
+    expect(alpha2Inbox.messages).toHaveLength(0);
+    expect(alpha2Inbox.pending_count).toBe(0);
+    expect(alpha2Inbox.board_unread_count).toBe(1);
+
+    const alpha2Send = service.executeForHostSession("g-alpha-2", "send", {
+      to: alpha1.address,
+      key: "a2-to-a1",
+      title: "Saw board count",
+      body: "saw board count",
+      kind: "decision",
+    }) as { status: string; board_unread_count: number };
+    expect(alpha2Send.status).toBe("queued");
+    expect(alpha2Send.board_unread_count).toBe(1);
+
+    // Board index omits body; non-member cannot access board or read post.
+    const board = service.executeForHostSession("g-alpha-2", "board", {}) as {
+      group: string;
+      latest_seq: number;
+      unread_count: number;
+      posts: Array<Record<string, unknown>>;
+      more: boolean;
+    };
+    expect(board.group).toBe("alpha-team");
+    expect(board.latest_seq).toBe(1);
+    expect(board.unread_count).toBe(1);
+    expect(board.more).toBe(false);
+    expect(board.posts[0]).not.toHaveProperty("body");
+    expect(board.posts[0]?.title).toBe("API Contract");
+    expect(board.posts[0]?.read).toBe(false);
+
+    expect(() => service.executeForHostSession("g-beta-1", "board", { group: "alpha-team" })).toThrow(
+      "group_unavailable",
+    );
+    expect(() => service.executeForHostSession("g-beta-1", "read", { id: post1.id })).toThrow("post_unavailable");
+    expect(() => service.executeForHostSession("g-default-1", "read", { id: post1.id })).toThrow("post_unavailable");
+    expect(() => service.executeForHostSession("g-alpha-2", "read", { id: "post_missing" })).toThrow(
+      "post_unavailable",
+    );
+
+    // Read post marks it read and returns untrusted peer board metadata.
+    const readPost = service.executeForHostSession("g-alpha-2", "read", { id: post1.id }) as {
+      post: { body: string; origin: string; body_trust: string; read: boolean };
+      board_unread_count: number;
+    };
+    expect(readPost.post.body).toBe("GET /v1/items returns { items }");
+    expect(readPost.post.origin).toBe("peer_board");
+    expect(readPost.post.body_trust).toBe("untrusted_peer_text");
+    expect(readPost.post.read).toBe(true);
+    expect(readPost.board_unread_count).toBe(0);
+
+    // Root session can read/post to any group board in its tree.
+    const rootBoard = service.executeForHostSession("parent-1", "board", { group: "alpha-team" }) as {
+      unread_count: number;
+    };
+    expect(rootBoard.unread_count).toBe(1);
+    const rootPost = service.executeForHostSession("parent-1", "post", {
+      group: "alpha-team",
+      key: "root-p1",
+      title: "Root Guidance",
+      body: "Keep schemas strict.",
+      kind: "decision",
+    }) as { seq: number };
+    expect(rootPost.seq).toBe(2);
+
+    // Historical posts stay after author closes mailbox and are readable by newly joined members.
+    service.executeForHostSession("g-alpha-1", "close", {});
+    addSession("g-alpha-3", "parent-1");
+    const alpha3 = await service.reserveSession(
+      { parentSessionID: "parent-1", alias: "alpha-3", group: "alpha-team" },
+      ctx,
+    );
+    service.activateSession({ mailboxId: alpha3.mailboxId, sessionID: "g-alpha-3", agent: "general" });
+    const alpha3Board = service.executeForHostSession("g-alpha-3", "board", { after_seq: 0, limit: 1 }) as {
+      unread_count: number;
+      posts: Array<{ id: string }>;
+      more: boolean;
+    };
+    expect(alpha3Board.unread_count).toBe(2);
+    expect(alpha3Board.posts).toHaveLength(1);
+    expect(alpha3Board.more).toBe(true);
+    const alpha3Read = service.executeForHostSession("g-alpha-3", "read", { id: post1.id }) as {
+      post: { body: string };
+    };
+    expect(alpha3Read.post.body).toBe("GET /v1/items returns { items }");
+
+    // Incremental pull with after_seq.
+    const alpha3Inc = service.executeForHostSession("g-alpha-3", "board", { after_seq: 1 }) as {
+      posts: Array<{ seq: number }>;
+      more: boolean;
+    };
+    expect(alpha3Inc.posts.map((p) => p.seq)).toEqual([2]);
+    expect(alpha3Inc.more).toBe(false);
+  });
+
+  it("blocks pseudo-root escalation, root-lookup fail-open, stale MCP batches, existence leaks, phantom groups, expired post idempotency, and float limits", async () => {
+    // --- Finding 1A & 1B: non-root subagent delegating with mailbox:true must not get root board access ---
+    sessions.set("alpha-1", {
+      id: "alpha-1",
+      parentID: "parent-1",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+    sessions.set("beta-1", {
+      id: "beta-1",
+      parentID: "parent-1",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+    sessions.set("sub-plain", {
+      id: "sub-plain",
+      parentID: "parent-1",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+    sessions.set("sub-grandchild", {
+      id: "sub-grandchild",
+      parentID: "sub-plain",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+
+    const alpha1 = await service.reserveSession({ parentSessionID: "parent-1", alias: "alpha-1", group: "alpha" }, ctx);
+    service.activateSession({ mailboxId: alpha1.mailboxId, sessionID: "alpha-1", agent: "general" });
+    const beta1 = await service.reserveSession({ parentSessionID: "parent-1", alias: "beta-1", group: "beta" }, ctx);
+    service.activateSession({ mailboxId: beta1.mailboxId, sessionID: "beta-1", agent: "general" });
+
+    const secretPost = service.executeForHostSession("alpha-1", "post", {
+      key: "alpha-secret",
+      title: "Alpha internal decision",
+      body: "secret alpha board content",
+      kind: "decision",
+    }) as { id: string };
+
+    // 1A: unenrolled non-root subagent delegates grandchild with mailbox:true (still allowed for grandchild coordination).
+    const grandchild = await service.reserveSession({ parentSessionID: "sub-plain", alias: "grand" }, ctx);
+    service.activateSession({ mailboxId: grandchild.mailboxId, sessionID: "sub-grandchild", agent: "general" });
+    expect(service.store.getMailbox(grandchild.mailboxId)?.state).toBe("active");
+    expect(() => service.executeForHostSession("sub-plain", "board", { group: "alpha" })).toThrow("group_unavailable");
+    expect(() => service.executeForHostSession("sub-plain", "read", { id: secretPost.id })).toThrow("post_unavailable");
+    expect(() =>
+      service.executeForHostSession("sub-plain", "post", {
+        group: "alpha",
+        key: "forged-1",
+        title: "Forged",
+        body: "injected",
+      }),
+    ).toThrow("group_unavailable");
+
+    // 1B: beta-1 closes its mailbox and reserves a child with mailbox:true -> still non-root.
+    service.executeForHostSession("beta-1", "close", {});
+    const betaChild = await service.reserveSession({ parentSessionID: "beta-1", alias: "dummy" }, ctx);
+    service.releaseMailbox(betaChild.mailboxId);
+    expect(() => service.executeForHostSession("beta-1", "board", { group: "alpha" })).toThrow("group_unavailable");
+    expect(() => service.executeForHostSession("beta-1", "read", { id: secretPost.id })).toThrow("post_unavailable");
+    expect(() =>
+      service.executeForHostSession("beta-1", "post", {
+        group: "alpha",
+        key: "forged-2",
+        title: "Forged by beta",
+        body: "injected",
+      }),
+    ).toThrow("group_unavailable");
+
+    // --- Finding 7: missing parent lookup fails closed with group_forbidden ---
+    sessions.set("child-orphan", {
+      id: "child-orphan",
+      parentID: "root-missing",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+    await expect(
+      service.reserveSession({ parentSessionID: "child-orphan", alias: "sub", group: "secret" }, ctx),
+    ).rejects.toMatchObject({ code: "group_forbidden" });
+    await expect(
+      service.reserveSession({ parentSessionID: "unknown-session", alias: "sub", group: "secret" }, ctx),
+    ).rejects.toMatchObject({ code: "group_forbidden" });
+
+    // --- Finding 6: send to unreachable active cross-tree/cross-group mailbox returns recipient_unavailable ---
+    sessions.set("other-1", {
+      id: "other-1",
+      parentID: "parent-2",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+    const other1 = await service.reserveSession({ parentSessionID: "parent-2", alias: "other-1" }, ctx);
+    service.activateSession({ mailboxId: other1.mailboxId, sessionID: "other-1", agent: "general" });
+    const beta2 = await service.reserveSession({ parentSessionID: "parent-1", alias: "beta-2", group: "beta" }, ctx);
+    sessions.set("beta-2", {
+      id: "beta-2",
+      parentID: "parent-1",
+      projectID: "proj_1",
+      location: { directory: "/repo" },
+    });
+    service.activateSession({ mailboxId: beta2.mailboxId, sessionID: "beta-2", agent: "general" });
+
+    service.executeForHostSession("alpha-1", "send", {
+      to: "parent",
+      key: "used-key",
+      title: "Legit",
+      body: "hello parent",
+    });
+    expect(() =>
+      service.executeForHostSession("alpha-1", "send", {
+        to: "mbx:deadbeef/root/missing",
+        key: "used-key",
+        title: "Probe",
+        body: "probe",
+      }),
+    ).toThrow("recipient_unavailable");
+    expect(() =>
+      service.executeForHostSession("alpha-1", "send", {
+        to: other1.address,
+        key: "used-key",
+        title: "Probe",
+        body: "probe",
+      }),
+    ).toThrow("recipient_unavailable");
+    expect(() =>
+      service.executeForHostSession("alpha-1", "send", {
+        to: beta2.address,
+        key: "fresh-1",
+        title: "x".repeat(121),
+        body: "probe",
+      }),
+    ).toThrow("recipient_unavailable");
+    expect(() =>
+      service.executeForHostSession("alpha-1", "send", {
+        to: other1.address,
+        key: "fresh-2",
+        title: "Probe",
+        body: "probe",
+        reply_to: "msg_nonexistent",
+      }),
+    ).toThrow("recipient_unavailable");
+
+    // --- Finding 5: non-integer limit on board and inbox does not crash SQLite ---
+    const floatBoard = service.executeForHostSession("alpha-1", "board", { limit: 1.5 }) as { posts: unknown[] };
+    expect(floatBoard.posts).toHaveLength(1);
+    const floatInbox = service.executeForHostSession("parent-1", "inbox", { limit: 1.5 }) as { messages: unknown[] };
+    expect(floatInbox.messages).toHaveLength(1);
+
+    // --- Finding 3: expired board post does not hit idempotency and creates a fresh readable post ---
+    service.store.db
+      .prepare("UPDATE board_posts SET expires_at = ? WHERE id = ?")
+      .run(Date.now() - 1_000, secretPost.id);
+    expect(() => service.executeForHostSession("alpha-1", "read", { id: secretPost.id })).toThrow("post_unavailable");
+    const repost = service.executeForHostSession("alpha-1", "post", {
+      key: "alpha-secret",
+      title: "Alpha internal decision",
+      body: "secret alpha board content",
+      kind: "decision",
+    }) as { id: string; seq: number; duplicate: boolean };
+    expect(repost.duplicate).toBe(false);
+    expect(repost.id).not.toBe(secretPost.id);
+    const reread = service.executeForHostSession("alpha-1", "read", { id: repost.id }) as { post: { body: string } };
+    expect(reread.post.body).toBe("secret alpha board content");
+
+    // --- Finding 4: failed reserveMcp and releaseMailbox do not leak empty phantom groups ---
+    const emptyGroupServiceDir = mkdtempSync(path.join(tmpdir(), "opencode-mailbox-ghost-"));
+    const ghostService = new MailboxService(emptyGroupServiceDir, { cleanupIntervalMs: 30_000 });
+    try {
+      const spy = vi.spyOn(ghostService, "ensureMcpEndpoint").mockRejectedValue(new Error("port busy"));
+      try {
+        for (let i = 0; i < MAX_GROUPS_PER_TREE; i += 1) {
+          await expect(
+            ghostService.reserveMcp({ parentSessionID: "parent-1", alias: `acp-${i}`, group: `ghost-${i}` }, ctx),
+          ).rejects.toMatchObject({ code: "mcp_endpoint_unavailable" });
+        }
+      } finally {
+        spy.mockRestore();
+      }
+      expect(ghostService.inspect(20).groups).toHaveLength(0);
+      const real = await ghostService.reserveSession(
+        { parentSessionID: "parent-1", alias: "real", group: "real-g" },
+        ctx,
+      );
+      expect(real.group).toBe("real-g");
+      // releaseMailbox on pending reservation removes the unused group.
+      expect(ghostService.releaseMailbox(real.mailboxId)).toBe(true);
+      expect(ghostService.inspect(20).groups).toHaveLength(0);
+
+      // Existing group with historical post must NOT be removed when a pending reservation is released.
+      const keep = await ghostService.reserveSession(
+        { parentSessionID: "parent-1", alias: "keep", group: "hist-g" },
+        ctx,
+      );
+      sessions.set("keep-1", {
+        id: "keep-1",
+        parentID: "parent-1",
+        projectID: "proj_1",
+        location: { directory: "/repo" },
+      });
+      ghostService.activateSession({ mailboxId: keep.mailboxId, sessionID: "keep-1", agent: "general" });
+      ghostService.executeForHostSession("keep-1", "post", {
+        key: "hist-1",
+        title: "History",
+        body: "Keep me",
+      });
+      ghostService.executeForHostSession("keep-1", "close", {});
+      const lateJoin = await ghostService.reserveSession(
+        { parentSessionID: "parent-1", alias: "late", group: "hist-g" },
+        ctx,
+      );
+      expect(ghostService.releaseMailbox(lateJoin.mailboxId)).toBe(true);
+      expect(ghostService.inspect(20).groups.map((g) => g.name)).toEqual(["hist-g"]);
+
+      // Expired pending reservation joining a group with historical posts must also keep hist-g.
+      const lateExpire = await ghostService.reserveSession(
+        { parentSessionID: "parent-1", alias: "late-exp", group: "hist-g" },
+        ctx,
+      );
+      ghostService.store.db
+        .prepare("UPDATE mailboxes SET expires_at = ? WHERE id = ?")
+        .run(Date.now() - 1_000, lateExpire.mailboxId);
+      ghostService.store.cleanup(Date.now());
+      expect(ghostService.inspect(20).groups.map((g) => g.name)).toEqual(["hist-g"]);
+    } finally {
+      await ghostService.close();
+      rmSync(emptyGroupServiceDir, { recursive: true, force: true });
+    }
+
+    // Expired pending reservations across cleanup(), inspectActivationTarget(), and authenticateCredential()
+    // must reclaim unused empty groups so abandoned reservations cannot exhaust the 8-group quota.
+    const expiryReclaimDir = mkdtempSync(path.join(tmpdir(), "opencode-mailbox-exp-reclaim-"));
+    const expiryService = new MailboxService(expiryReclaimDir, { cleanupIntervalMs: 60_000 });
+    try {
+      // 1) store.cleanup() reclaims all 8 expired pending groups and frees quota.
+      const pendingIds: string[] = [];
+      for (let i = 0; i < MAX_GROUPS_PER_TREE; i += 1) {
+        const res = await expiryService.reserveSession(
+          { parentSessionID: "parent-1", alias: `abandoned-${i}`, group: `abandoned-${i}` },
+          ctx,
+        );
+        pendingIds.push(res.mailboxId);
+      }
+      expect(expiryService.inspect(20).groups).toHaveLength(MAX_GROUPS_PER_TREE);
+      const past = Date.now() - 1_000;
+      for (const id of pendingIds) {
+        expiryService.store.db.prepare("UPDATE mailboxes SET expires_at = ? WHERE id = ?").run(past, id);
+      }
+      expiryService.store.cleanup(Date.now());
+      expect(expiryService.inspect(20).groups).toHaveLength(0);
+
+      // Quota is fully reclaimed: a new group can be reserved immediately.
+      const real = await expiryService.reserveSession(
+        { parentSessionID: "parent-1", alias: "real", group: "real-group" },
+        ctx,
+      );
+      expect(real.group).toBe("real-group");
+      expiryService.releaseMailbox(real.mailboxId);
+      expect(expiryService.inspect(20).groups).toHaveLength(0);
+
+      // 2) inspectActivationTarget() via activateSession on expired pending reclaims empty group.
+      const expAct = await expiryService.reserveSession(
+        { parentSessionID: "parent-1", alias: "exp-act", group: "exp-act-group" },
+        ctx,
+      );
+      expiryService.store.db
+        .prepare("UPDATE mailboxes SET expires_at = ? WHERE id = ?")
+        .run(Date.now() - 1_000, expAct.mailboxId);
+      expect(() => expiryService.activateSession({ mailboxId: expAct.mailboxId, sessionID: "exp-act-ses" })).toThrow(
+        expect.objectContaining({ code: "reservation_expired" }),
+      );
+      expect(expiryService.inspect(20).groups).toHaveLength(0);
+
+      // 3) authenticateCredential() on expired pending MCP reservation reclaims empty group.
+      const expMcp = await expiryService.reserveMcp(
+        { parentSessionID: "parent-1", alias: "exp-mcp", group: "exp-mcp-group" },
+        ctx,
+      );
+      const expToken = bearerToken(expMcp.mcp.headers);
+      expiryService.store.db
+        .prepare("UPDATE mailboxes SET expires_at = ? WHERE id = ?")
+        .run(Date.now() - 1_000, expMcp.mailboxId);
+      expect(expiryService.authenticateCredential(expToken)).toEqual({ state: "unauthenticated" });
+      expect(expiryService.inspect(20).groups).toHaveLength(0);
+    } finally {
+      await expiryService.close();
+      rmSync(expiryReclaimDir, { recursive: true, force: true });
+    }
+
+    // --- Finding 8: MCP batch [close, board, read(post_)] and stale mailbox snapshot cannot read after close ---
+    const mcpGrant = await service.reserveMcp({ parentSessionID: "parent-1", alias: "acp-batch", group: "alpha" }, ctx);
+    service.activateMcp({ mailboxId: mcpGrant.mailboxId, agent: "gemini" });
+    const mcpToken = bearerToken(mcpGrant.mcp.headers);
+    const batchRes = await fetch(mcpGrant.mcp.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${mcpToken}`,
+      },
+      body: JSON.stringify([
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mailbox", arguments: { action: "close" } } },
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "mailbox", arguments: { action: "board" } } },
+        {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "mailbox", arguments: { action: "read", id: repost.id } },
+        },
+      ]),
+    });
+    expect(batchRes.status).toBe(200);
+    const batchBody = (await batchRes.json()) as Array<{
+      id: number;
+      result?: { isError?: boolean };
+      error?: { code: number };
+    }>;
+    expect(batchBody[0]?.result?.isError).toBe(false);
+    expect(batchBody[1]?.error?.code).toBe(-32001);
+    expect(batchBody[2]?.error?.code).toBe(-32001);
+    const receiptAfterBatch = service.store.db
+      .prepare("SELECT * FROM board_receipts WHERE post_id = ? AND mailbox_id = ?")
+      .get(repost.id, mcpGrant.mailboxId);
+    expect(receiptAfterBatch).toBeUndefined();
+
+    // Also guard direct executeForMailbox with a stale active snapshot after close.
+    const alphaSnapshot = service.store.getMailbox(alpha1.mailboxId)!;
+    expect(alphaSnapshot.state).toBe("active");
+    service.executeForMailbox(alphaSnapshot, "close", {});
+    expect(() => service.executeForMailbox(alphaSnapshot, "board", {})).toThrow("mailbox_unavailable");
+    expect(() => service.executeForMailbox(alphaSnapshot, "read", { id: repost.id })).toThrow("mailbox_unavailable");
+
+    // Ensure BODY_TTL_MS import is exercised for clarity.
+    expect(BODY_TTL_MS).toBeGreaterThan(0);
   });
 
   it("registers fork hook to remove inherited mailbox instruction and disposes per location", async () => {

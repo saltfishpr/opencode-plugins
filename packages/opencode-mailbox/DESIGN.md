@@ -2,9 +2,9 @@
 
 ## 背景与目标
 
-OpenCode 的原生 subagent 和外部 ACP task 默认只能通过委派器向父会话返回最终结果，平行子任务之间没有可寻址的消息通道。`opencode-mailbox` 在不修改 OpenCode 核心的前提下，为委派出去的 Agent 提供会话树内隔离的可选邮箱。
+OpenCode 的原生 subagent 和外部 ACP task 默认只能通过委派器向父会话返回最终结果，平行子任务之间没有可寻址的消息通道。`opencode-mailbox` 在不修改 OpenCode 核心的前提下，为委派出去的 Agent 提供会话树内隔离的可选邮箱、显式通信小组和组内公告板。
 
-插件安装后不自动生效，只有委派调用方显式传入 `mailbox: true` 时才参与。目标服务器未安装或未加载本插件（`rpc.unavailable`）时，委派器记录并返回告警后继续无邮箱委派；其他预留错误（如配额、深度或 MCP 端点不可用）直接返回错误中断委派。
+插件安装后不自动生效，只有委派调用方显式传入 `mailbox: true` 或 `mailbox: { group: "<name>" }` 时才参与。目标服务器未安装或未加载本插件（`rpc.unavailable`）时，委派器记录并返回告警后继续无邮箱委派；其他预留错误（如配额、深度、group 权限或 MCP 端点不可用）直接返回错误中断委派。
 
 ## 宿主约束与前置事实
 
@@ -66,24 +66,25 @@ stateDiagram-v2
   closed --> [*]
 ```
 
-- **原生 subagent**：委派器在创建或恢复子会话后激活邮箱，并在首次 prompt 前写入只含邮箱地址与加载 `mailbox` Skill 提示的静态 session instruction（不含邮件正文、未读计数或联系人列表），避免破坏 prompt cache。恢复已有会话时，若同一棵树内存在未过期且父邮箱仍为 `active` 的活跃邮箱，直接复用原地址、联系人与未读邮件；否则分配新邮箱，并在激活新邮箱时自动关闭该会话的旧活跃邮箱。`activateSession` 对同一会话幂等，并拒绝覆盖已绑定到其他会话的活跃邮箱。fork 会话不绑定父邮箱，`fork` hook 会清除继承的邮箱指令。
-- **外部 ACP task**：仅在新建任务时接受 `mailbox: true`。预留阶段返回本地 HTTP MCP 配置与静态常量块，委派器将 MCP 配置随 `session/new` 传入，激活后再把静态常量块前置拼接到首条 prompt 中。激活前邮箱处于 `pending` 状态，MCP 放行初始化、心跳及只读列表类协议方法，但 `tools/call` 返回 `mailbox_not_ready`；激活后才放行工具调用，`acp.task` 与 `acp.session` 仅作为非鉴权外部引用记录。进程内恢复 ACP 会话沿用原凭据、不轮换 token；进程重启后不恢复预留。
-- **回滚不变量**：`releaseMailbox` **只关闭处于 `pending` 状态的邮箱，绝不关闭 `active` 邮箱**，确保创建、恢复或 prompt 失败时的统一回滚路径不会误关已激活或复用的活跃邮箱。
+- **原生 subagent**：委派器在创建或恢复子会话后激活邮箱，并在首次 prompt 前写入只含邮箱地址、所属 group（如有）与加载 `mailbox` Skill 提示的静态 session instruction（不含邮件正文、未读计数或联系人列表），避免破坏 prompt cache。恢复已有会话时，若同一棵树内存在未过期且父邮箱仍为 `active` 的活跃邮箱，且未传入不同的 `group`（传入不同 `group` 时返回 `group_mismatch`），直接复用原地址、`group` 与 `constantBlock`，刷新 TTL，保留未读邮件与公告已读回执；否则分配新邮箱，并在激活新邮箱时自动关闭该会话的旧活跃邮箱。`activateSession` 对同一会话幂等，并拒绝覆盖已绑定到其他会话的活跃邮箱。fork 会话不绑定父邮箱，`fork` hook 会清除继承的邮箱指令。
+- **外部 ACP task**：仅在新建任务时接受 `mailbox: true` 或 `mailbox: { group }`；追问已有任务时不会启用新邮箱或更换 `group`，并返回告警。预留阶段返回本地 HTTP MCP 配置与静态常量块（含所属 group 与可用动作），委派器将 MCP 配置随 `session/new` 传入，激活后再把静态常量块前置拼接到首条 prompt 中。激活前邮箱处于 `pending` 状态，MCP 放行初始化、心跳及只读列表类协议方法，但 `tools/call` 返回 `mailbox_not_ready`；激活后才放行工具调用，`acp.task` 与 `acp.session` 仅作为非鉴权外部引用记录。进程内恢复 ACP 会话沿用原凭据、不轮换 token；进程重启后不恢复预留。
+- **回滚不变量**：`releaseMailbox` **只关闭处于 `pending` 状态的邮箱，绝不关闭 `active` 邮箱**，确保创建、恢复或 prompt 失败时的统一回滚路径不会误关已激活或复用的活跃邮箱。任何路径关闭 `pending` 邮箱（启动失败、`releaseMailbox` 或 TTL 过期）都会回收该预留新建且无历史帖子的空 group。
 
 ### 隔离、鉴权与安全边界
 
-- **树范围与联系人拓扑**：树由服务实例、`projectID`、目录与根会话 ID 派生的不透明 `scope_key` 界定，同一 `scope_key` 同时至多存在一棵活跃树。邮箱地址形如 `mbx:<tree>/<path>`，全历史唯一，关闭后不复用。激活时校验父邮箱仍为 `active`，仅自动建立「子↔父」和「同父下已激活兄弟之间」双向联系人，不提供跨树寻址、广播或群发。
-- **身份锚点与存储解耦**：持久化层不保存宿主产品字段，只记录通用 `auth_mode`（`principal` 或 `credential`）。原生工具只信任 `toolCtx.sessionID` 派生的不可逆 `ownerKey`，模型不能通过参数指定 `from`；外部 MCP 只信任单邮箱 Bearer 凭据的 SHA-256 哈希，邮箱关闭或过期时立即撤销。外部关联引用（`role='ref'`）不参与鉴权，并拒绝保留前缀 `opencode.` 以防止伪造宿主鉴权绑定。
-- **越权与防探测**：`directory`、`inbox`、`read`、`ack`、`close` 只作用于调用者自己的邮箱；`status` 与 `nudge` 只允许发件人操作自己发出的邮件。目标不存在、跨树、非联系人、已关闭和已过期统一折叠为 `recipient_unavailable` 或 `mailbox_unavailable`，不暴露其他树是否存在。
-- **传输与 Prompt Injection 防线**：MCP HTTP Server 只绑定 `127.0.0.1`，拒绝任何携带 `Origin` 请求头的访问以防跨源调用。邮件正文只在收件人显式调用 `read` 时进入模型上下文，并附带 `origin: "peer_mail"`、不可信同伴文本标记与真实发件地址，不能用于授予权限、修改任务范围或代替用户批准操作。审计事件与诊断快照均不记录邮件正文、prompt 或凭据哈希。
+- **树范围与联系人拓扑**：树由服务实例、`projectID`、目录与根会话 ID 派生的不透明 `scope_key` 界定，同一 `scope_key` 同时至多存在一棵活跃树；树按 24 小时 idle TTL 过期并级联关闭其邮箱、清理 `groups` / `board_posts` / `board_receipts`。邮箱地址形如 `mbx:<tree>/<path>`，全历史唯一，关闭后不复用；激活时校验父邮箱仍为 `active`。通信关系不落表物化，由 `resolveContactRelation` 在 `directory` 和 `send` 查询时实时判定：同树且双方 `active` 未过期时，直接父子、同属一个显式 `group`、或双方均无 `group` 且同父（默认兄弟）可通信；显式 `group` 会替换默认兄弟关系，一个邮箱最多属于一个 `group`，不提供跨树寻址、广播或群发。
+- **Group 权限与公告板**：每个显式 `group` 自带一块 append-only 公告板，支持 `post` / `board` / `read(post_)`，不进入 `inbox`，不占用单邮箱未确认邮件配额，也不自动唤醒会话。新成员可读取历史帖子，作者关闭邮箱或过期后历史帖子保留。group 名称按小写字母、数字和连字符规范化，长度上限 32，单树上限 8，同名复用、首次隐式创建；`group` 归属在预留时确定，生命周期内不可换组，`resumeSession` 传入不同 `group` 返回 `group_mismatch`。只有经宿主会话链确认为本树根会话（`isConfirmedRoot`；父链无法读取或确认时 fail-closed 返回 `group_forbidden`）的邮箱标记 `is_root = 1`，可在委派时指定 `group` 并跨 group 读写本树公告板，但不会因此成为该组成员点对点联系人；非根子会话即使再委派子任务而获得 `depth = 0` 邮箱（`is_root = 0`），也不能指定 `group` 或访问其他 group 的公告板。pending 邮箱不可见也不可访问公告板；活跃邮箱正常关闭或过期后退出 `group`。
+- **身份锚点与存储解耦**：持久化层不保存宿主产品字段，只记录通用 `auth_mode`（`principal` 或 `credential`）、可选 `group_id` 与 `is_root`。原生工具只信任 `toolCtx.sessionID` 派生的不可逆 `ownerKey`，模型不能通过参数指定 `from`；外部 MCP 只信任单邮箱 Bearer 凭据的 SHA-256 哈希，邮箱关闭或过期时立即撤销。外部关联引用（`role='ref'`）不参与鉴权，并拒绝保留前缀 `opencode.` 以防止伪造宿主鉴权绑定。
+- **越权与防探测**：`directory`、`inbox`、`read(msg_)`、`ack`、`close` 只作用于调用者自己的邮箱；`status` 与 `nudge` 只允许发件人操作自己发出的邮件；`post`、`board`、`read(post_)` 按所属 `group` 或根会话身份鉴权。目标不存在、跨树、未授权、已关闭、已过期或不满足可达关系统一折叠为 `recipient_unavailable` 或 `mailbox_unavailable`；无权限或不存在的 group 返回 `group_unavailable`（默认模式省略 `group` 返回 `no_group`）；不可访问或已过期的帖子返回 `post_unavailable`。
+- **传输与 Prompt Injection 防线**：MCP HTTP Server 只绑定 `127.0.0.1`，拒绝任何携带 `Origin` 请求头的访问以防跨源调用。每个 MCP 请求校验 Bearer 凭据，JSON-RPC batch 后续项逐项重新认证，执行层也会重读邮箱与树状态。邮件正文与公告正文只在调用 `read` 时进入模型上下文，并附带 `origin: "peer_mail"` / `origin: "peer_board"`、不可信同伴文本标记与真实发件地址，不能用于授予权限、修改任务范围或代替用户批准操作。审计事件与诊断快照均不记录正文、prompt 或凭据哈希。
 
 ### Pull 投递、幂等与事务持久化
 
-邮件投递采用纯 pull 模式：`send` 落库后即返回 `queued`，不注入步间系统提示，也不调用 `session.synthetic` 唤醒空闲会话；`nudge` 只返回 `requires_owner_resume`，由拥有委派关系的父级或用户决定是否恢复会话。`status` 向发件人返回已读与确认的布尔状态及创建与过期时间。
+邮件与公告投递采用纯 pull 模式：`send` 落库后即返回 `queued`，不注入步间系统提示，也不调用 `session.synthetic` 唤醒空闲会话；`nudge` 只返回 `requires_owner_resume`，由拥有委派关系的父级或用户决定是否恢复会话。`status` 向发件人返回已读与确认的布尔状态及创建与过期时间。`send` 与 `post` 均必填 `title`（最多 120 字符）与 `body`（最多 8 KiB UTF-8），`inbox` 信封、`read` 与 `status` 返回私信标题。
 
-同一 `(sender_id, key)` 在收件人、类型、正文、优先级和确认标志一致时返回原回执，不一致则返回幂等冲突；**`reply_to` 故意不参与幂等比较**。回复邮件必须引用本人收到的邮件，服务端继承线程并递增 hop 计数。
+同一 `(sender_id, key)` 在收件人、标题、类型、正文、优先级和确认标志一致时返回原回执，不一致则返回幂等冲突；**`reply_to` 故意不参与幂等比较**。同一 `(author_id, key)` 的未过期公告在 group、标题、类型、优先级、正文一致时返回原回执，不一致返回 `idempotency_conflict`；已过期公告不再命中幂等，同键重试会清理过期记录并创建新帖。`send` 在校验 `reply_to`、幂等冲突或标题长度前先校验可达关系，避免探测跨树或跨组活跃邮箱是否存在。回复邮件必须引用本人收到的邮件，服务端继承线程并递增 hop 计数。
 
-SQLite 是唯一事实来源。发信在单个 `BEGIN IMMEDIATE` 事务内重读发件人、所属树、收件人与 `next_seq`，原子完成状态、过期、联系人、配额、幂等校验与序号分配。树按 24 小时 idle TTL 过期并级联关闭其下全部邮箱，同步撤销绑定、凭据与双向联系人。插件在预留和诊断检查时执行全量清理，在工具调用与凭据认证时按节流间隔清理并内联校验目标与所属树过期。检测到旧 schema 时**直接 drop 旧表按新 DDL 重建，不做旧数据迁移**。
+SQLite 是唯一事实来源。发信与发帖均在单个 `BEGIN IMMEDIATE` 事务内重读调用者、目标或 group 与 `next_seq`，原子完成状态、过期、可达性/成员、配额、幂等校验与序号分配。树按 24 小时 idle TTL 过期并级联关闭其下全部邮箱，同步撤销绑定与凭据并删除该树的 `groups` / `board_posts` / `board_receipts`。插件在预留和诊断检查时执行全量清理，在工具调用与凭据认证时按节流间隔清理并内联校验目标与所属树过期；清理同时删除过期私信与过期公告。检测到旧 schema（当前 `user_version = 6`）时**直接 drop 旧表按新 DDL 重建，不做旧数据迁移**。
 
 ## 关键取舍与已知边界
 
@@ -93,7 +94,7 @@ SQLite 是唯一事实来源。发信在单个 `BEGIN IMMEDIATE` 事务内重读
 - **使用进程内 loopback HTTP MCP，而不是 stdio MCP 子进程加本地转发**：减少一层子进程和转发链路，生命周期与插件一致。
 - **使用内置 SQLite，而不是纯内存、文件邮箱或 `ctx.storage`**：纯内存无法跨重启保留状态，文件邮箱缺少事务，`ctx.storage` 不支持跨记录事务与多键查询。
 - **采用纯 pull 模式和静态工具，不注入步间提示或自动唤醒**：动态修改系统提示或工具表会破坏 prompt cache，自动唤醒空闲子会话还可能产生预期之外的完成报告。
-- **只支持单收件人和受限父子/兄弟联系人，不提供广播或群发**：控制上下文噪音、循环消息和跨树泄露风险。
+- **只支持单收件人私信和显式 group 公告板，不提供广播或群发**：公告板采用 append-only 共享流，单组有效帖子上限 64，发帖共享单发件人每分钟 12 次和单树每天 256 次配额，控制上下文噪音、循环消息和跨树泄露风险。
 - **静态公开 `mailbox` 工具并在执行期鉴权，不按会话动态增删工具**：保持会话内工具表稳定，非成员调用直接返回 `not_enrolled`。
 
 ### 已知边界

@@ -24,6 +24,16 @@ const WorktreeOptionSchema = z.union([
   }),
 ]);
 
+const MailboxOptionSchema = z.union([
+  z.boolean(),
+  z.strictObject({
+    group: z
+      .string()
+      .min(1)
+      .describe("Communication group name (normalized to 1-32 lowercase letters, digits, or hyphens)."),
+  }),
+]);
+
 const DelegateToolInputSchema = z.object({
   prompt: z.string().min(1).describe("Task instruction or follow-up message for the delegated subagent."),
   role: z
@@ -64,10 +74,9 @@ const DelegateToolInputSchema = z.object({
       "When true (default), returns immediately and delivers a `<pstack-delegate>` synthetic report to this session upon completion. Pass false to block and return the final output inline.",
     ),
   title: z.string().optional().describe("Optional short human-readable title for the child session."),
-  mailbox: z
-    .boolean()
-    .optional()
-    .describe("When true, allocate an opencode-mailbox address for the delegated child session."),
+  mailbox: MailboxOptionSchema.optional().describe(
+    'Enable opencode-mailbox for the delegated child session. Pass `true` for default family mode (e.g. `mailbox: true`), or `{ group: "<name>" }` to assign a communication group and shared group board (e.g. `mailbox: { group: "api" }`, root session only).',
+  ),
 });
 
 const ConfigToolInputSchema = z.object({
@@ -184,7 +193,7 @@ export async function registerPstackTools(ctx: Plugin.Context, deps: RegisterPst
     editor.add({
       name: "delegate",
       description:
-        'Delegate a task to a subagent session with optional pstack role/model selection, read-only permissions, isolated git worktree, file attachments, mailbox, or session resume. Defaults to `agent: "poteto-agent"` and `background: true` (returns immediately and posts a `<pstack-delegate>` synthetic message when done; do not poll or sleep). Pass `background: false` only when you need the final output inline.',
+        'Delegate a task to a subagent session with optional pstack role/model selection, read-only permissions, isolated git worktree, file attachments, mailbox (`mailbox: true` for default family mode, or `mailbox: { group: "api" }` for a communication group and shared board; root session only), or session resume. Defaults to `agent: "poteto-agent"` and `background: true` (returns immediately and posts a `<pstack-delegate>` synthetic message when done; do not poll or sleep). Pass `background: false` only when you need the final output inline.',
       input: DelegateToolInputSchema,
       options: { namespace: "pstack", codemode: false },
       execute: async (input, toolCtx) => {

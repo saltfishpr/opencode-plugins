@@ -358,7 +358,7 @@ if (major < 22 || (major === 22 && minor < 12)) {
   fi
 
   if [ -d "$source_dir/.git" ]; then
-    echo "更新源码: $source_dir"
+    echo "同步源码: $source_dir"
     git -C "$source_dir" remote set-url origin "$REPO_URL"
     git -C "$source_dir" fetch --prune --tags origin
     if git -C "$source_dir" rev-parse --verify --quiet "refs/remotes/origin/$REF" >/dev/null; then
@@ -389,13 +389,24 @@ if (major < 22 || (major === 22 && minor < 12)) {
     done
   fi
 
-  echo "安装依赖: $source_dir"
-  (cd "$source_dir" && "${pnpm_cmd[@]}" install --frozen-lockfile </dev/null)
+  local current_rev
+  current_rev="$(git -C "$source_dir" rev-parse --verify HEAD)"
+  local build_marker="$source_dir/.git/opencode-install-built-revision"
+  local skipped_build=0
+  if [ -f "$build_marker" ] && [ "$(cat "$build_marker")" = "$current_rev" ] && [ -d "$source_dir/node_modules" ]; then
+    skipped_build=1
+    echo "源码与远端一致（${current_rev:0:12}），跳过依赖安装与构建"
+  else
+    rm -f "$build_marker"
+    echo "安装依赖: $source_dir"
+    (cd "$source_dir" && "${pnpm_cmd[@]}" install --frozen-lockfile </dev/null)
 
-  echo "构建插件: $source_dir"
-  (cd "$source_dir" && "${pnpm_cmd[@]}" build </dev/null)
+    echo "构建插件: $source_dir"
+    (cd "$source_dir" && "${pnpm_cmd[@]}" build </dev/null)
+    printf '%s\n' "$current_rev" > "$build_marker"
+  fi
 
-  echo "链接插件到: $plugin_dir"
+  echo "链接插件: $plugin_dir"
   mkdir -p "$plugin_dir"
 
   local backup_dir
@@ -424,6 +435,12 @@ if (major < 22 || (major === 22 && minor < 12)) {
     local name
     name="$(basename "$package_dir")"
     local link="$plugin_dir/$name"
+
+    if [ -L "$link" ] && [ "$(readlink "$link")" = "$package_dir" ]; then
+      echo "  $name -> $package_dir"
+      linked=$((linked + 1))
+      continue
+    fi
 
     if [ -L "$link" ]; then
       rm -f "$link"
@@ -459,7 +476,11 @@ if (major < 22 || (major === 22 && minor < 12)) {
   [ "$linked" -gt 0 ] || die "没有在 $packages_dir 下找到插件"
 
   echo
-  echo "完成: 已安装 $linked 个插件。"
+  if [ "$skipped_build" -eq 1 ]; then
+    echo "完成: 源码未变化，$linked 个插件已就绪。"
+  else
+    echo "完成: 已安装 $linked 个插件。"
+  fi
   echo "如果 OpenCode 正在运行，请重启服务或在 Settings › Extensions › Plugins 中重新加载。"
 }
 

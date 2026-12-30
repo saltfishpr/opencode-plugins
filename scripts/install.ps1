@@ -458,7 +458,7 @@ function Install-FromGit {
   }
 
   if (Test-Path -LiteralPath (Join-Path $sourceDirFull '.git')) {
-    Write-Host "更新源码: $sourceDirFull"
+    Write-Host "同步源码: $sourceDirFull"
     Invoke-Native git @('-C', $sourceDirFull, 'remote', 'set-url', 'origin', $RepoUrl)
     Invoke-Native git @('-C', $sourceDirFull, 'fetch', '--prune', '--tags', 'origin')
     & git -C $sourceDirFull rev-parse --verify --quiet "refs/remotes/origin/$GitRef" | Out-Null
@@ -491,15 +491,33 @@ function Install-FromGit {
     }
   }
 
-  Push-Location $sourceDirFull
-  try {
-    Write-Host "安装依赖: $sourceDirFull"
-    Invoke-Pnpm @('install', '--frozen-lockfile')
+  $currentRev = (& git -C $sourceDirFull rev-parse --verify HEAD | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($currentRev)) {
+    throw "无法读取源码版本: $sourceDirFull"
+  }
+  $buildMarker = Join-Path (Join-Path $sourceDirFull '.git') 'opencode-install-built-revision'
+  $skipBuild = $false
+  if ((Test-Path -LiteralPath $buildMarker -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $sourceDirFull 'node_modules') -PathType Container)) {
+    $builtRev = (Get-Content -LiteralPath $buildMarker -Raw | Out-String).Trim()
+    $skipBuild = $builtRev -eq $currentRev
+  }
+  if ($skipBuild) {
+    Write-Host "源码与远端一致（$($currentRev.Substring(0, 12))），跳过依赖安装与构建"
+  } else {
+    if (Test-Path -LiteralPath $buildMarker -PathType Leaf) {
+      Remove-Item -LiteralPath $buildMarker -Force
+    }
+    Push-Location $sourceDirFull
+    try {
+      Write-Host "安装依赖: $sourceDirFull"
+      Invoke-Pnpm @('install', '--frozen-lockfile')
 
-    Write-Host "构建插件: $sourceDirFull"
-    Invoke-Pnpm @('build')
-  } finally {
-    Pop-Location
+      Write-Host "构建插件: $sourceDirFull"
+      Invoke-Pnpm @('build')
+    } finally {
+      Pop-Location
+    }
+    Set-Content -LiteralPath $buildMarker -Value $currentRev -Encoding utf8
   }
 
   $packages = @()
@@ -518,7 +536,7 @@ function Install-FromGit {
     throw "没有在 $packagesDir 下找到插件"
   }
 
-  Write-Host "链接插件到: $pluginDirFull"
+  Write-Host "链接插件: $pluginDirFull"
   New-Item -ItemType Directory -Force -Path $pluginDirFull | Out-Null
 
   $backupDir = Join-Path (Split-Path -Parent $pluginDirFull) 'plugin-backups'
@@ -536,6 +554,17 @@ function Install-FromGit {
     if ($existingByName.ContainsKey($name)) {
       $existing = $existingByName[$name]
       if ($existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        $existingTarget = Get-ReparseTargetPath -Item $existing
+        if (-not [string]::IsNullOrWhiteSpace($existingTarget)) {
+          if (-not [System.IO.Path]::IsPathRooted($existingTarget)) {
+            $existingTarget = Join-Path (Split-Path -Parent $link) $existingTarget
+          }
+          if ((Resolve-FullPath $existingTarget) -ieq (Resolve-FullPath $package.FullName)) {
+            Write-Host "  $name -> $($package.FullName)"
+            $linked++
+            continue
+          }
+        }
         # Delete only the junction or symlink itself, never its target.
         if ($existing.PSIsContainer) {
           [System.IO.Directory]::Delete($link, $false)
@@ -599,7 +628,11 @@ function Install-FromGit {
   }
 
   Write-Host ''
-  Write-Host "完成: 已安装 $linked 个插件。"
+  if ($skipBuild) {
+    Write-Host "完成: 源码未变化，$linked 个插件已就绪。"
+  } else {
+    Write-Host "完成: 已安装 $linked 个插件。"
+  }
   Write-Host '如果 OpenCode 正在运行，请重启服务或在 Settings › Extensions › Plugins 中重新加载。'
 }
 

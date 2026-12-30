@@ -15,6 +15,7 @@ interface LocationRegistrations {
   readonly tool: Registration;
   readonly rpc: RpcRegistration<typeof MailboxRpc>;
   readonly forkHook: Registration;
+  readonly stepHook: Registration;
 }
 
 interface SharedState {
@@ -42,10 +43,12 @@ export default Plugin.define({
     let tool: Registration | undefined;
     let rpc: RpcRegistration<typeof MailboxRpc> | undefined;
     let forkHook: Registration | undefined;
+    let stepHook: Registration | undefined;
     const disposeLocation = async (registrations: Partial<LocationRegistrations>): Promise<void> => {
       await registrations.tool?.dispose().catch(() => {});
       await registrations.rpc?.dispose().catch(() => {});
       await registrations.forkHook?.dispose().catch(() => {});
+      await registrations.stepHook?.dispose().catch(() => {});
       state.refs -= 1;
       if (state.refs <= 0) {
         if (scope[stateKey] === state) delete scope[stateKey];
@@ -57,6 +60,14 @@ export default Plugin.define({
       // Remove inherited mailbox instruction on fork; forked sessions are not bound to the parent mailbox.
       forkHook = await ctx.session.hook("fork", async ({ sessionID }) => {
         await ctx.session.instructions.entry.remove({ sessionID, key: MAILBOX_INSTRUCTION_KEY }).catch(() => {});
+      });
+      stepHook = await ctx.session.hook("experimental.step", ({ sessionID, messages }) => {
+        try {
+          const reminder = state.service.takeReminder(sessionID);
+          if (reminder) messages.push({ text: reminder, metadata: { source: "mailbox" } });
+        } catch {
+          // A mailbox lookup failure must not block model requests.
+        }
       });
       rpc = await ctx.rpc.register(MailboxRpc, {
         reserveSession: async (input, callCtx) => {
@@ -95,7 +106,7 @@ export default Plugin.define({
           }
         },
       });
-      state.registrations.set(ctx, { tool, rpc, forkHook });
+      state.registrations.set(ctx, { tool, rpc, forkHook, stepHook });
       return async () => {
         const current = state.registrations.get(ctx);
         if (current === undefined) return;
@@ -103,7 +114,7 @@ export default Plugin.define({
         await disposeLocation(current);
       };
     } catch (error) {
-      await disposeLocation({ tool, rpc, forkHook });
+      await disposeLocation({ tool, rpc, forkHook, stepHook });
       throw error;
     }
   },

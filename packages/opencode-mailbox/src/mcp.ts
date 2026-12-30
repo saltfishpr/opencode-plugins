@@ -33,7 +33,10 @@ const TOOL_SCHEMA = {
     },
     priority: { type: "string", enum: ["normal", "high"], description: "For send/post: entry priority." },
     ack_required: { type: "boolean", description: "For send: ask the recipient to acknowledge the message." },
-    reply_to: { type: "string", description: "For send: message id you received and are replying to." },
+    reply_to: {
+      type: "string",
+      description: "For send: ID of a message received from the specified recipient. Keep unchanged on retries.",
+    },
     after_seq: { type: "integer", description: "For inbox/board: only return entries after this sequence." },
     limit: { type: "integer", description: "For inbox/board: maximum entries to return, 1-50." },
     id: { type: "string", description: "Entry id: msg_ or post_ for read; msg_ for ack, status, or nudge." },

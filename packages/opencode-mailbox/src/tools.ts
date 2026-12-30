@@ -28,7 +28,10 @@ const MailboxToolInputSchema = z.object({
     .describe("For send/post: entry kind."),
   priority: z.enum(["normal", "high"]).optional().describe("For send/post: entry priority."),
   ack_required: z.boolean().optional().describe("For send: ask the recipient to acknowledge the message."),
-  reply_to: z.string().optional().describe("For send: message id you received and are replying to."),
+  reply_to: z
+    .string()
+    .optional()
+    .describe("For send: ID of a message received from the specified recipient. Keep unchanged on retries."),
   after_seq: z.number().int().optional().describe("For inbox/board: only return entries after this sequence."),
   limit: z.number().int().optional().describe("For inbox/board: maximum entries to return, 1-50."),
   id: z.string().optional().describe("Entry id: `msg_` or `post_` for read; `msg_` for ack, status, or nudge."),

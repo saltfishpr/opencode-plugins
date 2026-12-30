@@ -57,6 +57,115 @@ describe("opencode-mailbox service and RPC", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("binds replies to the original sender and includes the original message in retries", async () => {
+    const child = await service.reserveSession({ parentSessionID: "parent-1", parentAgent: "general" }, ctx);
+    const sibling = await service.reserveSession({ parentSessionID: "parent-1", parentAgent: "general" }, ctx);
+    service.activateSession({ mailboxId: child.mailboxId, sessionID: "child", agent: "general" });
+    service.activateSession({ mailboxId: sibling.mailboxId, sessionID: "sibling", agent: "general" });
+    const question = (key: string) =>
+      service.executeForHostSession("parent-1", "send", {
+        key,
+        to: child.address,
+        title: key,
+        body: "Ready?",
+      }) as { id: string; thread_id: string };
+    const first = question("one");
+    const second = question("two");
+    const reply = (reply_to?: string, to = "parent") =>
+      service.executeForHostSession("child", "send", {
+        key: `answer-${to}`,
+        to,
+        title: "Ready",
+        body: "Yes",
+        reply_to,
+      });
+    expect(() => reply(first.id, sibling.address)).toThrow("reply_target_unavailable");
+    expect(reply(first.id)).toMatchObject({ thread_id: first.thread_id, duplicate: false });
+    expect(reply(first.id)).toMatchObject({ duplicate: true });
+    expect(() => reply(second.id)).toThrow("idempotency_conflict");
+    expect(() => reply()).toThrow("idempotency_conflict");
+    expect(service.takeReminder("parent-1")).toContain("new direct messages: 1");
+    expect(service.takeReminder("parent-1")).toBeUndefined();
+    service.store.db.prepare("UPDATE messages SET expires_at = 0 WHERE id = ?").run(first.id);
+    service.store.cleanup(Date.now());
+    expect(service.store.getMessage(first.id)).toBeUndefined();
+    expect(reply(first.id)).toMatchObject({ thread_id: first.thread_id, duplicate: true });
+    expect(() => reply(second.id)).toThrow("idempotency_conflict");
+    expect(service.takeReminder("parent-1")).toBeUndefined();
+  });
+
+  it("finds a new high-priority reply beyond a full page of pending mail", async () => {
+    const input = { parentSessionID: "parent-1", parentAgent: "general" };
+    for (const sessionID of ["a", "b"]) {
+      const child = await service.reserveSession(input, ctx);
+      service.activateSession({ mailboxId: child.mailboxId, sessionID, agent: "general" });
+      for (let i = 0; i < 10; i++) {
+        service.executeForHostSession(sessionID, "send", { to: "parent", key: String(i), title: "Old", body: "Old" });
+      }
+      if (sessionID === "b") {
+        service.takeReminder("parent-1");
+        const question = service.executeForHostSession("parent-1", "send", {
+          to: child.address,
+          key: "ask",
+          title: "Ready?",
+          body: "Ready?",
+        }) as { id: string };
+        service.executeForHostSession(sessionID, "send", {
+          to: "parent",
+          key: "reply",
+          title: "Yes",
+          body: "Yes",
+          priority: "high",
+          reply_to: question.id,
+        });
+      }
+    }
+    expect(service.takeReminder("parent-1")).toContain("new direct messages: 1 (high priority: 1)");
+    const page = service.executeForHostSession("parent-1", "inbox", {}) as {
+      more: boolean;
+      messages: { seq: number }[];
+    };
+    expect(page.more).toBe(true);
+    expect(page.messages).toHaveLength(20);
+    expect(service.executeForHostSession("parent-1", "inbox", { after_seq: page.messages.at(-1)?.seq })).toMatchObject({
+      more: false,
+      messages: [{ seq: 21, priority: "high", reply_to: expect.any(String) }],
+    });
+  });
+
+  it("summarizes only new unread direct mail without disclosing peer text or marking it read", async () => {
+    const child = await service.reserveSession(
+      { parentSessionID: "parent-1", parentAgent: "general", group: "api" },
+      ctx,
+    );
+    service.activateSession({ mailboxId: child.mailboxId, sessionID: "child", agent: "general" });
+    const send = (key: string, priority = "normal") =>
+      service.executeForHostSession("parent-1", "send", {
+        key,
+        to: child.address,
+        title: "private title",
+        body: "private body",
+        priority,
+      }) as { id: string };
+    service.executeForHostSession("parent-1", "post", { group: "api", key: "post", title: "Board", body: "Post" });
+    expect(service.takeReminder("child")).toBeUndefined();
+    const first = send("one");
+    send("two", "high");
+    expect(service.takeReminder("fork")).toBeUndefined();
+    const reminder = service.takeReminder("child");
+    expect(reminder).toContain("new direct messages: 2 (high priority: 1)");
+    expect(reminder).not.toContain("private");
+    expect(service.store.getMessage(first.id)).toMatchObject({ read_at: null, acked_at: null });
+    send("one");
+    expect(service.takeReminder("child")).toBeUndefined();
+    service.executeForHostSession("child", "read", { id: send("three").id });
+    send("four");
+    expect(service.takeReminder("child")).toContain("new direct messages: 1");
+    send("five");
+    service.executeForHostSession("child", "close", {});
+    expect(service.takeReminder("child")).toBeUndefined();
+  });
+
   it("reserves, activates, exchanges mail, and isolates trees via host session channel", async () => {
     sessions.set("child-1", {
       id: "child-1",
@@ -1303,6 +1412,7 @@ describe("opencode-mailbox service and RPC", () => {
       expect(loc1.disposed).toContain("skill");
       expect(loc1.disposed).toContain("rpc");
       expect(loc1.disposed).toContain("hook:fork");
+      expect(loc1.disposed).toContain("hook:experimental.step");
       expect(loc2.disposed).toEqual([]);
 
       await cleanup1!();

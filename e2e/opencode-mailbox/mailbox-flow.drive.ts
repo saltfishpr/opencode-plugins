@@ -60,6 +60,8 @@ export default OpenCodeDriver.use(
 
         let childStep = 0;
         let rootStartStep = 0;
+        let initialMessages: unknown[] = [];
+        let afterDelegation: unknown[] = [];
         let readStep = 0;
         let inboxIDs: string[] = [];
         const readBodies: string[] = [];
@@ -157,6 +159,16 @@ export default OpenCodeDriver.use(
 
           if (firstUser.includes("E2E_MAILBOX_START")) {
             rootStartStep += 1;
+            const context = JSON.stringify(body);
+            const messages = Array.isArray(body.messages) ? body.messages : [];
+            if (rootStartStep === 1) initialMessages = messages;
+            if (rootStartStep === 2) {
+              afterDelegation = messages;
+              assert(
+                !context.includes("Native child hello") && !context.includes("hello from native child"),
+                "Leaked peer text",
+              );
+            }
             if (rootStartStep === 1) {
               return Stream.make(
                 Llm.toolCall({
@@ -225,6 +237,19 @@ export default OpenCodeDriver.use(
         while (rootStartStep < 4 && Date.now() < notifyDeadline) yield* Effect.sleep(100);
         assert(rootStartStep >= 4, `Expected ACP result notification step, got rootStartStep=${rootStartStep}`);
         yield* opencode.session.wait({ sessionID: session.id });
+        assert(
+          rootStartStep === 4 && childStep === 3,
+          `Unexpected model calls: root=${rootStartStep}, child=${childStep}`,
+        );
+        assert(
+          initialMessages.length > 0 &&
+            JSON.stringify(afterDelegation.slice(0, initialMessages.length)) === JSON.stringify(initialMessages),
+          "Delegation changed the existing model message prefix",
+        );
+        assert(
+          JSON.stringify(afterDelegation.slice(initialMessages.length)).includes("Mailbox: new direct messages: 1"),
+          "Missing appended native mail reminder after delegation",
+        );
 
         yield* opencode.session.prompt({ sessionID: session.id, text: "E2E_MAILBOX_READ" });
         const readDeadline = Date.now() + 30_000;
@@ -243,6 +268,10 @@ export default OpenCodeDriver.use(
 
         const rawMessages = yield* opencode.session.context({ sessionID: session.id });
         const allText = JSON.stringify(rawMessages);
+        const reminders = rawMessages.filter(
+          (message) => message.type === "synthetic" && message.metadata?.source === "mailbox",
+        );
+        assert(reminders.length === 2, `Expected one reminder per native and ACP message, got ${reminders.length}`);
         const report = parseReportFromText(allText) ?? JSON.parse(readFileSync(ACP_REPORT_FILE, "utf8"));
         assert(
           report.promptHasConstantBlock === true,

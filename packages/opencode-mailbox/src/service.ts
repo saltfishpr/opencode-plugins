@@ -696,6 +696,12 @@ export class MailboxService {
     return this.executeForMailbox(mailbox, actionInput, rawArgs);
   }
 
+  takeReminder(sessionID: string): string | undefined {
+    const summary = this.store.takeUnreadSummary(sessionPrincipal(sessionID), nowMs());
+    if (!summary) return undefined;
+    return `Mailbox: new direct messages: ${summary.count} (high priority: ${summary.high}). Use mailbox action=inbox. While more=true, pass the last seq as after_seq. Read relevant messages.`;
+  }
+
   executeForHostSession(sessionID: string, actionInput: string, rawArgs: unknown): unknown {
     return this.executeForOwner(sessionOwnerKey(sessionID), actionInput, rawArgs);
   }
@@ -817,19 +823,6 @@ export class MailboxService {
         if (resolveContactRelation(mailbox, to, now) === undefined) {
           throw new Error("recipient_unavailable");
         }
-        let threadId: string | undefined;
-        let hop = 1;
-        let replyTo: string | undefined;
-        const replyToRaw = stringArg(args, "reply_to");
-        if (replyToRaw !== undefined) {
-          const original = this.store.getMessage(replyToRaw);
-          if (original === undefined || original.recipient_id !== mailbox.id) {
-            throw new Error("reply_target_unavailable");
-          }
-          threadId = original.thread_id;
-          hop = original.hop + 1;
-          replyTo = original.id;
-        }
         const sent = this.store.sendMessage({
           senderId: mailbox.id,
           recipientId: to.id,
@@ -839,9 +832,7 @@ export class MailboxService {
           body,
           priority,
           ackRequired: booleanArg(args, "ack_required"),
-          replyTo,
-          threadId,
-          hop,
+          replyTo: stringArg(args, "reply_to"),
           now,
         });
         const unread = this.boardUnreadCount(mailbox, now);

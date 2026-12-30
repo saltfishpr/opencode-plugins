@@ -317,7 +317,6 @@ describe("MailboxStore", () => {
       body: "will expire",
       priority: "normal",
       ackRequired: false,
-      hop: 1,
       now,
     });
     const livePost = store.createBoardPost({
@@ -397,7 +396,6 @@ describe("MailboxStore", () => {
       body: "hello",
       priority: "normal",
       ackRequired: false,
-      hop: 1,
       now,
     });
     const second = store.sendMessage({
@@ -409,7 +407,6 @@ describe("MailboxStore", () => {
       body: "world",
       priority: "normal",
       ackRequired: false,
-      hop: 1,
       now: now + 1,
     });
     expect(first.seq).toBe(1);
@@ -424,7 +421,6 @@ describe("MailboxStore", () => {
         body: "no title",
         priority: "normal",
         ackRequired: false,
-        hop: 1,
         now: now + 2,
       }),
     ).toThrow("missing_title");
@@ -438,22 +434,22 @@ describe("MailboxStore", () => {
         body: "long title",
         priority: "normal",
         ackRequired: false,
-        hop: 1,
         now: now + 2,
       }),
     ).toThrow("title_too_large");
 
+    store.db.prepare("UPDATE messages SET hop = ? WHERE id = ?").run(MAX_REPLY_HOPS, first.id);
     expect(() =>
       store.sendMessage({
-        senderId: a.id,
-        recipientId: b.id,
+        senderId: b.id,
+        recipientId: a.id,
         key: "k-hop",
         kind: "finding",
         title: "Too deep",
         body: "too deep",
         priority: "normal",
         ackRequired: false,
-        hop: MAX_REPLY_HOPS + 1,
+        replyTo: first.id,
         now: now + 2,
       }),
     ).toThrow("thread_hop_limit");
@@ -488,7 +484,6 @@ describe("MailboxStore", () => {
         body: "late",
         priority: "normal",
         ackRequired: false,
-        hop: 1,
         now: now + 10,
       }),
     ).toThrow("recipient_unavailable");
@@ -548,7 +543,6 @@ describe("MailboxStore", () => {
         body: "msg",
         priority: "normal",
         ackRequired: false,
-        hop: 1,
         now,
       });
     }

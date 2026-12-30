@@ -277,8 +277,6 @@ export interface SendMessageInput {
   readonly priority: string;
   readonly ackRequired: boolean;
   readonly replyTo?: string;
-  readonly threadId?: string;
-  readonly hop: number;
   readonly now: number;
 }
 
@@ -578,6 +576,7 @@ function quoteIdentifier(name: string): string {
 export class MailboxStore {
   readonly db: DatabaseSync;
   private inTx = false;
+  private readonly remindedSeq = new Map<string, number>();
 
   constructor(readonly dbPath: string) {
     mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
@@ -893,6 +892,7 @@ export class MailboxStore {
       if (result.changes === 0) return false;
       this.revokeBindingsForMailbox(id, now);
       this.revokeCredentialsForMailbox(id, now);
+      this.remindedSeq.delete(id);
       if (existing.state === "pending" && existing.group_id !== null) {
         this.deleteGroupIfUnused(existing.group_id);
       }
@@ -1310,6 +1310,7 @@ export class MailboxStore {
           existing.title === input.title &&
           existing.body === input.body &&
           existing.priority === input.priority &&
+          existing.reply_to === (input.replyTo ?? null) &&
           existing.ack_required === (input.ackRequired ? 1 : 0);
         if (!same) {
           throw new Error("idempotency_conflict");
@@ -1323,6 +1324,19 @@ export class MailboxStore {
         };
       }
 
+      let original: MessageRow | undefined;
+      if (input.replyTo !== undefined) {
+        original = this.getMessage(input.replyTo);
+        if (
+          !original ||
+          original.recipient_id !== sender.id ||
+          original.sender_id !== recipient.id ||
+          original.expires_at < input.now
+        ) {
+          throw new Error("reply_target_unavailable");
+        }
+      }
+      const hop = (original?.hop ?? 0) + 1;
       const titleLen = input.title.length;
       if (titleLen === 0 || titleLen > MAX_TITLE_LENGTH) {
         throw new Error(titleLen === 0 ? "missing_title" : "title_too_large");
@@ -1334,7 +1348,7 @@ export class MailboxStore {
       if (this.countPending(recipient.id) >= MAX_PENDING_PER_MAILBOX) {
         throw new Error("inbox_full");
       }
-      if (input.hop > MAX_REPLY_HOPS) {
+      if (hop > MAX_REPLY_HOPS) {
         throw new Error("thread_hop_limit");
       }
       if (this.countSenderSince(sender.id, input.now - 60_000) >= MAX_SENDS_PER_MINUTE) {
@@ -1346,7 +1360,7 @@ export class MailboxStore {
 
       const seq = recipient.next_seq + 1;
       const id = randomId("msg");
-      const threadId = input.threadId ?? randomId("thr");
+      const threadId = original?.thread_id ?? randomId("thr");
       this.db
         .prepare(
           `INSERT INTO messages (
@@ -1367,7 +1381,7 @@ export class MailboxStore {
           input.priority,
           input.ackRequired ? 1 : 0,
           input.replyTo ?? null,
-          input.hop,
+          hop,
           input.now,
           input.now + BODY_TTL_MS,
         );
@@ -1377,6 +1391,26 @@ export class MailboxStore {
       this.touchTree(sender.tree_id, input.now);
       return { id, seq, thread_id: threadId, status: "queued", duplicate: false };
     });
+  }
+
+  takeUnreadSummary(principal: PrincipalRef, now: number): { count: number; high: number } | undefined {
+    const mailbox = this.findActiveMailboxByAuthBinding(principal, now);
+    if (!mailbox || mailbox.auth_mode !== "principal") return undefined;
+    const after = this.remindedSeq.get(mailbox.id) ?? 0;
+    if (mailbox.next_seq <= after) return undefined;
+    const tree = this.getTree(mailbox.tree_id);
+    if (!tree || tree.state !== "active" || tree.expires_at < now) return undefined;
+    const summary = asRow<{ count: number; high: number }>(
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS count, COUNT(*) FILTER (WHERE priority = 'high') AS high
+         FROM messages WHERE recipient_id = ? AND seq > ? AND seq <= ?
+           AND read_at IS NULL AND acked_at IS NULL AND expires_at >= ?`,
+        )
+        .get(mailbox.id, after, mailbox.next_seq, now),
+    );
+    this.remindedSeq.set(mailbox.id, mailbox.next_seq);
+    return summary?.count ? summary : undefined;
   }
 
   listInbox(

@@ -11,7 +11,8 @@ Mail and group boards are for coordination with coworker agents. Your normal tas
 
 1. Call `mailbox` with `action: "directory"` to get your address, contact relations (`parent | child | sibling | group`), your group (if any), and your group board summary.
 2. Send a concise direct `finding`, `decision`, `dependency`, `question`, or `handoff` with `action: "send"`, providing `title` (max 120 chars), `body` (max 8 KiB), and an idempotency `key` (optional `kind`, `priority`). Reuse the same `key` when retrying; use a new key for a new message. Reply with `reply_to` set to the received message id.
-3. Check direct mail at dependency points and once before finishing with `action: "inbox"`. Fetch bodies with `action: "read"` by `msg_` id, then acknowledge processed messages with `action: "ack"`.
+   Address replies to the original sender. Keep `reply_to` unchanged on retries.
+3. Native sessions receive a combined count of new direct messages, including replies, on the next model request. Check `action: "inbox"` for a new reminder; older reminders in the conversation are historical snapshots. The oldest pending messages appear first. While `more` is true, set `after_seq` to the last envelope's `seq` to reach newer messages. Fetch relevant bodies with `action: "read"` by `msg_` id, then acknowledge processed messages with `action: "ack"`. Reminders never wake idle sessions. ACP recipients check their inbox at dependency points.
 4. Use `action: "status"` to check whether a sent message was read or acknowledged. `action: "nudge"` returns `requires_owner_resume`; the owner resumes the recipient through its delegate tool.
 5. Call `action: "close"` when you finish with your own mailbox and no further mail is expected.
 

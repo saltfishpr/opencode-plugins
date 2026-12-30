@@ -27,6 +27,7 @@ export default plugin.defineWindow((ctx) => {
   let activeKey: string | null = null;
   let lastShown: string | null = null;
   let requestId = 0;
+  let connected = Server.IsLive();
   let timer: ReturnType<typeof task.delay> | undefined;
   let pollTimer: ReturnType<typeof task.delay> | undefined;
 
@@ -117,6 +118,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function ensureSuggestion(): Promise<void> {
+    if (!connected) return;
     const session = routedSession();
     if (!session || session.busy) return;
     const key = sessionKey(session);
@@ -135,9 +137,13 @@ export default plugin.defineWindow((ctx) => {
       { sessionID: session.id },
       { server: session.serverId, directory: session.directory },
     );
-    if (entries.get(key)?.requestId !== entry.requestId || entry.status !== "loading") return;
-    entry.suggestion = result.ok ? result.output.suggestion : null;
-    entry.status = "ready";
+    if (entries.get(key)?.requestId !== entry.requestId) return;
+    if (!result.ok) {
+      entries.delete(key);
+    } else {
+      entry.suggestion = result.output.suggestion;
+      entry.status = "ready";
+    }
     reconcile();
   }
 
@@ -172,6 +178,17 @@ export default plugin.defineWindow((ctx) => {
 
   Sessions.RoutedChanged.Connect(syncRoute);
   App.RouteChanged.Connect(syncRoute);
+  Server.Connected.Connect((up) => {
+    connected = up && Server.IsLive();
+    if (connected) {
+      syncRoute();
+      return;
+    }
+    cancelTimer();
+    for (const [key, entry] of entries) {
+      if (entry.status === "loading") entries.delete(key);
+    }
+  });
   Server.OnEvent("session.execution.").Connect((event) => {
     const session = routedSession();
     if (!session || event.serverId !== session.serverId || event.data?.sessionID !== session.id) return;

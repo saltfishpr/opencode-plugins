@@ -10,15 +10,15 @@
 
 ## 宿主约束与前置事实
 
-下表按仓库锁定的 `@opencode/plugin` **2.6.6** 接口和插件实际调用核对。包内 `README.md` 声明核心 Server 能力最低支持 OpenCode 2.5.0；该最低版本不是这里的接口核对基线。Desktop 设置页按 `gui/plugin.toml` 声明的 `contract = "1.22"` 实现，并与上述 2.6.6 宿主接口一并核对。
+下表按仓库锁定的 `@opencode/plugin` **2.7.0** 接口和插件实际调用核对。包内 `README.md` 声明核心 Server 能力最低支持 OpenCode 2.5.0；该最低版本不是这里的接口核对基线。Desktop 设置页按 `gui/plugin.toml` 声明的 `contract = "1.22"` 实现，并与上述 2.7.0 宿主接口一并核对。
 
-| 主题                | OpenCode 2.6.6 接口与约束                                                                                                                | 对设计的影响                                                                                                                                                         |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server 生命周期     | `Plugin.define` 按 Location 执行 `setup`，不同 Location 可能加载各自的模块副本。                                                         | 每个 Location 单独注册并释放扩展；同一进程通过带版本的 `Symbol.for` 共享配置缓存和写队列。                                                                           |
-| Skill、Agent 与命令 | `skill.transform` 可按 ID 查询已有 Skill；`agent.transform` 按 ID 更新 Agent；`command.transform` 注册接收会话和 prompt 的命令。         | 只有 Skill 明确保留已有同名项。命令按 ID 附加 Skill，不另存一份正文；角色变更后通过 `agent.reload()` 更新子 Agent 的默认模型。                                       |
-| 会话与权限          | 宿主提供 `permission.assert`、`session.create`、`session.wait`、`session.synthetic`、`worktree.create` 与 `session.instructions.entry`。 | 子会话、等待和唤醒是独立操作。pstack 不自行运行模型，也不以 worktree 代替权限授权。运行时上下文通过 `instructions.entry` 写入，不在 `context` hook 中改写 `system`。 |
-| 模型与配置          | `ctx.model.list()` 返回当前模型、启用状态与 Variant；`ctx.storage` 提供插件存储。                                                        | 候选模型取自当前服务器。配置写入与并发冲突由 Server 处理，GUI 不直接访问存储。                                                                                       |
-| Desktop 与 RPC      | Desktop 的 Rust/Rune 宿主运行 Psychoscript CommonJS。`gui/plugin.toml` 声明 `contract = "1.22"`，仅申请 `server-rpc`。                   | 设置页用 `Server.RpcAsync` 指定目标服务器，无需 `server-write`。`settings_search` 与 `AddSettingsPage` 的条目 ID 必须一致。                                          |
+| 主题                | OpenCode 2.7.0 接口与约束                                                                                                                                                           | 对设计的影响                                                                                                                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server 生命周期     | `Plugin.define` 按 Location 执行 `setup`，不同 Location 可能加载各自的模块副本。                                                                                                    | 每个 Location 单独注册并释放扩展；同一进程通过带版本的 `Symbol.for` 共享配置缓存和写队列。                                                                                                                     |
+| Skill、Agent 与命令 | `skill.transform` 可按 ID 查询已有 Skill（磁盘与 MCP Skill 会前置加载进编辑视图）；`agent.transform` 按 ID 更新 Agent；`command.transform` 注册接收会话和 prompt 的命令。           | 只有 Skill 明确保留已有同名项，跳过时在单次 transform 结束汇总告警。命令按 ID 附加 Skill，不另存一份正文；角色变更后通过 `agent.reload()` 更新子 Agent 的默认模型。                                            |
+| 会话与权限          | 宿主提供 `permission.assert`、`session.create`、`session.wait`、`session.synthetic`、`worktree.create`（`ctx.worktree.create` 本身无会话权限校验）与 `session.instructions.entry`。 | 子会话、等待和唤醒是独立操作。pstack 不自行运行模型，也不以 worktree 代替权限授权；创建 worktree 前插件额外断言 `edit` 权限。运行时上下文通过 `instructions.entry` 写入，不在 `context` hook 中改写 `system`。 |
+| 模型与配置          | `ctx.model.list()` 返回当前模型、启用状态与 Variant；`ctx.storage` 提供插件存储。                                                                                                   | 候选模型取自当前服务器。配置写入与并发冲突由 Server 处理，GUI 不直接访问存储。                                                                                                                                 |
+| Desktop 与 RPC      | Desktop 的 Rust/Rune 宿主运行 Psychoscript CommonJS。`gui/plugin.toml` 声明 `contract = "1.22"`，仅申请 `server-rpc`。                                                              | 设置页用 `Server.RpcAsync` 指定目标服务器，无需 `server-write`。`settings_search` 与 `AddSettingsPage` 的条目 ID 必须一致。                                                                                    |
 
 ## 总体架构
 
@@ -78,7 +78,7 @@ Server 从已启用的聊天模型中推导默认角色。单模型角色取排�
 
 ### 委派、恢复与邮箱
 
-每次委派都以调用方会话和 Agent 身份，针对目标 Agent 检查 `subagent` 权限。显式 `model` 优先于 `role`；列表角色一次只取首项，未指定两者时不覆盖 Agent 默认模型。显式模型未启用会报错；角色模型不可用则告警并尝试继承父模型。仅 Variant 不可用时保留模型，改用支持的档位或省略 Variant，并返回告警。
+每次委派都以调用方会话和 Agent 身份，针对目标 Agent 检查 `subagent` 权限；新建并启用 worktree 时，在创建 worktree 与预留邮箱前额外针对当前工作目录断言 `edit` 权限（`ctx.worktree.create` 本身无会话权限校验，恢复已有会话不触发）。显式 `model` 优先于 `role`；列表角色一次只取首项，未指定两者时不覆盖 Agent 默认模型。显式模型未启用会报错；角色模型不可用则告警并尝试继承父模型。仅 Variant 不可用时保留模型，改用支持的档位或省略 Variant，并返回告警。
 
 | 运行方式 | 契约                                                                                                                                                                           |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

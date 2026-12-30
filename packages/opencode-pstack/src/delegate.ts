@@ -93,15 +93,17 @@ export class DelegateManager {
     const targetAgent =
       input.agent?.trim() || (existingSession?.agent !== undefined ? existingSession.agent : "poteto-agent");
 
+    const source = {
+      type: "tool" as const,
+      messageID: callCtx.messageID,
+      id: callCtx.id,
+    };
+
     // Permission check: rethrow rejections directly so OpenCode handles step termination properly.
     await this.ctx.permission.assert({
       sessionID: callCtx.sessionID,
       agent: callCtx.agent,
-      source: {
-        type: "tool",
-        messageID: callCtx.messageID,
-        id: callCtx.id,
-      },
+      source,
       action: "subagent",
       resources: [targetAgent],
     });
@@ -110,6 +112,14 @@ export class DelegateManager {
 
     let worktreeDirectory: string | undefined;
     if (!isResume && (input.worktree === true || (typeof input.worktree === "object" && input.worktree !== null))) {
+      // ctx.worktree.create performs no session permission check; require edit permission for repo mutation.
+      await this.ctx.permission.assert({
+        sessionID: callCtx.sessionID,
+        agent: callCtx.agent,
+        source,
+        action: "edit",
+        resources: ["."],
+      });
       const worktreeOpts = typeof input.worktree === "object" ? input.worktree : {};
       const branch = worktreeOpts.branch?.trim() || input.branch?.trim() || undefined;
       const name = worktreeOpts.name?.trim() || undefined;

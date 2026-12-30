@@ -24,7 +24,7 @@ export function image(src: string | undefined, alt: string, size?: number, key?:
   );
 }
 
-// Desktop 2.6.6 BuiltinIconName. Never resolve an input string as a file or another plugin's icon.
+// Desktop 2.7.0 BuiltinIconName. Never resolve an input string as a file or another plugin's icon.
 const builtins = new Set(
   `align-right appearance archive arrow-down-to-line arrow-left arrow-right arrow-undo-down arrow-up
 arrow-up-right brain branch branch-out bubble-5 bullet-list check check-small checklist chevron-double-right

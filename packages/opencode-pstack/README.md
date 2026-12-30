@@ -128,7 +128,7 @@ opencode plugin add @saltfishpr/opencode-pstack@latest
 | 提示部分角色模型不可用       | 对应 Provider 未连接或模型已下线；在 **Settings › pstack** 或 `/setup-pstack` 重新选择。                            |
 | 提示设置已在别处修改（冲突） | 多个窗口或 `/setup-pstack` 同时写入配置导致版本冲突；页面会自动放弃旧草稿并载入最新配置，核对后重新修改并保存即可。 |
 | 远端服务器未生效或看不到配置 | 配置按服务器独立存储，请确认目标服务器也已安装本插件，并在 Settings 顶部切换到该服务器。                            |
-| 子 Agent 委派被权限拒绝      | 确认当前 Agent 允许 `subagent` 权限，或在权限审批弹窗中放行目标子 Agent。                                           |
+| 子 Agent 委派被权限拒绝      | 确认当前 Agent 允许 `subagent` 权限（启用 worktree 时还需允许当前目录的 `edit` 权限），或在权限审批弹窗中放行。     |
 | 同名自定义 Skill 未被覆盖    | 这是预期行为：插件保留用户或项目已定义的同名 Skill，如需使用内置版本请移除或重命名本地项。                          |
 
 调试方法：在 OpenCode Server 日志中搜索 `[opencode-pstack]` 查看配置读写、模型解析、委派状态与错误详情。

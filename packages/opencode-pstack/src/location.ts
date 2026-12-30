@@ -328,8 +328,13 @@ export class PstackLocation {
     });
 
     this.skillRegistration = await this.ctx.skill.transform((editor) => {
+      const skipped: string[] = [];
       for (const skill of catalog.skills) {
-        if (editor.get(skill.id) !== undefined) continue;
+        const existing = editor.get(skill.id);
+        if (existing !== undefined) {
+          skipped.push(existing.path ? `${skill.id} (${existing.path})` : skill.id);
+          continue;
+        }
         editor.add({
           id: skill.id,
           name: skill.name,
@@ -338,6 +343,9 @@ export class PstackLocation {
           path: skill.path,
           content: skill.content,
         } as Skill.Info);
+      }
+      if (skipped.length > 0) {
+        logWarn(`skipped bundled skills already registered: ${skipped.join(", ")}`);
       }
     });
 

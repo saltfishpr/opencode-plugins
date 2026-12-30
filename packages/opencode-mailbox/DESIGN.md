@@ -13,13 +13,13 @@ OpenCode 的原生 subagent 和 ACP task 默认只能通过委派器向父会话
 
 ## 宿主约束与前置事实
 
-以下行为按 OpenCode v2.6.6 和仓库内 `@opencode/plugin` 2.6.6 类型核实。
+以下行为按 OpenCode v2.7.0 和仓库内 `@opencode/plugin` 2.7.0 类型核实。
 
-| 主题           | OpenCode v2.6.6 行为                                                                                                                       | 对设计的影响                                                                                                          |
+| 主题           | OpenCode v2.7.0 行为                                                                                                                       | 对设计的影响                                                                                                          |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
 | 插件间调用     | Server 插件通过 `ctx.rpc.register(Rpc.define(...))` 注册 RPC，其他插件通过 `ctx.rpc(Definition)` 调用，输入输出支持 Zod 等 Standard Schema | 邮箱插件暴露 `MailboxRpc`，`pstack_delegate` 和 `acp_delegate` 通过 plugin RPC 调用，不依赖内部模块导入或进程全局变量 |
 | 工具注册范围   | `ctx.tool.transform` 注册的工具对整个位置可见                                                                                              | `mailbox` 静态注册一次；执行时按调用者身份鉴权，未分配邮箱返回 `not_enrolled`                                         |
-| Skill 注册     | `ctx.skill.transform` 可注册带路径和内容的 Skill                                                                                           | 插件注册内置 `mailbox` Skill，说明使用方法                                                                            |
+| Skill 注册     | `ctx.skill.transform` 可注册带路径和内容的 Skill；2.7.0 起磁盘与 MCP Skill 早于外部插件加载                                                | 插件检测到已有同名 `mailbox` Skill 时跳过内置注册以保留覆盖，否则注册内置 `mailbox` Skill 说明使用方法                |
 | 原生会话指令   | `ctx.session.instructions.entry.put` 可给会话写入静态 session instruction                                                                  | 原生子会话通过 session instruction 获得邮箱地址和 Skill 提示，不改动其他会话前缀                                      |
 | 原生子会话创建 | `ctx.session.create` 创建带 `parentID` 的子会话；`ctx.session.get` 返回父会话、项目和目录信息                                              | 邮箱树沿父会话链定位根会话，并绑定项目、目录和根会话                                                                  |
 | ACP 会话配置   | ACP client 的 `session/new`、`session/load`、`session/resume` 接受 `mcpServers`，HTTP 配置包含 `url` 和 `headers`                          | ACP task 通过 `mcpServers` 接入插件进程内的 MCP HTTP 端点                                                             |
@@ -222,3 +222,5 @@ SQLite 是唯一事实来源。数据库启用 WAL、`synchronous=FULL`、外键
 - 当前没有管理 CLI。
 - SQLite 使用 Node 内置 `node:sqlite`，当前运行时仍输出实验特性警告。
 - 宿主版本耦合：`ctx.rpc.register` 和 `ctx.rpc(Definition)`、`ctx.tool.transform`、`ctx.skill.transform`、`ctx.session.instructions.entry.put`、`ctx.session.create` / `prompt` / `get`、ACP `mcpServers` 的 HTTP 配置格式。升级 OpenCode 或 ACP SDK 时需要复核这些接口。
+- 磁盘或 MCP 提供同名 `mailbox` Skill 时，插件会跳过内置注册以保留覆盖（静态常量块仍引导加载 `mailbox` Skill）。
+- 固定 `OPENCODE_MAILBOX_SERVICE_KEY` 且仓库触发宿主 Git `projectID` 归一化迁移时，升级后同一根会话会新建树，旧树未过期记录按 TTL 清理，不并入新树。

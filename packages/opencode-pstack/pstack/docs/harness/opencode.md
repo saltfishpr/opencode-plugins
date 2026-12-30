@@ -32,6 +32,8 @@ pstack skills use Cursor names. In OpenCode, read this file once per session, th
 | `resume` | `pstack_delegate({ session_id: "<sessionID>" })` or built-in `subagent({ sessionID: "<sessionID>" })`. |
 | `file_attachments` | `pstack_delegate({ files: ["path/a", "path/b"] })` (and reference the paths in the prompt brief). |
 
+Long-lived background processes started inside a subagent session (for example, a dev server or local preview server for `control-ui` or `pr-review-canvas`) should be launched with the `shell` tool's `persistent: true` option so they stay available after the subagent finishes and ignore `timeout`. The `shell` tool's foreground wait defaults to 2 minutes and caps at 10 minutes; with `background: true`, an optional explicit `timeout` stops the command. Clean up those processes when the task finishes.
+
 ## Models
 
 | Cursor | OpenCode |

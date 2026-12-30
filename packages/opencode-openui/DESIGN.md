@@ -14,14 +14,15 @@
 
 ## 宿主约束与前置事实
 
-以下行为按 OpenCode `v2.6.7` 源码核实。上游该版本的 `CHANGELOG.md` 和 Desktop 的 `plugin_host/ui/surfaces/code_blocks.rs` 确认了自定义语言代码块的分派。仓库锁定的 `@opencode/plugin` SDK 是 `2.6.6`，`gui/plugin.toml` 声明的 GUI contract 是 `1.22`；两者都不是 Desktop 最低运行版本。
+以下行为按 OpenCode `v2.7.0` 源码核实。自定义语言代码块的分派（`AddCodeBlock`）自上游 `v2.6.7` 的 `CHANGELOG.md` 和 Desktop 的 `plugin_host/ui/surfaces/code_blocks.rs` 确认引入。仓库锁定的 `@opencode/plugin` SDK 是 `2.7.0`，`gui/plugin.toml` 声明的 GUI contract 是 `1.22`；两者都不是 Desktop 最低运行版本（最低 `>= 2.6.7`）。
 
-| 主题            | OpenCode v2.6.7 行为                                                                                                                             | 对设计的影响                                                                                       |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Markdown 代码块 | `AddCodeBlock` 按语言匹配，采用首个返回非空视图的渲染器。回调包含源码、语言、会话和流式状态，不含消息 ID、正文分段或代码块序号。                 | 不能拿渲染回调当作消息身份；返回 `null` 允许宿主继续选择渲染器，默认显示普通代码块。               |
-| 会话路由        | 本机 Server 在 `App.Route()` 中使用 `sidecar`，插件服务使用 `local`。历史读取与 RPC 均可指定 Server 和目录。                                     | 先统一 Server 标识，再核对窗口路由、当前 Server、会话和目录，避免把一张卡的输入发给另一台 Server。 |
-| 历史与 inbox    | 消息接口的非空页带 `cursor.next`，空页才结束；带游标的请求不能再传 `order`。inbox 是独立的待处理消息集合。                                       | GUI 按页读完消息并单独读取 inbox，不能用可见时间线或单页结果证明源码唯一。                         |
-| RPC 与私有存储  | `Server.RpcAsync` 需要 `server-rpc`，不要求通用 `server-write`。`App.*DataFileAsync` 将文件限制在插件目录；`Store.SessionValue` 按会话保存选择。 | GUI 只声明 `server-rpc`。输入记录留在设备上，面板的 `panel` store 只保存当前选择，不保存字段值。   |
+| 主题            | OpenCode v2.7.0 行为                                                                                                                             | 对设计的影响                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Markdown 代码块 | `AddCodeBlock` 按语言匹配，采用首个返回非空视图的渲染器。回调包含源码、语言、会话和流式状态，不含消息 ID、正文分段或代码块序号。                 | 不能拿渲染回调当作消息身份；返回 `null` 允许宿主继续选择渲染器，默认显示普通代码块。                                      |
+| Skill 注册      | v2.7.0 起磁盘与 MCP Skill 在外部插件前加载，`ctx.skill.transform` 可见已注册项。                                                                 | 插件检测到已有同名 `openui` Skill 时跳过注入，尊重覆盖；外部同名 MCP Skill 可能抢占内置规范，但求值端白名单 fail-closed。 |
+| 会话路由        | 本机 Server 在 `App.Route()` 中使用 `sidecar`，插件服务使用 `local`。历史读取与 RPC 均可指定 Server 和目录。                                     | 先统一 Server 标识，再核对窗口路由、当前 Server、会话和目录，避免把一张卡的输入发给另一台 Server。                        |
+| 历史与 inbox    | 消息接口的非空页带 `cursor.next`，空页才结束；带游标的请求不能再传 `order`。inbox 是独立的待处理消息集合。                                       | GUI 按页读完消息并单独读取 inbox，不能用可见时间线或单页结果证明源码唯一。                                                |
+| RPC 与私有存储  | `Server.RpcAsync` 需要 `server-rpc`，不要求通用 `server-write`。`App.*DataFileAsync` 将文件限制在插件目录；`Store.SessionValue` 按会话保存选择。 | GUI 只声明 `server-rpc`。输入记录留在设备上，面板的 `panel` store 只保存当前选择，不保存字段值。                          |
 
 ## 总体架构
 

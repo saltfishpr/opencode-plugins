@@ -2,11 +2,11 @@
 
 ## 背景与目标
 
-OpenCode Desktop v2.6.6+ 通过内置服务端插件 `opencode.browser` 和客户端 Rust `BROWSER_RPC`（`experimental.browser`），向主会话提供 41 个浏览器工具。但宿主在服务端和桌面端同时限制了子会话的浏览器访问：服务端在 `session.hook("prompt")` 中撤销子会话继承的 `browser` 授权，桌面端只允许根会话附着 `experimental.browser`。结果是原生子会话退回到遗留 `rune` MCP 的 `rune_browser_*` 工具，外部 ACP agent 则完全没有浏览器能力。
+OpenCode Desktop v2.6.6+ 通过内置服务端插件 `opencode.browser` 和客户端 Rust `BROWSER_RPC`（`experimental.browser`），向主会话提供 44 个浏览器工具。但宿主在服务端和桌面端同时限制了子会话的浏览器访问：服务端在 `session.hook("prompt")` 中撤销子会话继承的 `browser` 授权，桌面端只允许根会话附着 `experimental.browser`。结果是原生子会话退回到遗留 `rune` MCP 的 `rune_browser_*` 工具，外部 ACP agent 则完全没有浏览器能力。
 
 `@saltfishpr/opencode-browser` 作为独立的服务端 OpenCode V2 插件，在不修改宿主的前提下解决三个问题：
 
-1. 将根会话已附着的完整 41 项 Desktop Browser 能力开放给原生 subagent（内置 `subagent` 与 `pstack_delegate`）和外部 ACP agent（`acp_delegate`），其中原生 subagent 直接复用 `browser` 命名空间与内置 `browser` skill，同时屏蔽 `rune_browser_*`。
+1. 将根会话已附着的完整 44 项 Desktop Browser 能力开放给原生 subagent（内置 `subagent` 与 `pstack_delegate`）和外部 ACP agent（`acp_delegate`），其中原生 subagent 直接复用 `browser` 命名空间与内置 `browser` skill，同时屏蔽 `rune_browser_*`。
 2. 保证并发子会话之间按标签页隔离操作权：兄弟子会话打开同一 URL 时各自获得独立标签页，不能查看或操作对方的标签页；父会话与根会话保持对所有子会话标签页的可见性和操作权。
 3. 子会话成功新建标签页时，向父会话及更上层祖先一次性提示该标签页由子 Agent 创建，且不唤醒空闲会话或触发额外模型调用轮次；后续导航、关闭与标签页对账不再更新提示。
 
@@ -14,13 +14,13 @@ OpenCode Desktop v2.6.6+ 通过内置服务端插件 `opencode.browser` 和客�
 
 ## 宿主约束与前置事实
 
-本设计依赖 OpenCode v2.6.6+ 的以下既有行为；通知相关行为已在 v2.6.7 复核，后续升级宿主版本时需要优先复核这些前提：
+本设计最低兼容 OpenCode v2.6.6+，当前已基于 OpenCode v2.7.0 静态核实以下既有行为；后续升级宿主版本时，需要优先复核这些前提：
 
-| 主题                  | OpenCode v2.6.6 行为                                                                                                                                                                                                                                                                                                     | 对设计的影响                                                                                                                                              |
+| 主题                  | OpenCode v2.7.0 行为                                                                                                                                                                                                                                                                                                     | 对设计的影响                                                                                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 桌面端插件限制        | 第三方 GUI 插件调用 `BrowserService` 在附加 `experimental.browser` 或远端服务器时会被拒绝，且锁定为当前前台会话。                                                                                                                                                                                                        | 本插件必须是纯服务端插件，通过代理服务端 `opencode.browser` 工具复用根会话的桌面连接，兼容本地与远端服务器。                                              |
 | 工具命名空间与重载    | `Tool.commit` 按工具 ID 覆盖写；每次 `tools.reload()` 会从头重放所有 `ctx.tool.transform`。                                                                                                                                                                                                                              | 原地包装 `browser_*` 工具，并在每次 `tool.transform` 回调中重建未包装的原始工具映射，避免二次包装。                                                       |
-| 子会话授权回收顺序    | `opencode.browser` 的 `prompt` hook 撤销子会话继承的 browser 授权，`permission.evaluate` 在 `browser` 放行前复查显式 `deny`；OpenCode v2.6.7 中该内置插件可能晚于本地插件注册。                                                                                                                                          | 插件在发现宿主浏览器工具后重新注册 `tool.transform` 与 `prompt` hook，确保包装原始工具并在撤销之后补回授权，同时保留对显式 `browser: deny` agent 的拦截。 |
+| 子会话授权回收顺序    | `opencode.browser` 的 `prompt` hook 撤销子会话继承的 browser 授权，`permission.evaluate` 在 `browser` 放行前复查显式 `deny`；`opencode.browser` 位于宿主内置插件 `post` 阶段，晚于外部插件注册（v2.7.0 起内置 `browser` skill 在 `post` 阶段会保留先注册的同名磁盘/插件覆盖）。                                          | 插件在发现宿主浏览器工具后重新注册 `tool.transform` 与 `prompt` hook，确保包装原始工具并在撤销之后补回授权，同时保留对显式 `browser: deny` agent 的拦截。 |
 | 遗留 `rune_browser_*` | 桌面端在 `rune` client MCP 上注册了 12 个 `rune_browser_*` 工具，并附带 `rune_open_file`、`rune_open_diff`、`rune_open_terminal`、`rune_settings_*`、`rune_knobs_*` 等非浏览器工具。                                                                                                                                     | 权限规则必须限定为 `rune_browser_*` 拒绝，不能屏蔽整个 `rune` 命名空间。                                                                                  |
 | 同 URL 标签页复用     | 宿主 `tabs.open({ url })` 会复用同会话下空闲且规范化 URL 相同的标签页；空白页 `tabs.open({})` 跳过复用；`tabs.open` 默认 `focus: true`。                                                                                                                                                                                 | 子会话打开页面拆分为空白页 `tabs.open({ focus: false })` 加 `navigate({ tabID, url })`，绕过复用且不抢占焦点。                                            |
 | `tabs.close` 返回值   | `browser_tabs_list` 和 `browser_tabs_close` 都会返回根会话全量 `Browser.State`。                                                                                                                                                                                                                                         | 两个接口都必须按归属过滤 `tabs`、隐藏非可见的 `focusedTabID`，并剥离可能含全量摘要的 `content`。                                                          |
@@ -42,7 +42,7 @@ flowchart TB
   subgraph Server["OpenCode Server (宿主)"]
     Root["根会话\n(tools.browser.* 直通)"]
     NativeSub["原生子会话 A / B\n(tools.browser.* 透明转发\nrune_browser_* 已屏蔽)"]
-    BuiltIn["内置 opencode.browser\n(原始 41 个工具执行器)"]
+    BuiltIn["内置 opencode.browser\n(原始 44 个工具执行器)"]
     Root --> Wrapper
     NativeSub --> Wrapper
     BuiltIn <--> RPC
@@ -101,7 +101,7 @@ flowchart TB
 
 #### 原生 subagent 透明转发与 `rune_browser_*` 屏蔽
 
-在 `ctx.tool.transform` 中，插件遍历当前工具表，筛选满足 `id.startsWith("browser_")` 且 `options.permission === "browser"` 的全部 41 个工具，保存原始工具信息与 `execute` 函数，再用 `editor.update` 原地替换 `execute`。工具 ID、命名空间（`browser`、`browser.tabs`、`browser.files`、`browser.network`、`browser.trace`、`browser.cpu`、`browser.heap`）、输入输出 Schema 与 `codemode: true` 均保持原样。
+在 `ctx.tool.transform` 中，插件遍历当前工具表，筛选满足 `id.startsWith("browser_")` 且 `options.permission === "browser"` 的全部 44 个工具（`Browser.Operations` 中 3 个 tab 生命周期工具 + 41 个带 `tabID` 的工具），保存原始工具信息与 `execute` 函数，再用 `editor.update` 原地替换 `execute`。工具 ID、命名空间（`browser`、`browser.tabs`、`browser.files`、`browser.network`、`browser.trace`、`browser.cpu`、`browser.heap`）、输入输出 Schema 与 `codemode: true` 均保持原样。
 
 运行时按调用会话区分路径：
 
@@ -149,7 +149,7 @@ sequenceDiagram
 初始化说明、工具清单与结果转换：
 
 - 每次 `initialize` 时，`BrowserService` 通过 token 所属 Location 的 `ctx.skill.list()` 读取 `browser` skill。MCP 层把 Code Mode 的工具发现方式改为 `tools/list`，把工具引用改为 MCP 名称（如 `tools.browser.tabs.open` 改为 `tabs_open`），将正文附在 `initialize` 响应的 `instructions` 中。skill 缺失、正文为空或读取失败时只返回原有的简短安全说明。是否将 `instructions` 传给模型取决于 ACP 客户端。
-- `tools/list` 从对应 Location 的原始 `opencode.browser` 工具动态生成，去掉 `browser_` 前缀（共 41 个工具）。Schema 通过宿主共享的 `effect` 模块转换：执行 `toJsonSchemaDocument`、展平可合并的 `allOf`、内联本地 `$ref`、清理已全部内联的 `$defs`、移除 `Schema.StructWithRest` 产生的 `propertyNames`，并为空结构体补齐 `properties: {}`。
+- `tools/list` 从对应 Location 的原始 `opencode.browser` 工具动态生成，去掉 `browser_` 前缀（共 44 个工具）。Schema 通过宿主共享的 `effect` 模块转换：执行 `toJsonSchemaDocument`、展平可合并的 `allOf`、内联本地 `$ref`、清理已全部内联的 `$defs`、移除 `Schema.StructWithRest` 产生的 `propertyNames`，并为空结构体补齐 `properties: {}`。
 - 仅对 14 个纯读工具设置 `annotations: { readOnlyHint: true }`：`tabs_list`、`frames`、`snapshot`、`find`、`console`、`network_list`、`network_get`、`files_list`、`trace_analyze`、`cpu_analyze`、`heap_summary`、`heap_query`、`heap_object`、`heap_compare`。
 - `tools/call` 先用原始 Effect Schema 解码入参，执行后同时返回 `structuredContent` 与 `content`，并将 `ToolResult.content` 中的 `image/*` data URI 转为标准 MCP `{ type: "image", data, mimeType }` 块。
 
@@ -198,7 +198,7 @@ sequenceDiagram
 - 归属规则 `canAccess(caller, tab)` 在满足 `tab.ownerId === caller.ownerId` 或 `tab.ancestorOwnerIds.includes(caller.ownerId)` 时放行。这保证兄弟之间互相隔离，同时嵌套委派 `Root → P → C` 中 `P` 和 `Root` 都能访问 `C` 打开的标签页。
 - `tabs_list` 调用根会话原始 `tabs_list` 后，先将桌面端已不存在的标签页从 `ctx.storage` 中清理，再过滤出 `canAccess` 为真的列表；若 `focusedTabID` 不在可见列表内则置为 `null`，并移除未过滤的 `result.content`。对账不触发通知。
 - `tabs_close` 校验归属后执行关闭、删除存储记录、释放该页可能持有的 trace 占用，返回前按与 `tabs_list` 相同的规则过滤 `Browser.State`。关闭不触发通知。
-- 其余 38 个携带 `tabID` 的工具在调用宿主前统一校验 `canAccess`，不通过时固定返回 `"Tab not found or not owned by this session."`，不暴露该 `tabID` 是否属于其他会话。导航类工具（`navigate`、`back`、`forward`、`reload`）成功后同步更新存储中的 URL 与标题，不触发通知。
+- 其余 41 个携带 `tabID` 的工具在调用宿主前统一校验 `canAccess`，不通过时固定返回 `"Tab not found or not owned by this session."`，不暴露该 `tabID` 是否属于其他会话。导航类工具（`navigate`、`back`、`forward`、`reload`）成功后同步更新存储中的 URL 与标题，不触发通知。
 - `tabs_open` 在 `focus` 未指定时默认传 `false`，初始导航成功后为 `ancestorSessionIds` 中的每个祖先会话排队一条该标签页的一次性提示；初始导航失败回滚时不通知。对于本地路径参数 `path` 以及 `file:`、`workspace:` 协议 URL，仅允许 `.html` 和 `.htm` 文件，非 HTML 文件直接拒绝，避免在根会话弹出 Files 面板。
 - 并发与全局资源保护：`screenshot` 通过容量为 2 的异步信号量排队（支持 `AbortSignal` 取消等待）；`trace_start` 记录全局占用者与 35 秒 TTL，若被其他调用者占用则拒绝，在 `trace_stop`、标签页关闭或会话删除时释放。
 

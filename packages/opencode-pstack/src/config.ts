@@ -221,7 +221,7 @@ function scoreModel(model: AvailableModel): number {
     else if (text.includes("haiku")) score += 30;
   } else if (vendor === "openai") {
     score += 290;
-    if (text.includes("codex") || text.includes("gpt-5")) score += 150;
+    if (text.includes("codex") || /gpt-[5-9]/.test(text)) score += 150;
     else if (/\bo[34]\b/.test(text)) score += 120;
     else if (text.includes("gpt-4")) score += 70;
     if (text.includes("pro")) score += 20;

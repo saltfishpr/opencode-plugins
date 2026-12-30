@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-project-sessions"
 name = "Project Sessions"
-version = "0.2.0"
+version = "0.2.2"
 contract = "1.22"
 description = "Browse, search, and switch sessions grouped by project across local and remote servers."
 entry = "init.js"

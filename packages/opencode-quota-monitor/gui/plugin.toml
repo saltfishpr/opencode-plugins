@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-quota-monitor"
 name = "Quota Monitor"
-version = "0.2.0"
+version = "0.2.1"
 contract = "1.22"
 description = "A provider quota and balance monitor for OpenCode Desktop."
 entry = "init.js"
